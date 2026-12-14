@@ -30,3 +30,11 @@ export function bands(b, fs) {
 }
 
 export const fonts =(fs) => ({ port: fs, title: fs + 2, op: fs + 1, io: fs + 1, bus: fs - 1, mux: fs - 2, sym: fs * 2 });
+
+export const validScale = (s) => typeof s === 'number' && Number.isFinite(s) && s > 0 && s <= 20;
+/** output scale from render opts (default 1.6); throws on a bad value */
+export function scaleOf(opts) {
+  const s = opts?.scale ?? 1.6;
+  if (!validScale(s)) throw new Error(`hwdraw render: scale must be a finite number > 0 and <= 20 (got ${s})`);
+  return s;
+}

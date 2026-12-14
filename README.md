@@ -118,8 +118,8 @@ See [examples/fsm.yaml](examples/fsm.yaml).
 hwdraw init     [file|-] [--template|-t name] [--list] [--force|-f] [--json]
 hwdraw validate <spec|-> [--strict] [--fix] [--config f]
 hwdraw fmt      <spec|-> [--write|-w] [--check] [--fix] [--json]
-hwdraw render   <spec|-> [-o out.svg|png|pdf|-] [--png] [--pdf] [--json] [--strict] [--theme name] [--config f] [--debug]
-hwdraw watch    <spec> [-o out.svg|png|pdf] [--png] [--pdf] [--json] [--strict] [--theme name] [--config f] [--debug] [--debounce ms]
+hwdraw render   <spec|-> [-o out.svg|png|pdf|-] [--png] [--pdf] [--json] [--strict] [--theme name] [--config f] [--debug] [--scale n]
+hwdraw watch    <spec> [-o out.svg|png|pdf] [--png] [--pdf] [--json] [--strict] [--theme name] [--config f] [--debug] [--scale n] [--debounce ms]
 hwdraw inspect  <spec|-> [--strict] [--theme name] [--config f]
 hwdraw types | schema | describe [--json]
 hwdraw mcp
@@ -130,6 +130,7 @@ hwdraw mcp
 - `init` scaffolds a starter spec (`datapath`, `pipeline`, `fsm`, `system`, `config`; use `--list` to view or `-` for stdout).
 - `fmt` formats specs canonically while preserving comments; `--fix` (on `fmt` or `validate`) applies unambiguous auto-repairs (port lists, side names, YAML net quoting, duplicate ports, 1-edit key typos).
 - `render --debug` overlays node/label bounding boxes, port pins, and layout metrics on the SVG.
+- `--scale n` (default 1.6, max 20) multiplies the SVG `width`/`height`; PNG/PDF are rasterised from those, so it also sets their resolution. Every SVG carries `role="img"` and a `<title>` (the spec title, else "hwdraw diagram") for screen readers.
 - `watch` re-renders automatically when the spec or config file changes (`--json` emits NDJSON events).
 - `validate`, `render --json`, `inspect`, `types`, `schema` print JSON. `describe` prints a ~400-token reference for prompts (`--json` for structured).
 - Diagnostics: `{code, severity, message, path, line, col, valid?, suggestion?}`. `--strict` fails on warnings.
