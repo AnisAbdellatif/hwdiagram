@@ -5,9 +5,13 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import YAML from 'yaml';
 import { parse } from './spec.mjs';
+import { types, describe } from './reference.mjs';
+import { schema } from './schema.mjs';
 
 const HELP = `usage: hwdraw validate <spec.yaml|-> [--strict] [--config file]
        hwdraw render   <spec.yaml|-> [-o out.svg|out.png|out.pdf|-] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file]
+       hwdraw inspect  <spec.yaml|-> [--strict] [--theme name] [--config file]   resolved model + layout metrics (JSON)
+       hwdraw types | schema | describe [--json]   language reference (types/schema: JSON; describe: prompt-sized text)
 
 config: hwdraw.config.yaml in the cwd (or --config) may hold 'types:' and 'theme:' defaults; the spec wins
 
@@ -71,17 +75,31 @@ export async function run(argv, deps = {}) {
       out(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version + '\n');
       return 0;
     }
-    if (!['validate', 'render'].includes(cmd)) throw new CliError(2, 'usage', `${cmd ? `unknown command '${cmd}'` : 'missing command'}\n${HELP}`);
+    const j = (o) => out(JSON.stringify(o, null, 2) + '\n');
+    if (['types', 'schema', 'describe'].includes(cmd)) {
+      if (file) throw new CliError(2, 'usage', `'${cmd}' takes no input file\n${HELP}`);
+      if (cmd === 'describe' && !v.json) out(describe() + '\n');
+      else j(cmd === 'schema' ? schema() : cmd === 'types' ? types() : { text: describe(), ...types() });
+      return 0;
+    }
+    if (!['validate', 'render', 'inspect'].includes(cmd)) throw new CliError(2, 'usage', `${cmd ? `unknown command '${cmd}'` : 'missing command'}\n${HELP}`);
     if (!file || extra.length) throw new CliError(2, 'usage', `expected exactly one input file (or -)\n${HELP}`);
 
     let text;
     try { text = file === '-' ? await stdin() : readFile(file); }
     catch (e) { throw new CliError(2, 'io-error', `cannot read ${file}: ${e.message}`); }
-    const { model, errors, warnings } = parse(text, { defaults: loadConfig(v.config), theme: v.theme });
+    const popts = { defaults: loadConfig(v.config), theme: v.theme };
+    const { model, errors, warnings } = parse(text, popts);
     const failed = errors.length > 0 || (v.strict && warnings.length > 0);
-    const report = (outputs) => {
+    if (cmd === 'inspect') {
+      const { inspect } = await import('./api.mjs');
+      const r = await inspect(text, popts);
+      j(r);
+      return failed ? 1 : 0;
+    }
+    const report = (outputs, metrics) => {
       if (v.json || cmd === 'validate') {
-        out(JSON.stringify({ ok: !failed, errors, warnings, ...(outputs && { outputs }) }, null, 2) + '\n');
+        out(JSON.stringify({ ok: !failed, errors, warnings, ...(outputs && { outputs }), ...(metrics && { metrics }) }, null, 2) + '\n');
       } else for (const d of [...errors, ...warnings]) stderr.write(fmt(d) + '\n');
     };
     if (cmd === 'validate') { report(); return failed ? 1 : 0; }
@@ -90,9 +108,8 @@ export async function run(argv, deps = {}) {
     const outputs = { svg: null, png: null, pdf: null };
     if (failed) { report(outputs); return 1; }
 
-    const { layout } = await import('./layout.mjs');
-    const { renderSvg } = await import('./render.mjs');
-    const svg = renderSvg(await layout(model), model);
+    const { renderModel } = await import('./api.mjs');
+    const { svg, metrics } = await renderModel(model);
     if (plan.stdout) { out(svg); return 0; }
 
     let svgFile = plan.svg, temp = false;
@@ -115,7 +132,7 @@ export async function run(argv, deps = {}) {
     } finally {
       if (temp) rmSync(svgFile, { force: true });
     }
-    if (v.json) report(outputs);
+    if (v.json) report(outputs, metrics);
     else for (const p of Object.values(outputs)) if (p) out(p + '\n');
     if (!v.json && warnings.length) for (const d of warnings) stderr.write(fmt(d) + '\n');
     return 0;

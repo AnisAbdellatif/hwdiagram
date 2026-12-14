@@ -1,0 +1,571 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hwdraw.dev/schema/hwdraw.schema.json",
+  "title": "hwdraw spec",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "title": {
+      "type": "string"
+    },
+    "inputs": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "description": "name: bit width"
+    },
+    "outputs": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "description": "name: bit width"
+    },
+    "blocks": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "box",
+                  "reg",
+                  "mux",
+                  "op",
+                  "const",
+                  "add",
+                  "sub",
+                  "mul",
+                  "cmp",
+                  "and",
+                  "or",
+                  "xor",
+                  "not"
+                ]
+              },
+              {
+                "type": "string",
+                "description": "a user type from types:"
+              }
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "ports": {
+            "type": "object",
+            "propertyNames": {
+              "enum": [
+                "W",
+                "E",
+                "N",
+                "S",
+                "w",
+                "e",
+                "n",
+                "s",
+                "west",
+                "east",
+                "north",
+                "south"
+              ]
+            },
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "fill": {
+            "type": "string"
+          },
+          "stroke": {
+            "type": "string"
+          },
+          "dash": {
+            "oneOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "size": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "shape": {
+            "enum": [
+              "rect",
+              "rounded",
+              "ellipse",
+              "diamond",
+              "hexagon",
+              "cylinder"
+            ]
+          },
+          "en": {
+            "type": "boolean"
+          },
+          "n": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16
+          },
+          "labels": {
+            "type": "array"
+          },
+          "binary": {
+            "type": "boolean"
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "box"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "shape": {
+                  "enum": [
+                    "rect",
+                    "rounded",
+                    "ellipse",
+                    "diamond",
+                    "hexagon",
+                    "cylinder"
+                  ]
+                }
+              },
+              "description": "generic labelled block with user ports (ports: {W,E,N,S: [names]}); shape: rect|rounded|ellipse|diamond|hexagon|cylinder (default rounded)"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "reg"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "en": {
+                  "type": "boolean"
+                }
+              },
+              "description": "clocked register: d (+ en when en: true) -> q, with clock triangle"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "mux"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "n": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 16
+                },
+                "labels": {
+                  "type": "array"
+                }
+              },
+              "description": "multiplexer trapezoid: in0..in{n-1} + sel -> y; labels names the inputs"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "op"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "binary": {
+                  "type": "boolean"
+                }
+              },
+              "description": "rounded operator box with a text label: a (+ b when binary: true) -> y"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "const"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "properties": {},
+              "description": "constant value text (label, default 0) -> y"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "add"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "properties": {},
+              "description": "circled '+' operator, inputs a, b -> output y"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "sub"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "properties": {},
+              "description": "circled '−' operator, inputs a, b -> output y"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "mul"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "properties": {},
+              "description": "circled '×' operator, inputs a, b -> output y"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "cmp"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "properties": {},
+              "description": "circled '=' operator, inputs a, b -> output y"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "and"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "n": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 16
+                }
+              },
+              "description": "AND gate, inputs in0..in{n-1} (n default 2) -> output y"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "or"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "n": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 16
+                }
+              },
+              "description": "OR gate, inputs in0..in{n-1} (n default 2) -> output y"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "xor"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "n": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 16
+                }
+              },
+              "description": "XOR gate, inputs in0..in{n-1} (n default 2) -> output y"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "not"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "properties": {},
+              "description": "inverter: a -> y"
+            }
+          }
+        ]
+      }
+    },
+    "nets": {
+      "type": "array",
+      "description": "'from -> to[, to2] [: width [label]]'",
+      "items": {
+        "oneOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "object",
+            "minProperties": 1,
+            "maxProperties": 1
+          }
+        ]
+      }
+    },
+    "theme": {
+      "oneOf": [
+        {
+          "enum": [
+            "light",
+            "dark",
+            "mono",
+            "print",
+            "blueprint"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "preset": {
+              "enum": [
+                "light",
+                "dark",
+                "mono",
+                "print",
+                "blueprint"
+              ]
+            },
+            "font": {
+              "type": "string"
+            },
+            "stroke": {
+              "type": "string"
+            },
+            "bg": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
+            "bubble": {
+              "type": "string"
+            },
+            "box": {
+              "type": "string"
+            },
+            "reg": {
+              "type": "string"
+            },
+            "op": {
+              "type": "string"
+            },
+            "gate": {
+              "type": "string"
+            },
+            "fontSize": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "wire": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "bus": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "types": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "extends": {
+            "type": "string",
+            "description": "a built-in or user type (default box)"
+          },
+          "label": {
+            "type": "string"
+          },
+          "ports": {
+            "type": "object",
+            "propertyNames": {
+              "enum": [
+                "W",
+                "E",
+                "N",
+                "S",
+                "w",
+                "e",
+                "n",
+                "s",
+                "west",
+                "east",
+                "north",
+                "south"
+              ]
+            },
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "fill": {
+            "type": "string"
+          },
+          "stroke": {
+            "type": "string"
+          },
+          "dash": {
+            "oneOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "size": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "shape": {
+            "enum": [
+              "rect",
+              "rounded",
+              "ellipse",
+              "diamond",
+              "hexagon",
+              "cylinder"
+            ]
+          },
+          "en": {
+            "type": "boolean"
+          },
+          "n": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16
+          },
+          "labels": {
+            "type": "array"
+          },
+          "binary": {
+            "type": "boolean"
+          }
+        }
+      }
+    }
+  }
+}

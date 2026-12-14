@@ -1,0 +1,47 @@
+// Programmatic API: validate / render / inspect over a spec (YAML text or object).
+import { parse } from './spec.mjs';
+import { layout } from './layout.mjs';
+import { renderSvg } from './render.mjs';
+import { computeMetrics } from './metrics.mjs';
+
+/** lay out + draw a parsed model */
+export async function renderModel(model) {
+  const g = await layout(model), info = {};
+  const svg = renderSvg(g, model, info);
+  return { svg, metrics: computeMetrics(g, info) };
+}
+
+export function validate(spec, opts) {
+  const { errors, warnings } = parse(spec, opts);
+  return { ok: errors.length === 0, errors, warnings };
+}
+
+export async function render(spec, opts) {
+  const { model, errors, warnings } = parse(spec, opts);
+  if (errors.length) return { svg: null, errors, warnings, model: null, metrics: null };
+  return { ...(await renderModel(model)), errors, warnings, model };
+}
+
+/** resolved model (ports with directions, nets, unconnected ports) + layout metrics */
+export async function inspect(spec, opts) {
+  const { model, errors, warnings } = parse(spec, opts);
+  if (errors.length) return { ok: false, errors, warnings };
+  const from = new Set(model.nets.map((n) => n.from)), to = new Set(model.nets.map((n) => n.to));
+  const dir = (b, p) => b.portDirs?.[p] ?? (from.has(`${b.name}.${p}`) ? 'out' : to.has(`${b.name}.${p}`) ? 'in' : null);
+  const blocks = Object.values(model.blocks).map((b) => ({
+    name: b.name, type: b.type, ...(b.utype && { userType: b.utype }), label: b.label,
+    ports: Object.fromEntries(Object.entries(b.ports).filter(([, l]) => l.length).map(([s, l]) => [s, l.map((name) => ({ name, dir: dir(b, name) }))])),
+  }));
+  const groups = new Map();
+  for (const n of model.nets) {
+    const k = `${n.from}|${n.width}|${n.label ?? ''}`;
+    (groups.get(k) ?? groups.set(k, { from: n.from, to: [], width: n.width, label: n.label }).get(k)).to.push(n.to);
+  }
+  const nets = [...groups.values()].map((n) => ({ ...n, fanout: n.to.length }));
+  const unconnected = Object.values(model.blocks).flatMap((b) => Object.values(b.ports).flat().map((p) => `${b.name}.${p}`))
+    .concat(Object.keys(model.ios)).filter((r) => !from.has(r) && !to.has(r));
+  const ios = Object.entries(model.ios).map(([name, io]) => ({ name, ...io }));
+  const { metrics } = await renderModel(model);
+  return { ok: true, errors, warnings, title: model.title, ios, blocks, nets, unconnected, metrics };
+}
+

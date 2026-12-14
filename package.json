@@ -3,9 +3,46 @@
   "version": "0.1.0",
   "description": "Textbook-style hardware block diagrams from a small text spec (YAML -> elkjs layout -> SVG/PDF). Made to be written by LLM agents.",
   "type": "module",
-  "bin": { "hwdraw": "bin/hwdraw.mjs" },
-  "scripts": { "test": "node --test test/*.test.mjs" },
+  "main": "./src/index.mjs",
+  "types": "./types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./types/index.d.ts",
+      "default": "./src/index.mjs"
+    }
+  },
+  "bin": {
+    "hwdraw": "bin/hwdraw.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "schema": "node bin/hwdraw.mjs schema > schema/hwdraw.schema.json"
+  },
   "license": "MIT",
-  "engines": { "node": ">=20" },
-  "dependencies": { "elkjs": "^0.10.0", "yaml": "^2.6.0" }
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "elkjs": "^0.10.0",
+    "yaml": "^2.6.0"
+  },
+  "files": [
+    "src",
+    "bin",
+    "schema",
+    "types",
+    "README.md",
+    "LICENSE",
+    "examples/*.yaml"
+  ],
+  "sideEffects": false,
+  "keywords": [
+    "block-diagram",
+    "hardware",
+    "svg",
+    "yaml",
+    "elk",
+    "diagram",
+    "llm"
+  ]
 }

@@ -171,7 +171,7 @@ export function parse(input, { defaults = {}, theme: forcePreset } = {}) {
       }
       ports[side].push(...list);
     }
-    blocks[name] = { ...b, name, ports, label: typeof b.label === 'string' ? b.label : ent.label?.(name) ?? base };
+    blocks[name] = { ...b, name, ports, portDirs: dm, label: typeof b.label === 'string' ? b.label : ent.label?.(name) ?? base };
   }
 
   const portSet = (bn) => Object.values(blocks[bn].ports).flat();

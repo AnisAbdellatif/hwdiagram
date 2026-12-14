@@ -12,7 +12,9 @@ const num = (v) => {
 // tagged template: every number is checked finite and rounded to 0.1 (diff-stable output); strings pass through
 const S = (s, ...v) => s.reduce((a, p, i) => a + p + (i < v.length ? (typeof v[i] === 'number' ? num(v[i]) : v[i]) : ''), '');
 
-export function renderSvg(g, model) {
+/** `info` (optional out-param) receives { labels: bbox[], dropped, canvas } for layout metrics */
+export function renderSvg(g, model, info = {}) {
+  info.labels = []; info.dropped = 0;
   const t = Object.fromEntries(Object.entries({ ...DEFAULT_THEME, ...model.theme }).map(([k, v]) => [k, typeof v === 'string' ? esc(v) : v]));
   const fs = Number(t.fontSize), f = fonts(fs);
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -72,11 +74,13 @@ export function renderSvg(g, model) {
   const len = ([a, c]) => Math.hypot(c.x - a.x, c.y - a.y), longest = (l) => l.reduce((m, s) => (len(s) > len(m) ? s : m));
   let slashes = '', labels = '';
   for (const { net, segs } of groups.values()) {
-    if (!segs.length) continue;
+    if (!segs.length) { info.dropped++; continue; }
     const long = segs.filter((s) => len(s) > 22), hz = long.filter(([a, c]) => Math.abs(a.y - c.y) < 0.5);
     const best = hz.length ? longest(hz) : long.length ? longest(long) : longest(segs);   // never drop a label
     const horiz = Math.abs(best[0].y - best[1].y) < 0.5, mx = (best[0].x + best[1].x) / 2, my = (best[0].y + best[1].y) / 2;
     const str = [net.width > 1 ? net.width : '', net.label ?? ''].filter(Boolean).join(' ');
+    const lw = measure(str, f.bus), lx = horiz ? mx - lw / 2 : mx + 8, ly = horiz ? my - 9 : my + f.bus * 0.35;
+    info.labels.push({ x0: lx, x1: lx + lw, y0: ly - f.bus, y1: ly + f.bus * 0.3 });
     if (net.width > 1) slashes += horiz ? line(mx - 3, my + 6, mx + 3, my - 6, 1.2) : line(mx - 6, my + 3, mx + 6, my - 3, 1.2);
     labels += horiz ? text(mx, my - 9, str, { sz: f.bus, halo: true }) : text(mx + 8, my + f.bus * 0.35, str, { a: 'start', sz: f.bus, halo: true });
   }
@@ -89,6 +93,7 @@ export function renderSvg(g, model) {
     ext(cx - tw / 2, ty - tsz);
   }
   const minX = x0 - 16, minY = y0 - 16, W = x1 - x0 + 32, H = y1 - y0 + 32;
+  info.canvas = { width: W, height: H };
   return S`<svg xmlns="http://www.w3.org/2000/svg" width="${W * 1.6}" height="${H * 1.6}" viewBox="${minX} ${minY} ${W} ${H}" font-family="${t.font}">`
     + S`<defs><marker id="arr" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,1 L8,4.5 L0,8" fill="${t.stroke}"/></marker></defs>`
     + S`<rect x="${minX}" y="${minY}" width="${W}" height="${H}" fill="${t.bg}"/>${title}${body}</svg>`;

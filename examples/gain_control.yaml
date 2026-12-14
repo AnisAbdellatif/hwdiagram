@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=../schema/hwdraw.schema.json
 title: gain_control
 inputs: {ain_data: 16, ain_sync: 1, regif_addr: 8, regif_cs: 1, regif_wen: 1, regif_data_in: 8}
 outputs: {aout_data: 16, aout_sync: 1, regif_data_out: 8}
