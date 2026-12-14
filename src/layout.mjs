@@ -11,6 +11,8 @@ const DENSITY = {
   normal: { between: 56, node: 28, ee: 12, en: 14 },
   wide: { between: 84, node: 42, ee: 16, en: 20 },
 };
+// Measured: model order costs ~2x layout time at 200 nodes and ~4x at 400, so keep it for small graphs only.
+export const MODEL_ORDER_MAX_NODES = 100;
 const PLACEMENT = {
   straight: {
     'elk.layered.nodePlacement.strategy': 'BRANDES_KOEPF',
@@ -81,6 +83,7 @@ export async function layout(model) {
     'elk.spacing.nodeNode': String(sp.node), 'elk.spacing.edgeEdge': String(sp.ee), 'elk.spacing.edgeNode': String(sp.en),
   };
 
+  const nodeCount = Object.keys(model.states ?? {}).length + Object.keys(model.ios).length + Object.keys(model.blocks).length;
   const gdefs = model.groups ?? {}, hasGroups = Object.keys(gdefs).length > 0, parent = model.parent ?? {};
   const rootChildren = [], byId = new Map(), groupNodes = new Map();
   for (const g of Object.values(gdefs)) {
@@ -131,7 +134,7 @@ export async function layout(model) {
         'elk.algorithm': 'layered', 'elk.direction': dir, 'elk.edgeRouting': 'ORTHOGONAL',
         ...spacingOpts, 'elk.layered.mergeEdges': 'false', 'elk.spacing.edgeEdge': '18',
         'elk.edgeLabels.placement': 'CENTER', ...placementOpts,
-        'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
+        'elk.layered.considerModelOrder.strategy': nodeCount <= MODEL_ORDER_MAX_NODES ? 'NODES_AND_EDGES' : 'NONE',
         ...(hasGroups && { 'elk.hierarchyHandling': 'INCLUDE_CHILDREN' }),
         ...lay.elk,
       },
@@ -189,7 +192,7 @@ export async function layout(model) {
     layoutOptions: {
       'elk.algorithm': 'layered', 'elk.direction': dir, 'elk.edgeRouting': 'ORTHOGONAL',
       ...spacingOpts, 'elk.layered.mergeEdges': 'true', ...placementOpts,
-      'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
+      'elk.layered.considerModelOrder.strategy': nodeCount <= MODEL_ORDER_MAX_NODES ? 'NODES_AND_EDGES' : 'NONE',
       ...(hasGroups && { 'elk.hierarchyHandling': 'INCLUDE_CHILDREN' }),
       ...lay.elk,
     },

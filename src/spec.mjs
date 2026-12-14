@@ -12,6 +12,8 @@ export const STATE_SHAPES = ['ellipse', 'circle', 'rounded', 'rect'];
 const STATE_KEYS = ['label', 'outputs', 'initial', 'accepting', 'shape', 'fill', 'stroke', 'dash', 'layer'];
 const DATAPATH_KEYS = ['inputs', 'outputs', 'blocks', 'nets', 'types', 'clock'];
 export const LAYOUT = { direction: ['right', 'down', 'left', 'up'], density: ['compact', 'normal', 'wide'], placement: ['straight', 'compact'], layer: ['first', 'last'] };
+// Measured: compact (NETWORK_SIMPLEX) placement goes past ~1-2 s above ~60 nodes and up to 15 s at 120.
+export const COMPACT_MAX_NODES = 60;
 const LAYOUT_KEYS = ['direction', 'spacing', 'density', 'placement', 'elk'];
 export const NET_STYLES = ['dashed', 'bidir', 'thick', 'color=<colour>'];
 const GROUP_KEYS = ['label', 'members', 'groups', 'fill', 'stroke', 'dash'];
@@ -122,7 +124,7 @@ export function parse(input, { defaults = {}, theme: forcePreset } = {}) {
     });
     return { line, style: style && Object.keys(style).length ? style : null };
   };
-  const parseLayout = () => {
+  const parseLayout = (nodeCount) => {
     const lay = section('layout', isObj, 'a mapping like {direction: right, spacing: 56, density: normal}', {}), out = {};
     for (const [k, v] of Object.entries(lay)) {
       const kp = ['layout', k];
@@ -137,6 +139,10 @@ export function parse(input, { defaults = {}, theme: forcePreset } = {}) {
           else out.elk[ek.startsWith('elk.') || ek.startsWith('org.eclipse.elk.') ? ek : `elk.${ek}`] = ev;
         }
       }
+    }
+    if (out.placement === 'compact' && nodeCount > COMPACT_MAX_NODES) {
+      warn('slow-layout', `layout.placement 'compact' is slow above ${COMPACT_MAX_NODES} nodes (this diagram has ${nodeCount}); using 'straight'`, ['layout', 'placement'], { suggestion: 'straight' });
+      out.placement = 'straight';
     }
     return out;
   };
@@ -230,7 +236,7 @@ export function parse(input, { defaults = {}, theme: forcePreset } = {}) {
       const label = tail.trim();
       transitions.push({ from, to, label: label ? nl(label) : null, index: i + 1, ...(style && { style }) });
     });
-    const layoutOut = parseLayout();
+    const layoutOut = parseLayout(stateNames.length);
     const { groups, parent } = parseGroups(stateNames, sdefs, 'state', 'state or group');
     if (!stateNames.length && !Object.keys(sdefs).length) err('empty-spec', 'the spec declares no states', []);
     if (stateNames.length > 1) for (const sn of stateNames) if (!connected.has(sn)) warn('unconnected-state', `state '${sn}' has no transitions`, ['states', sn]);
@@ -479,7 +485,7 @@ export function parse(input, { defaults = {}, theme: forcePreset } = {}) {
   for (const b of Object.values(blocks)) for (const [side, list] of Object.entries(b.ports)) for (const p of list) {
     if (!used.has(`${b.name}.${p}`)) warn('unconnected-port', `block '${b.name}': port '${p}' is not connected to any net`, ['blocks', b.name, 'ports', side]);
   }
-  const layoutOut = parseLayout();
+  const layoutOut = parseLayout(Object.keys(ios).length + Object.keys(blocks).length);
   const { groups, parent } = parseGroups([...Object.keys(blocks), ...Object.keys(ios)], bdefs, 'block or input/output', 'block, input/output or group');
 
   if (!Object.keys(ios).length && !Object.keys(blocks).length && !Object.keys(bdefs).length) err('empty-spec', 'the spec declares no inputs, outputs or blocks', []);
