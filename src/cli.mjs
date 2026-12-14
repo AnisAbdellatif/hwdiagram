@@ -8,8 +8,10 @@ import { parse } from './spec.mjs';
 import { types, describe } from './reference.mjs';
 import { schema } from './schema.mjs';
 import { formatSpec } from './format.mjs';
+import { TEMPLATES, TEMPLATE_NAMES } from './templates.mjs';
 
-const HELP = `usage: hwdraw validate <spec.yaml|-> [--strict] [--fix] [--config file]
+const HELP = `usage: hwdraw init     [file|-] [--template|-t name] [--list] [--force|-f] [--json]
+       hwdraw validate <spec.yaml|-> [--strict] [--fix] [--config file]
        hwdraw fmt      <spec.yaml|-> [--write|-w] [--check] [--fix] [--json]
        hwdraw render   <spec.yaml|-> [-o out.svg|out.png|out.pdf|-] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug]
        hwdraw watch    <spec.yaml> [-o out.svg|out.png|out.pdf] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug] [--debounce ms]
@@ -34,6 +36,9 @@ const OPTIONS = {
   config: { type: 'string' },
   debug: { type: 'boolean' },
   debounce: { type: 'string' },
+  template: { type: 'string', short: 't' },
+  list: { type: 'boolean' },
+  force: { type: 'boolean', short: 'f' },
   help: { type: 'boolean', short: 'h' },
   version: { type: 'boolean' },
 };
@@ -57,6 +62,7 @@ export async function run(argv, deps = {}) {
     stderr = process.stderr,
     readFile = (p) => readFileSync(p, 'utf8'),
     writeFile = (p, d) => writeFileSync(p, d),
+    exists = existsSync,
     spawn = spawnSync,
   } = deps;
   const json = argv.includes('--json');
@@ -88,6 +94,36 @@ export async function run(argv, deps = {}) {
       if (file) throw new CliError(2, 'usage', `'${cmd}' takes no input file\n${HELP}`);
       if (cmd === 'describe' && !v.json) out(describe() + '\n');
       else j(cmd === 'schema' ? schema() : cmd === 'types' ? types() : { text: describe(), ...types() });
+      return 0;
+    }
+    if (cmd === 'init') {
+      if (extra.length) throw new CliError(2, 'usage', `init takes at most one output file\n${HELP}`);
+      if (v.list) {
+        const list = TEMPLATE_NAMES.map((name) => ({ name, defaultFile: TEMPLATES[name].defaultFile, description: TEMPLATES[name].description }));
+        if (v.json) j({ ok: true, templates: list });
+        else {
+          const pad = Math.max(...TEMPLATE_NAMES.map((n) => n.length));
+          for (const t of list) out(`${t.name.padEnd(pad)}  ${t.description}\n`);
+        }
+        return 0;
+      }
+      const tplName = v.template ?? 'datapath';
+      if (!Object.hasOwn(TEMPLATES, tplName)) {
+        throw new CliError(2, 'unknown-template', `unknown template '${tplName}'; valid: ${TEMPLATE_NAMES.join(', ')}`);
+      }
+      const tpl = TEMPLATES[tplName];
+      const target = file ?? tpl.defaultFile;
+      if (target === '-') {
+        if (v.json) j({ ok: true, template: tplName, content: tpl.content });
+        else out(tpl.content);
+        return 0;
+      }
+      if (exists(target) && !v.force) {
+        throw new CliError(2, 'file-exists', `${target} already exists (pass --force to overwrite)`);
+      }
+      writeFile(target, tpl.content);
+      if (v.json) j({ ok: true, file: target, template: tplName });
+      else out(target + '\n');
       return 0;
     }
     if (!['validate', 'render', 'inspect', 'fmt', 'watch'].includes(cmd)) throw new CliError(2, 'usage', `${cmd ? `unknown command '${cmd}'` : 'missing command'}\n${HELP}`);

@@ -24,7 +24,7 @@ nets:                              # from -> to[, to2] [: width [label]]
   - r.q -> y : 16
 ```
 
-Net syntax: endpoints are an input/output name or `block.port`; `a -> x, y` fans out; width is a positive integer (>1 draws a bus); text after the width is a label. Inputs are sources, outputs are targets, each target has one driver. Any block can override its ports with `ports: {W|E|N|S: [names]}` and its look with `label`, `fill`, `stroke`, `dash`, `size: [w, h]`.
+Net syntax: endpoints are an input/output name or `block.port`; `a -> x, y` fans out; width is a positive integer (>1 draws a bus); text after the width is a label; trailing `{dashed, bidir, thick, color=<c>}` styles the wire. Inputs are sources, outputs are targets, each target has one driver. Any block can override its ports with `ports: {W|E|N|S: [names]}` and its look with `label` (`\n` breaks lines on blocks and nets), `fill`, `stroke`, `dash`, `size: [w, h]`, `layer: first|last`.
 
 ### Widths and slices
 
@@ -79,32 +79,62 @@ blocks: {f: {type: fifo}}
 
 `extends` is a built-in or another user type (default `box`); other keys are defaults the block can override. `hwdraw.config.yaml` in the cwd (or `--config file`) may hold `types:` and `theme:` defaults; the spec wins.
 
+### Layout and groups
+
+- `layout: {direction?: right|down|left|up, density?: compact|normal|wide, spacing?: px, elk?: {opt: str}}` controls flow direction, spacing, and raw ELK options. Set `layer: first|last` on blocks or states to pin them to the first/last layer.
+- `groups: {name: {label?, members?, groups?, fill?, stroke?, dash?}}` draws labeled dashed containers around blocks or states (nesting supported via `groups:`). See [examples/groups.yaml](examples/groups.yaml).
+
+### FSM mode
+
+Specs with `states:` / `transitions:` (or explicit `mode: fsm`) render finite state machines with initial arrows, double-ring `accepting` states, Moore `outputs:` dividers, curved self-loops, styled transitions, and `groups:`:
+
+```yaml
+states:
+  IDLE: {initial: true, outputs: "ready=1"}
+  BUSY: {outputs: "busy=1"}
+  DONE: {accepting: true}
+transitions:
+  - IDLE -> BUSY : start
+  - BUSY -> BUSY : wait
+  - BUSY -> DONE : done
+  - BUSY -> IDLE : rst {dashed}
+```
+
+See [examples/fsm.yaml](examples/fsm.yaml).
+
 ## CLI
 
 ```
-hwdraw validate <spec|-> [--strict] [--config f]
-hwdraw render   <spec|-> [-o out.svg|png|pdf|-] [--png] [--pdf] [--json] [--strict] [--theme name] [--config f]
+hwdraw init     [file|-] [--template|-t name] [--list] [--force|-f] [--json]
+hwdraw validate <spec|-> [--strict] [--fix] [--config f]
+hwdraw fmt      <spec|-> [--write|-w] [--check] [--fix] [--json]
+hwdraw render   <spec|-> [-o out.svg|png|pdf|-] [--png] [--pdf] [--json] [--strict] [--theme name] [--config f] [--debug]
+hwdraw watch    <spec> [-o out.svg|png|pdf] [--png] [--pdf] [--json] [--strict] [--theme name] [--config f] [--debug] [--debounce ms]
 hwdraw inspect  <spec|-> [--strict] [--theme name] [--config f]
 hwdraw types | schema | describe [--json]
 ```
 
+- `init` scaffolds a starter spec (`datapath`, `pipeline`, `fsm`, `system`, `config`; use `--list` to view or `-` for stdout).
+- `fmt` formats specs canonically while preserving comments; `--fix` (on `fmt` or `validate`) applies unambiguous auto-repairs (port lists, side names, YAML net quoting, duplicate ports, 1-edit key typos).
+- `render --debug` overlays node/label bounding boxes, port pins, and layout metrics on the SVG.
+- `watch` re-renders automatically when the spec or config file changes (`--json` emits NDJSON events).
 - `validate`, `render --json`, `inspect`, `types`, `schema` print JSON. `describe` prints a ~400-token reference for prompts (`--json` for structured).
 - Diagnostics: `{code, severity, message, path, line, col, valid?, suggestion?}`. `--strict` fails on warnings.
 - `render --json`: `{ok, errors, warnings, outputs: {svg, png, pdf}, metrics}`.
-- `inspect`: resolved blocks (ports with in/out directions and widths), nets (width, label, fan-out, role clock/reset), `unconnected` ports, and layout `metrics`: `canvas`, `nodes` (bbox), `edgeCrossings`, `bendCount`, `labelCollisions`, `droppedLabels`, `backwardEdges`.
+- `inspect`: resolved blocks/states (ports with in/out directions and widths), nets/transitions, `unconnected` ports, and layout `metrics`: `canvas`, `nodes` (bbox), `edgeCrossings`, `bendCount`, `labelCollisions`, `droppedLabels`, `backwardEdges`.
 - Exit codes: 0 ok, 1 invalid spec, 2 usage/IO error, 3 conversion failure (`rsvg-convert` missing).
 
 ## Library
 
 ```js
-import { render, validate, inspect, describe, schema } from 'hwdraw';
+import { render, validate, inspect, describe, schema, format } from 'hwdraw';
 const { svg, errors, warnings, model, metrics } = await render(yamlTextOrObject, { theme: 'dark' }); // svg null on errors
 ```
 
-Also exported: `parse`, `layout`, `renderSvg`, `REGISTRY`, `TYPES`, `THEMES`, `DEFAULT_THEME`. Types in `types/index.d.ts`. `schema/hwdraw.schema.json` is generated: `npm run schema` (a test fails if it drifts).
+Also exported: `parse`, `layout`, `renderSvg`, `formatSpec`, `REGISTRY`, `TYPES`, `THEMES`, `DEFAULT_THEME`. Types in `types/index.d.ts`. `schema/hwdraw.schema.json` is generated: `npm run schema` (a test fails if it drifts).
 
 ## Agent loop
 
-`describe` -> draft the spec -> `validate` (fix errors from `path`/`valid`/`suggestion`) -> `render --json --png` -> look at the PNG, `inspect` and fix crossings/backward edges/label collisions -> repeat.
+`describe` -> draft the spec (or `init`) -> `validate --fix --strict` -> `inspect` (check crossings/backward edges/label collisions/unconnected) -> `render --debug --png` if layout is tight -> final `render --json --png`. See [prompts/agent-prompt.md](prompts/agent-prompt.md) for a copy-pasteable LLM system prompt with few-shot examples and troubleshooting.
 
-Not yet: timing diagrams (use WaveDrom), FSMs.
+Not yet: timing diagrams (use WaveDrom).

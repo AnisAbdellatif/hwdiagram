@@ -1,0 +1,126 @@
+// Starter templates for `hwdraw init`.
+
+export const TEMPLATES = {
+  datapath: {
+    description: 'Clocked accumulator datapath with inferred bus widths',
+    defaultFile: 'diagram.yaml',
+    content: `title: Accumulator Datapath
+clock: clk
+inputs:
+  x: 16
+  clear: 1
+  en: 1
+outputs:
+  sum: 16
+blocks:
+  zero: {type: const, label: "0"}
+  add: {type: add}
+  mux: {type: mux}
+  acc: {type: reg, label: acc, en: true, init: 0}
+nets:
+  - x -> add.a
+  - acc.q -> add.b, sum
+  - add.y -> mux.in0
+  - zero.y -> mux.in1
+  - clear -> mux.sel
+  - mux.y -> acc.d
+  - en -> acc.en
+`,
+  },
+
+  pipeline: {
+    description: '2-stage clocked pipeline with split/concat and groups',
+    defaultFile: 'pipeline.yaml',
+    content: `title: 2-Stage Pipeline
+clock: clk
+inputs:
+  data_in: 16
+outputs:
+  data_out: 16
+blocks:
+  sp: {type: split, parts: {hi: 8, lo: 8}}
+  r_hi: {type: reg, label: hi_reg}
+  r_lo: {type: reg, label: lo_reg}
+  inv: {type: not}
+  cat: {type: concat, parts: {hi: 8, lo: 8}}
+  r_out: {type: reg, label: out_reg}
+groups:
+  stage1: {label: "Stage 1", members: [sp, r_hi, r_lo]}
+  stage2: {label: "Stage 2", members: [inv, cat, r_out]}
+nets:
+  - data_in -> sp.a
+  - sp.hi -> r_hi.d
+  - sp.lo -> r_lo.d
+  - r_hi.q -> inv.a
+  - inv.y -> cat.hi
+  - r_lo.q -> cat.lo
+  - cat.y -> r_out.d
+  - r_out.q -> data_out
+`,
+  },
+
+  fsm: {
+    description: '3-state hardware FSM with outputs, self-loop, and dashed reset',
+    defaultFile: 'fsm.yaml',
+    content: `title: Controller FSM
+states:
+  IDLE: {initial: true, outputs: "ready=1"}
+  BUSY: {outputs: "busy=1"}
+  DONE: {accepting: true, outputs: "valid=1"}
+transitions:
+  - IDLE -> BUSY : start
+  - BUSY -> BUSY : wait
+  - BUSY -> DONE : done
+  - DONE -> IDLE : ack
+  - BUSY -> IDLE : rst {dashed}
+`,
+  },
+
+  system: {
+    description: 'Generic service architecture with custom types, groups, and net styles',
+    defaultFile: 'system.yaml',
+    content: `title: Service Architecture
+types:
+  service: {extends: box, shape: rounded}
+  db: {extends: box, shape: cylinder}
+  queue: {extends: box, shape: hexagon}
+inputs:
+  req: 1
+outputs:
+  resp: 1
+blocks:
+  api: {type: service, label: "API\\nGateway", ports: {W: [in:1], E: [job:1, out:1], S: [db:1]}}
+  q: {type: queue, label: "Job Queue", ports: {W: [enq:1], E: [deq:1]}}
+  worker: {type: service, label: Worker, ports: {W: [in:1], E: [store:1]}}
+  pg: {type: db, label: Postgres, ports: {N: [q:1], W: [w:1]}}
+groups:
+  backend: {label: Backend, members: [q, worker, pg]}
+nets:
+  - req -> api.in
+  - api.out -> resp
+  - api.job -> q.enq : 1 enqueue {dashed}
+  - q.deq -> worker.in : 1 dequeue
+  - api.db -> pg.q : 1 query {bidir}
+  - worker.store -> pg.w : 1 write
+`,
+  },
+
+  config: {
+    description: 'Starter hwdraw.config.yaml with theme and reusable custom types',
+    defaultFile: 'hwdraw.config.yaml',
+    content: `theme: light
+types:
+  fifo:
+    extends: box
+    shape: cylinder
+    label: FIFO
+    ports: {W: [din], E: [dout]}
+  service:
+    extends: box
+    shape: rounded
+    ports: {W: [in], E: [out]}
+`,
+  },
+};
+
+export const TEMPLATE_NAMES = Object.keys(TEMPLATES);
