@@ -22,9 +22,10 @@ export function describe() {
   });
   return [
     'hwdraw: YAML spec -> block diagram SVG. Ports sit on fixed sides (W in, E out by default); wires auto-route.',
-    'top keys: title, inputs {name: width}, outputs {name: width}, blocks {name: {type, label?, ports?, fill?, stroke?, dash?, size?, <options>}}, nets [..], theme, types.',
-    'net: "from -> to[, to2] [: width [label]]"; endpoint = input/output name or block.port; fan-out with commas; a target has one driver; width is a positive integer (>1 draws a bus).',
-    'ports: {W: [names], E: [...], N: [...], S: [...]} overrides default ports on any block.',
+    'top keys: title, inputs {name: width}, outputs {name: width}, blocks {name: {type, label?, ports?, fill?, stroke?, dash?, size?, <options>}}, nets [..], theme, types, clock.',
+    'net: "from -> to[, to2] [: width [label]]"; endpoint = input/output name or block.port; fan-out with commas; a target has one driver; width is a positive integer (>1 draws a bus); omitted widths are inferred from ports. Endpoint slices: a[7:0], blk.q[3].',
+    'ports: {W: [names], E: [...], N: [...], S: [...]} overrides default ports on any block; a port may carry a width: a:8 or {name: a, width: 8}.',
+    "clock: implicit (hide reg clk ports) | <name> (1-bit input wired to every reg clk); clk/rst wires draw dashed.",
     'block types [default ports]:', ...rows,
     `shapes (box shape:): ${t.shapes.join(', ')}`,
     `theme: preset name (${t.theme.presets.join(', ')}) or {preset?, ${Object.keys(t.theme.keys).join(', ')}}`,

@@ -6,11 +6,11 @@ import { THEMES } from './themes.mjs';
 
 export { TYPES };
 const COMMON_KEYS = ['type', 'label', 'ports', 'fill', 'stroke', 'dash', 'size'];   // allowed on every block / type def
-const TOP_KEYS = ['title', 'inputs', 'outputs', 'blocks', 'nets', 'theme', 'types'];
+const TOP_KEYS = ['title', 'inputs', 'outputs', 'blocks', 'nets', 'theme', 'types', 'clock'];
 const SIDE_ALIAS = { west: 'W', east: 'E', north: 'N', south: 'S' };
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const okWidth = (w) => Number.isSafeInteger(w) && w > 0;
-const badName = (s) => !s || /[\s.,]|->/.test(s);
+const badName = (s) => !s || /[\s.,:[\]]|->/.test(s);
 const okColour = (v) => typeof v === 'string' && !!v.trim() && !/["'<>]/.test(v);
 
 const lev = (a, b) => {
@@ -99,6 +99,13 @@ export function parse(input, { defaults = {}, theme: forcePreset } = {}) {
       if (!keys.includes(k)) warn('unknown-key', `${who}: unknown key '${k}'`, kp, { valid: keys, suggestion: closest(k, keys) });
       else if (kind === 'int') { if (!(Number.isInteger(v) && v >= 1 && v <= 16)) err('bad-option', `${who}: ${k} must be an integer 1..16`, kp); }
       else if (kind === 'bool') { if (typeof v !== 'boolean') err('bad-option', `${who}: ${k} must be true or false`, kp); }
+      else if (kind === 'clock') { if (!(typeof v === 'boolean' || (typeof v === 'string' && !badName(v)))) err('bad-option', `${who}: ${k} must be true, false or the name of a clock input`, kp); }
+      else if (kind === 'reset') { if (!(typeof v === 'boolean' || v === 'async' || v === 'sync')) err('bad-option', `${who}: ${k} must be true, false, async or sync`, kp, { valid: [true, false, 'async', 'sync'] }); }
+      else if (kind === 'value') { if (!(typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v)))) err('bad-option', `${who}: ${k} must be a number or a string`, kp); }
+      else if (kind === 'parts') {
+        const ws = Array.isArray(v) ? v : isObj(v) ? Object.values(v) : [];
+        if (!ws.length || ws.length > 64 || !ws.every(okWidth) || (isObj(v) && Object.keys(v).some(badName))) err('bad-option', `${who}: ${k} must be a list of widths like [8, 8] or a mapping like {hi: 8, lo: 8}`, kp);
+      }
       else if (kind === 'list') { if (!Array.isArray(v)) err('bad-option', `${who}: ${k} must be a list`, kp); }
       else if (kind === 'shape') { if (!Object.hasOwn(SHAPES, v)) err('unknown-shape', `${who}: unknown shape ${JSON.stringify(v)}`, kp, { valid: Object.keys(SHAPES), suggestion: closest(v, Object.keys(SHAPES)) }); }
       else if (k === 'label') { if (typeof v !== 'string') err('bad-option', `${who}: label must be a string`, kp); }
@@ -111,7 +118,7 @@ export function parse(input, { defaults = {}, theme: forcePreset } = {}) {
   for (const [tn, d] of Object.entries(tdefs)) {
     const tp = ['types', tn], names = [...TYPES, ...Object.keys(tdefs)];
     if (Object.hasOwn(REGISTRY, tn)) { err('bad-type-def', `types.${tn}: '${tn}' is a built-in type and cannot be redefined`, tp); continue; }
-    if (badName(tn)) err('bad-name', `'${tn}' is not a valid type name (no whitespace, '.', ',' or '->')`, tp);
+    if (badName(tn)) err('bad-name', `'${tn}' is not a valid type name (no whitespace, '.', ',', ':', '[', ']' or '->')`, tp);
     if (!isObj(d)) { err('bad-type-def', `types.${tn} must be a mapping like {extends: box, shape: rounded}`, tp); continue; }
     const ext = d.extends ?? 'box';
     if (typeof ext !== 'string' || !names.includes(ext)) { err('bad-type-def', `types.${tn}: unknown extends ${JSON.stringify(ext)}`, [...tp, 'extends'], { valid: names, suggestion: closest(ext, names) }); continue; }
@@ -132,17 +139,24 @@ export function parse(input, { defaults = {}, theme: forcePreset } = {}) {
   const ios = Object.create(null);   // name -> { dir: 'in'|'out', width }
   for (const [sec, dir, defs] of [['inputs', 'in', inputs], ['outputs', 'out', outputs]]) {
     for (const [k, w] of Object.entries(defs)) {
-      if (badName(k)) err('bad-name', `'${k}' is not a valid name (no whitespace, '.', ',' or '->')`, [sec, k]);
+      if (badName(k)) err('bad-name', `'${k}' is not a valid name (no whitespace, '.', ',', ':', '[', ']' or '->')`, [sec, k]);
       if (!okWidth(w)) err('bad-width', `${sec}.${k}: width must be a positive integer, got ${JSON.stringify(w)}`, [sec, k]);
       if (ios[k]) err('duplicate', `'${k}' is declared as both input and output`, [sec, k]);
       ios[k] = { dir, width: okWidth(w) ? w : 1 };
     }
   }
+  // clock: implicit (no clk ports) | <name> (a 1-bit input auto-wired to every clocked block's clk port)
+  const clock = section('clock', (v) => typeof v === 'string' && (v === 'implicit' || !badName(v)), "'implicit' or the name of a 1-bit clock input", undefined);
+  const clockName = clock && clock !== 'implicit' ? clock : null;
+  if (clockName) {
+    if (!ios[clockName]) ios[clockName] = { dir: 'in', width: 1 };
+    else if (ios[clockName].dir !== 'in' || ios[clockName].width !== 1) err('bad-clock', `clock '${clockName}' must be a 1-bit input`, ['clock']);
+  }
 
   const blocks = Object.create(null), dirs = new Map();   // dirs: block -> Map(port -> 'in'|'out'), only for built-in default ports
   for (const [name, b0] of Object.entries(bdefs)) {
     const bp = ['blocks', name];
-    if (badName(name)) err('bad-name', `'${name}' is not a valid block name (no whitespace, '.', ',' or '->')`, bp);
+    if (badName(name)) err('bad-name', `'${name}' is not a valid block name (no whitespace, '.', ',', ':', '[', ']' or '->')`, bp);
     if (ios[name]) err('duplicate', `block '${name}' has the same name as an input/output`, bp);
     if (!isObj(b0)) { err('bad-structure', `block '${name}' must be a mapping with at least 'type'`, bp); continue; }
     const ut = typeof b0.type === 'string' ? utypes[b0.type] : undefined, base = ut ? ut.base : b0.type;
@@ -153,25 +167,35 @@ export function parse(input, { defaults = {}, theme: forcePreset } = {}) {
     checkFields(b0, base, bp, `block '${name}'`);
     const ent = REGISTRY[base], b = { ...ut?.def, ...b0, type: base, ...(ut && { utype: b0.type }) };
     const n = Number.isInteger(b.n) && b.n >= 1 && b.n <= 16 ? b.n : 2;
-    const custom = b.ports !== undefined;
-    let raw = custom ? b.ports : ent.ports({ ...b, n });
+    const clk = 'clk' in ent.options && (clock === 'implicit' ? false : clockName ? b.clk !== false : !!b.clk);
+    const custom = b.ports !== undefined, args = { ...b, n, clk };
+    let raw = custom ? b.ports : ent.ports(args);
     const dm = custom ? null : ent.dirs(raw);
     if (dm) dirs.set(name, new Map(Object.entries(dm)));
     if (!isObj(raw)) { err('bad-structure', `block '${name}': ports must be a mapping of side -> [names]`, [...bp, 'ports']); raw = {}; }
-    const ports = { W: [], E: [], N: [], S: [] }, seen = new Set();
+    const ports = { W: [], E: [], N: [], S: [] }, seen = new Set(), widths = {};
     for (const [side0, list] of Object.entries(raw)) {
       const sp = [...bp, 'ports', side0];
       const side = 'WENS'.includes(side0) && side0.length === 1 ? side0 : SIDE_ALIAS[side0.toLowerCase()] ?? ('WENS'.includes(side0.toUpperCase()) && side0.length === 1 ? side0.toUpperCase() : null);
       if (!side) { err('port-side', `block '${name}': port side '${side0}' must be W, E, N or S`, sp, { valid: ['W', 'E', 'N', 'S'], suggestion: SIDE_ALIAS[closest(side0, Object.keys(SIDE_ALIAS))] }); continue; }
-      if (!Array.isArray(list) || !list.every((p) => typeof p === 'string')) { err('bad-structure', `block '${name}': ports.${side0} must be a list of port names, e.g. [a, b]`, sp); continue; }
-      for (const p of list) {
-        if (badName(p)) err('bad-name', `block '${name}': '${p}' is not a valid port name (no whitespace, '.', ',' or '->')`, sp);
+      const shape = () => err('bad-structure', `block '${name}': ports.${side0} must be a list of port names, e.g. [a, 'b:8', {name: c, width: 4}]`, sp);
+      if (!Array.isArray(list)) { shape(); continue; }
+      for (const p0 of list) {
+        // 'name', 'name:width', {name, width} or {name: width}
+        let p = p0, w;
+        if (isObj(p0)) [p, w] = 'name' in p0 ? [p0.name, p0.width] : Object.keys(p0).length === 1 ? Object.entries(p0)[0] : [];
+        else if (typeof p0 === 'string' && p0.includes(':')) [p, w] = [p0.slice(0, p0.indexOf(':')).trim(), Number(p0.slice(p0.indexOf(':') + 1).trim() || NaN)];
+        if (typeof p !== 'string') { shape(); continue; }
+        if (w !== undefined && !okWidth(w)) err('bad-width', `block '${name}': port '${p}' width must be a positive integer, got ${JSON.stringify(w)}`, sp);
+        else if (w !== undefined) widths[p] = w;
+        if (badName(p)) err('bad-name', `block '${name}': '${p}' is not a valid port name (no whitespace, '.', ',', ':', '[', ']' or '->')`, sp);
         if (seen.has(p)) err('duplicate-port', `block '${name}': port '${p}' is declared more than once`, sp);
         seen.add(p);
+        ports[side].push(p);
       }
-      ports[side].push(...list);
     }
-    blocks[name] = { ...b, name, ports, portDirs: dm, label: typeof b.label === 'string' ? b.label : ent.label?.(name) ?? base };
+    const fixed = Object.entries(ent.widths?.(args) ?? {}).filter(([p]) => seen.has(p));
+    blocks[name] = { ...b, name, ports, widths: { ...Object.fromEntries(fixed), ...widths }, portDirs: dm, label: typeof b.label === 'string' ? b.label : ent.label?.(name) ?? base };
   }
 
   const portSet = (bn) => Object.values(blocks[bn].ports).flat();
@@ -183,7 +207,7 @@ export function parse(input, { defaults = {}, theme: forcePreset } = {}) {
       if (e.length !== 1 || (e[0][1] !== null && typeof e[0][1] === 'object')) return bad();
       line = `${e[0][0]}: ${e[0][1] ?? ''}`;
     }
-    const m = /^\s*(\S*?)\s*->\s*([^:]*?)\s*(?::\s*(.*))?$/s.exec(String(line));
+    const m = /^\s*(\S*?)\s*->\s*((?:[^:[]|\[[^\]]*\])*?)\s*(?::\s*(.*))?$/s.exec(String(line));
     if (!m) return bad();
     const [, from, toList, tail = ''] = m;
     const tm = /^(?:([-+]?\d*\.?\d+)(?=\s|$))?\s*(.*)$/s.exec(tail.trim());
@@ -197,9 +221,25 @@ export function parse(input, { defaults = {}, theme: forcePreset } = {}) {
     lines.push({ from, tos: tos.filter(Boolean), width, label: tm[2] || null, index: i + 1, path: np });
   });
 
+  // clocked blocks: clk: <name> or top-level clock: <name> wires the clk port unless a net already drives it
+  const explicitTo = new Set(lines.flatMap((l) => l.tos));
+  for (const b of Object.values(blocks)) {
+    if (!('clk' in REGISTRY[b.type].options) || !portSet(b.name).includes('clk')) continue;
+    const src = typeof b.clk === 'string' ? b.clk : clockName, to = `${b.name}.clk`;
+    if (src && !explicitTo.has(to)) lines.push({ from: src, tos: [to], width: null, label: null, index: `${to} (auto)`, path: typeof b.clk === 'string' ? ['blocks', b.name, 'clk'] : ['clock'] });
+  }
+
   const used = new Set(), driven = new Set();
-  const resolve = (ref, role, n, report) => {                 // true if the endpoint is valid
+  const resolve = (ref, role, n, report) => {                 // true if the endpoint is valid; strips a [hi:lo] / [bit] slice into n.fs / n.ts
     const e = report ? err : () => {};
+    const sm = /^(.*?)\[(\d+)(?::(\d+))?\]$/.exec(ref);
+    if (sm) {
+      const hi = Number(sm[2]), lo = Number(sm[3] ?? sm[2]);
+      if (lo > hi) { e('bad-slice', `net #${n.index}: slice '${ref}' must be [hi:lo] with hi >= lo`, n.path); return false; }
+      ref = sm[1];
+      n[role === 'from' ? 'fs' : 'ts'] = { hi, lo, text: sm[3] === undefined ? `[${hi}]` : `[${hi}:${lo}]` };
+    } else if (/[[\]]/.test(ref)) { e('bad-slice', `net #${n.index}: '${ref}' has a malformed slice; use name[7:0] or name[3]`, n.path); return false; }
+    n[role] = ref;
     const parts = ref.split('.');
     if (parts.length > 2 || parts.some((p) => !p) || /\s|->/.test(ref)) { e('bad-ref', `net #${n.index}: '${ref}' is not 'name' or 'block.port'`, n.path); return false; }
     const [bn, pn] = parts;
@@ -207,8 +247,6 @@ export function parse(input, { defaults = {}, theme: forcePreset } = {}) {
       const io = ios[bn];
       if (!io) { e('unknown-endpoint', `net #${n.index}: '${ref}' is neither a declared input/output nor 'block.port'`, n.path, { valid: Object.keys(ios), suggestion: closest(bn, Object.keys(ios)) }); return false; }
       if ((role === 'from') !== (io.dir === 'in')) { e('io-direction', `net #${n.index}: '${ref}' is an ${io.dir}put and cannot be a ${role === 'from' ? 'source' : 'target'}`, n.path); return false; }
-      if (n.width && n.width !== io.width) { e('width-mismatch', `net #${n.index}: '${ref}' is ${io.width} bits wide but the net says ${n.width}`, n.path); return false; }
-      n.width ??= io.width;
       used.add(bn);
       return true;
     }
@@ -221,19 +259,60 @@ export function parse(input, { defaults = {}, theme: forcePreset } = {}) {
   };
   for (const l of lines) {
     l.tos.forEach((to, k) => {
-      const n = { from: l.from, to, width: l.width, label: l.label, index: l.index, path: l.path };
-      resolve(l.from, 'from', n, k === 0);
-      const b = resolve(to, 'to', n, true);
+      const n = { from: l.from, to, width: l.width, label: l.label, index: l.index, path: l.path, line: l };
+      const a = resolve(l.from, 'from', n, k === 0), b = resolve(to, 'to', n, true);
+      // shortcut: multi-driver compares refs textually, so overlapping slices (x[7:0], x[3:0]) are not caught
       if (b && driven.has(to)) err('multi-driver', `net #${n.index}: '${to}' is driven by more than one net`, n.path);
       if (b) driven.add(to);
-      n.width ??= 1;
+      n.ok = a && b;
       nets.push(n);
     });
     if (!l.tos.length) resolve(l.from, 'from', { ...l }, true);
   }
-  const widths = new Map();
-  for (const n of nets) { const w = widths.get(n.from) ?? widths.set(n.from, { set: new Set(), path: n.path }).get(n.from); w.set.add(n.width); delete n.path; }
-  for (const [from, { set, path }] of widths) if (set.size > 1 && used.has(from)) warn('width-conflict', `'${from}' drives nets of different widths (${[...set].join(', ')})`, path);
+
+  // width inference: known port widths (ios, declared, fixed by the type) flow along nets, then through widthGroups, to a fixed point
+  const pw = new Map(Object.entries(ios).map(([k, io]) => [k, io.width]));
+  for (const b of Object.values(blocks)) for (const [p, w] of Object.entries(b.widths)) pw.set(`${b.name}.${p}`, w);
+  const ok = nets.filter((n) => n.ok), sw = (n, r) => { const sl = n[r === 'from' ? 'fs' : 'ts']; return sl ? sl.hi - sl.lo + 1 : pw.get(n[r]); };
+  const fill = (ref, w) => (w == null || pw.has(ref) ? false : (pw.set(ref, w), true));
+  for (let more = true; more;) {
+    more = false;
+    for (let ch = true; ch;) {
+      ch = false;
+      for (const n of ok) {
+        const k = n.width ?? sw(n, 'from') ?? sw(n, 'to');
+        if (!n.fs) ch = fill(n.from, k) || ch;
+        if (!n.ts) ch = fill(n.to, k) || ch;
+      }
+    }
+    for (const b of Object.values(blocks)) for (const g of REGISTRY[b.type].widthGroups?.(b) ?? []) {
+      const refs = g.filter((p) => portSet(b.name).includes(p)).map((p) => `${b.name}.${p}`), k = refs.map((r) => pw.get(r)).find((w) => w != null);
+      for (const r of refs) more = fill(r, k) || more;
+    }
+  }
+  const reported = new Set();
+  for (const n of nets) {
+    const f = n.ok ? sw(n, 'from') : null, t = n.ok ? sw(n, 'to') : null, x = n.width, ft = n.line.from, tt = n.to + (n.ts?.text ?? '');
+    for (const [r, sl, txt] of [[n.from, n.fs, ft], [n.to, n.ts, tt]]) {
+      if (n.ok && sl && pw.has(r) && sl.hi >= pw.get(r)) err('bad-slice', `net #${n.index}: '${txt}' is out of range; '${r}' is ${pw.get(r)} bits wide`, n.path);
+    }
+    const msg = x != null && f != null && x !== f ? `'${ft}' is ${f} bits wide but the net says ${x}`
+      : x != null && t != null && x !== t ? `'${tt}' is ${t} bits wide but the net says ${x}`
+        : f != null && t != null && f !== t ? `'${ft}' is ${f} bits wide but '${tt}' is ${t}` : null;
+    if (msg && !reported.has(msg)) { reported.add(msg); err('width-mismatch', `net #${n.index}: ${msg}`, n.path); }
+    n.width = x ?? f ?? t;
+    if (n.width == null) {
+      n.width = 1;
+      if (n.ok && !reported.has(n.line)) { reported.add(n.line); warn('width-unknown', `net #${n.index}: no width is known for '${ft}' -> '${tt}'; assuming 1 (add ': width' or a port width like 'name:8')`, n.path); }
+    }
+  }
+  const pn = (r) => r.split('.').at(-1);
+  const role = (n) => (pn(n.from) === 'clk' || pn(n.to) === 'clk' || n.from === clockName ? 'clock' : pn(n.from) === 'rst' || pn(n.to) === 'rst' ? 'reset' : null);
+  nets.forEach((n, i) => {
+    const r = n.ok && role(n);
+    nets[i] = { from: n.from, to: n.to, width: n.width, label: n.label, index: n.index, ...(n.fs && { fromSlice: n.fs.text }), ...(n.ts && { toSlice: n.ts.text }), ...(r && { role: r }) };
+  });
+  for (const b of Object.values(blocks)) b.widths = Object.fromEntries(Object.values(b.ports).flat().filter((p) => pw.has(`${b.name}.${p}`)).map((p) => [p, pw.get(`${b.name}.${p}`)]));
   for (const [name, io] of Object.entries(ios)) if (!used.has(name)) warn('unused-io', `${io.dir}put '${name}' is not connected to any net`, [io.dir === 'in' ? 'inputs' : 'outputs', name]);
   for (const b of Object.values(blocks)) for (const [side, list] of Object.entries(b.ports)) for (const p of list) {
     if (!used.has(`${b.name}.${p}`)) warn('unconnected-port', `block '${b.name}': port '${p}' is not connected to any net`, ['blocks', b.name, 'ports', side]);

@@ -3,11 +3,11 @@ title: gain_control
 inputs: {ain_data: 16, ain_sync: 1, regif_addr: 8, regif_cs: 1, regif_wen: 1, regif_data_in: 8}
 outputs: {aout_data: 16, aout_sync: 1, regif_data_out: 8}
 blocks:
-  s2p: {type: box, label: serial→parallel, ports: {W: [ain_data, ain_sync], E: [smp_data], S: [valid, ack]}}
+  s2p: {type: box, label: serial→parallel, ports: {W: [ain_data, ain_sync], E: [smp_data], S: [valid:1, ack:1]}}
   mul: {type: mul, label: "×"}
   shr: {type: op, label: ">> 6"}
   sat: {type: op, label: saturate}
-  p2s: {type: box, label: parallel→serial, ports: {W: [smp_data], S: [valid, ack], E: [aout_data, aout_sync]}}
+  p2s: {type: box, label: parallel→serial, ports: {W: [smp_data], S: [valid:1, ack:1], E: [aout_data, aout_sync]}}
   hs: {type: and}
   z: {type: op, label: addr = 0}
   sel: {type: and}
@@ -30,7 +30,7 @@ nets:
   - p2s.ack -> hs.in1
   - hs.y -> s2p.ack, p2s.valid
   - regif_addr -> z.a : 8
-  - z.y -> sel.in0
+  - z.y -> sel.in0 : 1
   - regif_cs -> sel.in1
   - sel.y -> we.in0
   - regif_wen -> we.in1

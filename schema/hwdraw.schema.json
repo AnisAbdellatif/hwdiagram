@@ -48,7 +48,9 @@
                   "and",
                   "or",
                   "xor",
-                  "not"
+                  "not",
+                  "split",
+                  "concat"
                 ]
               },
               {
@@ -81,7 +83,35 @@
             "additionalProperties": {
               "type": "array",
               "items": {
-                "type": "string"
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "width": {
+                        "type": "integer",
+                        "minimum": 1
+                      }
+                    },
+                    "required": [
+                      "name"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "minProperties": 1,
+                    "maxProperties": 1,
+                    "additionalProperties": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                ]
               }
             }
           },
@@ -124,6 +154,27 @@
           "en": {
             "type": "boolean"
           },
+          "clk": {
+            "type": [
+              "boolean",
+              "string"
+            ],
+            "description": "true adds a clk port; a name also wires it from that input"
+          },
+          "rst": {
+            "enum": [
+              true,
+              false,
+              "async",
+              "sync"
+            ]
+          },
+          "init": {
+            "type": [
+              "number",
+              "string"
+            ]
+          },
           "n": {
             "type": "integer",
             "minimum": 1,
@@ -134,6 +185,27 @@
           },
           "binary": {
             "type": "boolean"
+          },
+          "parts": {
+            "oneOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "minItems": 1
+              },
+              {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "minProperties": 1
+              }
+            ],
+            "description": "part widths, MSB first: [8, 8] or {hi: 8, lo: 8}"
           }
         },
         "allOf": [
@@ -179,9 +251,30 @@
               "properties": {
                 "en": {
                   "type": "boolean"
+                },
+                "clk": {
+                  "type": [
+                    "boolean",
+                    "string"
+                  ],
+                  "description": "true adds a clk port; a name also wires it from that input"
+                },
+                "rst": {
+                  "enum": [
+                    true,
+                    false,
+                    "async",
+                    "sync"
+                  ]
+                },
+                "init": {
+                  "type": [
+                    "number",
+                    "string"
+                  ]
                 }
               },
-              "description": "clocked register: d (+ en when en: true) -> q, with clock triangle"
+              "description": "clocked register: d (+ en when en: true) -> q, clock triangle; clk: true adds S port clk (clk: name wires it from that input); rst: true|async|sync adds S port rst; init: value is shown"
             }
           },
           {
@@ -390,13 +483,89 @@
               "properties": {},
               "description": "inverter: a -> y"
             }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "split"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "parts": {
+                  "oneOf": [
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "minItems": 1
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "minProperties": 1
+                    }
+                  ],
+                  "description": "part widths, MSB first: [8, 8] or {hi: 8, lo: 8}"
+                }
+              },
+              "description": "bus splitter: a (width = sum of parts) -> one E output per part (o0.. or the parts names), MSB part first; parts: [8, 8] or {hi: 8, lo: 8}"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "concat"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "parts": {
+                  "oneOf": [
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "minItems": 1
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "minProperties": 1
+                    }
+                  ],
+                  "description": "part widths, MSB first: [8, 8] or {hi: 8, lo: 8}"
+                }
+              },
+              "description": "bus concatenation: one W input per part (in0.. or the parts names), MSB part first -> y (width = sum of parts)"
+            }
           }
         ]
       }
     },
     "nets": {
       "type": "array",
-      "description": "'from -> to[, to2] [: width [label]]'",
+      "description": "'from -> to[, to2] [: width [label]]'; an endpoint may carry a bit slice: a[7:0], blk.q[3]",
       "items": {
         "oneOf": [
           {
@@ -409,6 +578,10 @@
           }
         ]
       }
+    },
+    "clock": {
+      "type": "string",
+      "description": "'implicit' hides clk ports; a name declares that 1-bit input and wires it to every reg's clk"
     },
     "theme": {
       "oneOf": [
@@ -458,6 +631,9 @@
               "type": "string"
             },
             "gate": {
+              "type": "string"
+            },
+            "muted": {
               "type": "string"
             },
             "fontSize": {
@@ -510,7 +686,35 @@
             "additionalProperties": {
               "type": "array",
               "items": {
-                "type": "string"
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "width": {
+                        "type": "integer",
+                        "minimum": 1
+                      }
+                    },
+                    "required": [
+                      "name"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "minProperties": 1,
+                    "maxProperties": 1,
+                    "additionalProperties": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                ]
               }
             }
           },
@@ -553,6 +757,27 @@
           "en": {
             "type": "boolean"
           },
+          "clk": {
+            "type": [
+              "boolean",
+              "string"
+            ],
+            "description": "true adds a clk port; a name also wires it from that input"
+          },
+          "rst": {
+            "enum": [
+              true,
+              false,
+              "async",
+              "sync"
+            ]
+          },
+          "init": {
+            "type": [
+              "number",
+              "string"
+            ]
+          },
           "n": {
             "type": "integer",
             "minimum": 1,
@@ -563,6 +788,27 @@
           },
           "binary": {
             "type": "boolean"
+          },
+          "parts": {
+            "oneOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "minItems": 1
+              },
+              {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "minProperties": 1
+              }
+            ],
+            "description": "part widths, MSB first: [8, 8] or {hi: 8, lo: 8}"
           }
         }
       }

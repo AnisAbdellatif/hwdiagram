@@ -6,8 +6,14 @@ import { DEFAULT_THEME } from './measure.mjs';
 const optSchema = (kind) => ({
   int: { type: 'integer', minimum: 1, maximum: 16 }, bool: { type: 'boolean' }, list: { type: 'array' },
   shape: { enum: Object.keys(SHAPES) },
+  clock: { type: ['boolean', 'string'], description: 'true adds a clk port; a name also wires it from that input' },
+  reset: { enum: [true, false, 'async', 'sync'] },
+  value: { type: ['number', 'string'] },
+  parts: { oneOf: [{ type: 'array', items: width, minItems: 1 }, { type: 'object', additionalProperties: width, minProperties: 1 }], description: 'part widths, MSB first: [8, 8] or {hi: 8, lo: 8}' },
 }[kind]);
-const strList = { type: 'array', items: { type: 'string' } };
+const width = { type: 'integer', minimum: 1 };
+// a port is 'name', 'name:width', {name, width} or {name: width}
+const portList = { type: 'array', items: { anyOf: [{ type: 'string' }, { type: 'object', properties: { name: { type: 'string' }, width }, required: ['name'] }, { type: 'object', minProperties: 1, maxProperties: 1, additionalProperties: width }] } };
 const sides = ['W', 'E', 'N', 'S'];
 
 export function schema() {
@@ -16,7 +22,7 @@ export function schema() {
   for (const t of Object.values(REGISTRY)) for (const [k, v] of Object.entries(t.options)) allOpts[k] = optSchema(v);
   const common = {
     label: { type: 'string' },
-    ports: { type: 'object', propertyNames: { enum: [...sides, ...sides.map((s) => s.toLowerCase()), 'west', 'east', 'north', 'south'] }, additionalProperties: strList },
+    ports: { type: 'object', propertyNames: { enum: [...sides, ...sides.map((s) => s.toLowerCase()), 'west', 'east', 'north', 'south'] }, additionalProperties: portList },
     fill: { type: 'string' }, stroke: { type: 'string' },
     dash: { oneOf: [{ type: 'number', exclusiveMinimum: 0 }, { type: 'string' }] },
     size: { type: 'array', items: { type: 'number', exclusiveMinimum: 0 }, minItems: 2, maxItems: 2 },
@@ -50,9 +56,10 @@ export function schema() {
       },
       nets: {
         type: 'array',
-        description: "'from -> to[, to2] [: width [label]]'",
+        description: "'from -> to[, to2] [: width [label]]'; an endpoint may carry a bit slice: a[7:0], blk.q[3]",
         items: { oneOf: [{ type: 'string' }, { type: 'object', minProperties: 1, maxProperties: 1 }] },
       },
+      clock: { type: 'string', description: "'implicit' hides clk ports; a name declares that 1-bit input and wires it to every reg's clk" },
       theme: { oneOf: [presets, { type: 'object', properties: { preset: presets, ...themeProps }, additionalProperties: false }] },
       types: {
         type: 'object',

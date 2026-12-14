@@ -31,7 +31,7 @@ test('labelCollisions: label/label and label/block', () => {
 test('inspect resolves ports, directions, fan-out, unconnected, metrics', async () => {
   const r = await inspect('inputs: {a: 8}\noutputs: {y: 8, z: 8}\nblocks:\n  r: {type: reg, en: true}\nnets:\n  - a -> r.d : 8 data\n  - r.q -> y, z : 8\n');
   assert.equal(r.ok, true);
-  assert.deepEqual(r.blocks[0].ports.W, [{ name: 'd', dir: 'in' }, { name: 'en', dir: 'in' }]);
+  assert.deepEqual(r.blocks[0].ports.W, [{ name: 'd', dir: 'in', width: 8 }, { name: 'en', dir: 'in', width: 1 }]);
   assert.deepEqual(r.nets.find((n) => n.from === 'r.q'), { from: 'r.q', to: ['y', 'z'], width: 8, label: null, fanout: 2 });
   assert.deepEqual(r.unconnected, ['r.en']);
   for (const k of ['edgeCrossings', 'bendCount', 'labelCollisions', 'droppedLabels', 'backwardEdges']) assert.equal(typeof r.metrics[k], 'number');

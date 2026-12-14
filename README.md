@@ -24,26 +24,50 @@ nets:                              # from -> to[, to2] [: width [label]]
   - r.q -> y : 16
 ```
 
-Net syntax: endpoints are an input/output name or `block.port`; `a -> x, y` fans out; width is a positive integer (>1 draws a bus, default 1); text after the width is a label. Inputs are sources, outputs are targets, each target has one driver. Any block can override its ports with `ports: {W|E|N|S: [names]}` and its look with `label`, `fill`, `stroke`, `dash`, `size: [w, h]`.
+Net syntax: endpoints are an input/output name or `block.port`; `a -> x, y` fans out; width is a positive integer (>1 draws a bus); text after the width is a label. Inputs are sources, outputs are targets, each target has one driver. Any block can override its ports with `ports: {W|E|N|S: [names]}` and its look with `label`, `fill`, `stroke`, `dash`, `size: [w, h]`.
+
+### Widths and slices
+
+A port may declare a width: `ports: {W: [a:8, {name: b, width: 4}], E: [y]}`. A net without `: width` takes the width of its source (input or port), else of its target; widths then spread through type width groups (`reg` d/q, `mux` inputs/y, `op` a/b/y, `not` a/y, `and`/`or`/`xor` inputs/y; `reg` en/clk/rst are 1 bit) until nothing changes. Connected known widths that disagree are a `width-mismatch` error; a net with no known width is drawn 1 bit with a `width-unknown` warning.
+
+An endpoint may carry a bit slice: `a[7:0] -> lo`, `a[3] -> b3`, `p.o[7:4] -> y[3:0]`. The net width is the slice width, the range must fit the port (`bad-slice`), and a small `[7:0]` label is drawn at the wire.
+
+### Clock and reset
+
+`reg` takes `clk: true` (S port `clk`, drawn at the clock triangle) or `clk: <input>` (also wired from that input), `rst: true|async|sync` (S port `rst`) and `init: <value>` (shown under the label). Top level `clock: clk` declares a 1-bit input `clk` and wires it to every reg's `clk` port (unless a net already drives it, or the reg says `clk: false`); `clock: implicit` hides clk ports (the triangle stays). Wires touching `clk`/`rst` ports draw thin, dashed, in theme `muted`.
+
+```yaml
+clock: clk
+inputs: {wdata: 16, rst: 1}
+blocks:
+  sp:  {type: split, parts: {hi: 8, lo: 8}}
+  rh:  {type: reg, rst: async, init: 0}
+  cat: {type: concat, parts: [8, 8]}
+nets: [wdata -> sp.a, sp.hi -> rh.d, rst -> rh.rst, "wdata[3:0] -> ..."]
+```
+
+See [examples/regbank.yaml](examples/regbank.yaml).
 
 ### Block types
 
 | type | default ports | options | notes |
 |---|---|---|---|
 | `box` | none (set `ports:`) | shape | generic block; shape: rect, rounded (default), ellipse, diamond, hexagon, cylinder |
-| `reg` | W: d; E: q | en (bool) | clocked register; `en: true` adds W `en` |
+| `reg` | W: d; E: q | en (bool), clk (bool or input name), rst (bool, async, sync), init (value) | clocked register; `en: true` adds W `en`; clk/rst add S ports |
 | `mux` | W: in0, in1; E: y; S: sel | n (int), labels (list) | in0..in{n-1} |
 | `op` | W: a; E: y | binary (bool) | text-label box; `binary: true` adds `b` |
 | `const` | E: y | - | `label` is the value (default 0) |
 | `add` `sub` `mul` `cmp` | W: a, b; E: y | - | circled + − × = |
 | `and` `or` `xor` | W: in0, in1; E: y | n (int) | n inputs, default 2 |
 | `not` | W: a; E: y | - | inverter |
+| `split` | W: a; E: o0, o1.. | parts (list or map) | bus splitter bar; `parts: [8, 8]` or `{hi: 8, lo: 8}`, MSB first; a = sum of parts |
+| `concat` | W: in0, in1..; E: y | parts (list or map) | bus concatenation bar; y = sum of parts |
 
 `n` is an integer 1..16. `hwdraw types` prints this table (plus examples) from the live registry.
 
 ### Theme
 
-`theme: dark` or `theme: {preset: dark, box: '#123'}`. Presets: light, dark, mono, print, blueprint. Keys: font, stroke, bg, text, bubble, box, reg, op, gate (colours), fontSize, wire, bus (numbers). `--theme name` forces a preset.
+`theme: dark` or `theme: {preset: dark, box: '#123'}`. Presets: light, dark, mono, print, blueprint. Keys: font, stroke, bg, text, bubble, box, reg, op, gate, muted (colours), fontSize, wire, bus (numbers). `--theme name` forces a preset.
 
 ### User types and config
 
@@ -67,7 +91,7 @@ hwdraw types | schema | describe [--json]
 - `validate`, `render --json`, `inspect`, `types`, `schema` print JSON. `describe` prints a ~400-token reference for prompts (`--json` for structured).
 - Diagnostics: `{code, severity, message, path, line, col, valid?, suggestion?}`. `--strict` fails on warnings.
 - `render --json`: `{ok, errors, warnings, outputs: {svg, png, pdf}, metrics}`.
-- `inspect`: resolved blocks (ports with in/out directions), nets (width, label, fan-out), `unconnected` ports, and layout `metrics`: `canvas`, `nodes` (bbox), `edgeCrossings`, `bendCount`, `labelCollisions`, `droppedLabels`, `backwardEdges`.
+- `inspect`: resolved blocks (ports with in/out directions and widths), nets (width, label, fan-out, role clock/reset), `unconnected` ports, and layout `metrics`: `canvas`, `nodes` (bbox), `edgeCrossings`, `bendCount`, `labelCollisions`, `droppedLabels`, `backwardEdges`.
 - Exit codes: 0 ok, 1 invalid spec, 2 usage/IO error, 3 conversion failure (`rsvg-convert` missing).
 
 ## Library

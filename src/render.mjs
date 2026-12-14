@@ -47,25 +47,36 @@ export function renderSvg(g, model, info = {}) {
 
   // wires: fan-out branches share trunk segments, so each segment / junction dot is drawn once
   const pk = (p) => `${num(p.x)},${num(p.y)}`, drawn = new Set(), dots = new Set(), groups = new Map();
+  let slices = '';
+  const slice = (x, y, str, a) => { const w = measure(str, f.mux), l = a === 'end' ? x - w : x; info.labels.push({ x0: l, x1: l + w, y0: y - f.mux, y1: y + f.mux * 0.3 }); slices += text(x, y, str, { a, sz: f.mux, halo: true }); };
   for (const e of g.edges) {
-    const bus = e.net.width > 1, segs = [];
-    let d = '', last = null;
+    const bus = e.net.width > 1, segs = [], muted = !!e.net.role;
+    let d = '', last = null, branch = null;   // branch: first segment not shared with an earlier edge (where a slice label goes)
     for (const s of e.sections ?? []) {
       const pts = [s.startPoint, ...(s.bendPoints ?? []), s.endPoint];
       for (const p of pts) ext(p.x, p.y);
       for (let i = 0; i + 1 < pts.length; i++) {
         const a = pts[i], c = pts[i + 1], k = `${bus}|${[pk(a), pk(c)].sort().join('|')}`;
         segs.push([a, c]);
+        if (!branch && !drawn.has(k)) branch = [a, c];
         if (drawn.has(k) && i + 2 < pts.length) continue;   // keep the last segment so the arrowhead is drawn
         drawn.add(k);
         if (last !== pk(a)) d += S`M${a.x} ${a.y}`;
         d += S`L${c.x} ${c.y}`; last = pk(c);
       }
     }
-    if (d) body += `<path d="${d}" fill="none" ${sw(bus ? t.bus : t.wire)} marker-end="url(#arr)"/>`;
-    for (const j of e.junctionPoints ?? []) if (!dots.has(pk(j))) { dots.add(pk(j)); body += S`<circle cx="${j.x}" cy="${j.y}" r="3.2" fill="${t.stroke}"/>`; }
+    // clock/reset nets: thin dashed muted wires
+    const style = muted ? S`stroke="${t.muted}" stroke-width="${Number(t.wire)}" stroke-dasharray="4 3" stroke-linejoin="round"` : sw(bus ? t.bus : t.wire);
+    if (d) body += `<path d="${d}" fill="none" ${style} marker-end="url(#${muted ? 'arrm' : 'arr'})"/>`;
+    for (const j of e.junctionPoints ?? []) if (!dots.has(pk(j))) { dots.add(pk(j)); body += S`<circle cx="${j.x}" cy="${j.y}" r="3.2" fill="${muted ? t.muted : t.stroke}"/>`; }
+    if (e.net.fromSlice && branch) {
+      const [a, c] = branch, hz = Math.abs(a.y - c.y) < 0.5;
+      slice(hz ? a.x + 4 : a.x + 5, hz ? a.y - 5 : a.y + (c.y > a.y ? f.mux + 4 : -6), e.net.fromSlice, 'start');
+    }
+    const end = e.sections?.at(-1)?.endPoint;
+    if (e.net.toSlice && end) slice(end.x - 10, end.y - 5, e.net.toSlice, 'end');
     if (bus || e.net.label) {
-      const key = `${e.net.from}|${e.net.width}|${e.net.label ?? ''}`;
+      const key = `${e.net.from}${e.net.fromSlice ?? ''}|${e.net.width}|${e.net.label ?? ''}`;
       (groups.get(key) ?? groups.set(key, { net: e.net, segs: [] }).get(key)).segs.push(...segs);
     }
   }
@@ -84,7 +95,7 @@ export function renderSvg(g, model, info = {}) {
     if (net.width > 1) slashes += horiz ? line(mx - 3, my + 6, mx + 3, my - 6, 1.2) : line(mx - 6, my + 3, mx + 6, my - 3, 1.2);
     labels += horiz ? text(mx, my - 9, str, { sz: f.bus, halo: true }) : text(mx + 8, my + f.bus * 0.35, str, { a: 'start', sz: f.bus, halo: true });
   }
-  body += slashes + labels;
+  body += slashes + labels + slices;
 
   let title = '';
   if (model.title) {
@@ -95,6 +106,7 @@ export function renderSvg(g, model, info = {}) {
   const minX = x0 - 16, minY = y0 - 16, W = x1 - x0 + 32, H = y1 - y0 + 32;
   info.canvas = { width: W, height: H };
   return S`<svg xmlns="http://www.w3.org/2000/svg" width="${W * 1.6}" height="${H * 1.6}" viewBox="${minX} ${minY} ${W} ${H}" font-family="${t.font}">`
-    + S`<defs><marker id="arr" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,1 L8,4.5 L0,8" fill="${t.stroke}"/></marker></defs>`
+    + S`<defs><marker id="arr" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,1 L8,4.5 L0,8" fill="${t.stroke}"/></marker>`
+    + S`<marker id="arrm" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0,1 L8,4.5 L0,8" fill="${t.muted}"/></marker></defs>`
     + S`<rect x="${minX}" y="${minY}" width="${W}" height="${H}" fill="${t.bg}"/>${title}${body}</svg>`;
 }

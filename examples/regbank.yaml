@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=../schema/hwdraw.schema.json
+# Register bank: clock wired implicitly from `clock: clk`, widths inferred (no ': width' needed).
+title: regbank
+clock: clk
+inputs: {wdata: 16, we: 1, rst: 1}
+outputs: {rdata: 16, flags: 4}
+blocks:
+  sp: {type: split, parts: {hi: 8, lo: 8}}
+  rh: {type: reg, label: reg_hi, en: true, rst: async, init: 0}
+  rl: {type: reg, label: reg_lo, en: true, rst: async, init: 0}
+  st: {type: reg, label: status, rst: sync, init: 0}
+  cat: {type: concat, parts: [8, 8]}
+nets:
+  - wdata -> sp.a
+  - sp.hi -> rh.d
+  - sp.lo -> rl.d
+  - we -> rh.en, rl.en
+  - rst -> rh.rst, rl.rst, st.rst
+  - wdata[3:0] -> st.d
+  - rh.q -> cat.in0
+  - rl.q -> cat.in1
+  - cat.y -> rdata
+  - st.q -> flags

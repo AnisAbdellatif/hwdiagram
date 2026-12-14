@@ -66,7 +66,7 @@ test('warnings', () => {
   assert.ok(w('blocks:\n  m: {type: add, colour: red}').includes('unknown-key'));
   assert.ok(w('foo: 1\nblocks:\n  m: {type: add}').includes('unknown-key'));
   const spec = 'inputs: {a: 1}\nblocks:\n  b: {type: box, ports: {W: [x], E: [y]}}\n  c: {type: box, ports: {W: [x, w]}}\nnets: ["b.y -> c.x : 8", "b.y -> c.w : 4", a -> b.x]';
-  assert.ok(w(spec).includes('width-conflict'));
+  assert.ok(parse(spec).errors.some((e) => e.code === 'width-mismatch'), 'one source port cannot drive two widths');
 });
 
 test('suggestions', () => {

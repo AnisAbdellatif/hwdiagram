@@ -24,7 +24,7 @@ export interface Model {
   title: string | null;
   ios: Record<string, { dir: 'in' | 'out'; width: number }>;
   blocks: Record<string, any>;
-  nets: { from: string; to: string; width: number; label: string | null; index: number }[];
+  nets: { from: string; to: string; width: number; label: string | null; index: number | string; fromSlice?: string; toSlice?: string; role?: 'clock' | 'reset' }[];
   theme: Record<string, string | number>;
 }
 
@@ -49,8 +49,8 @@ export interface InspectResult {
   warnings: Diagnostic[];
   title?: string | null;
   ios?: { name: string; dir: 'in' | 'out'; width: number }[];
-  blocks?: { name: string; type: string; userType?: string; label: string; ports: Partial<Record<'W' | 'E' | 'N' | 'S', { name: string; dir: Dir }[]>> }[];
-  nets?: { from: string; to: string[]; width: number; label: string | null; fanout: number }[];
+  blocks?: { name: string; type: string; userType?: string; label: string; ports: Partial<Record<'W' | 'E' | 'N' | 'S', { name: string; dir: Dir; width: number | null }[]>> }[];
+  nets?: { from: string; to: string[]; width: number; label: string | null; fanout: number; role?: "clock" | "reset" }[];
   unconnected?: string[];
   metrics?: Metrics;
 }

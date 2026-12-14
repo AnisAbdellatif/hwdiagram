@@ -1,4 +1,5 @@
 // Single source of truth for block types: options, default ports + directions, size, drawing, docs.
+// widths(b): fixed port widths; widthGroups(b): lists of ports that share one width (used by width inference).
 // draw(c, n, b): c = render context { S, sw, paint, text, line, t, f, fs }, n = { x, y, w, h, ports[{side,name,px,py}] }.
 import { measure, bands } from './measure.mjs';
 
@@ -36,7 +37,8 @@ export const SHAPES = {
 function boxSize(b, { fs, f }) {
   const { W, E, N, S } = b.ports, { top, bottom } = bands(b, fs);
   const lw = maxW(W, f.port) + maxW(E, f.port) + 28;
-  const nsw = Math.max((N.length + 1) * Math.max(46, maxW(N, f.port) + 12), (S.length + 1) * Math.max(46, maxW(S, f.port) + 12));
+  const gap = b.type === 'reg' ? 30 : 46;
+  const nsw = Math.max((N.length + 1) * Math.max(gap, maxW(N, f.port) + 12), (S.length + 1) * Math.max(gap, maxW(S, f.port) + 12));
   const w = Math.max(measure(b.label, f.title) * 1.1 + 24, lw, nsw, b.type === 'reg' ? 60 : 90);
   const h = Math.max(Math.max(W.length, E.length) * 26 + top + bottom - 10, 64);
   const sh = SHAPES[b.shape];
@@ -49,10 +51,13 @@ function boxDraw(c, n, b) {
   const sh = SHAPES[b.shape] ?? SHAPES.rounded, mx = x + w / 2, my = y + h / 2;
   let s = sh.draw(c, n, c.paint(b, b.type === 'box' ? c.t.box : c.t.reg), b);
   s += text(mx, sh.center ? my + f.title * 0.35 : y + bd.titleY + (sh.pad ?? 0), b.label, { bold: true, sz: f.title });
-  // clock triangle: bottom centre, or bottom-left when S ports would land on it
-  const cx = b.ports.S.length ? x + 14 : x + w / 2;
-  if (b.type === 'reg') s += S`<path d="M${cx - 7} ${y + h} L${cx} ${y + h - 9} L${cx + 7} ${y + h}" fill="none" ${c.sw(1.2)}/>`;
+  const reg = b.type === 'reg', clk = reg && n.ports.find((p) => p.side === 'S' && p.name === 'clk');
+  if (reg && b.init != null) s += text(mx, y + bd.titleY + f.mux + 3, `init ${b.init}`, { sz: f.mux });
+  // clock triangle: on the clk port, else bottom centre, or bottom-left when S ports would land on it
+  const cx = clk ? clk.px : b.ports.S.length ? x + 14 : x + w / 2;
+  if (reg) s += S`<path d="M${cx - 7} ${y + h} L${cx} ${y + h - 9} L${cx + 7} ${y + h}" fill="none" ${c.sw(1.2)}/>`;
   for (const p of n.ports) {
+    if (p === clk) continue;   // the triangle is its label
     let { px, py } = p;
     if (sh.edge) {   // non-rectangular outline: stub from the bounding-box port to the outline, label at the outline
       const hz = p.side === 'W' || p.side === 'E', sg = p.side === 'W' || p.side === 'N' ? -1 : 1;
@@ -99,11 +104,42 @@ function orDraw(c, { x, y, w, h, ports }, b) {
 }
 const nGate = (draw, what) => ({
   options: { n: 'int' }, ports: (b) => ({ W: idx('in', b.n ?? 2), E: ['y'] }), dirs: sideDirs,
+  widthGroups: (b) => [[...idx('in', b.n ?? 2), 'y']],
   size: (b) => [52, 22 * Math.max(b.ports.W.length, 2) + 12], draw,
   example: `blocks: {g: {type: ${what}, n: 3}}`, doc: `${what.toUpperCase()} gate, inputs in0..in{n-1} (n default 2) -> output y`,
 });
 
 const boxMargins = (b, fs) => bands(b, fs);
+
+// split/concat: parts [8, 8] (names p0, p1) or {hi: 8, lo: 8}; first part = most significant bits
+const partList = (b, p) => (Array.isArray(b.parts) ? b.parts.map((w, i) => [`${p}${i}`, w]) : Object.entries(b.parts ?? { [`${p}0`]: 1, [`${p}1`]: 1 }));
+const partRanges = (b, p) => {
+  let hi = partList(b, p).reduce((a, [, w]) => a + w, 0);
+  return Object.fromEntries(partList(b, p).map(([n, w]) => { const r = w > 1 ? `[${hi - 1}:${hi - w}]` : `[${hi - 1}]`; hi -= w; return [n, r]; }));
+};
+const sumParts = (b, p) => partList(b, p).reduce((a, [, w]) => a + w, 0);
+// thin bar; the parts side carries bit-range labels above short stubs, so the node bbox holds the labels
+const bar = (many, one, pfx, bus) => ({
+  options: { parts: 'parts' }, label: () => '',
+  ports: (b) => ({ [many]: partList(b, pfx).map(([n]) => n), [many === 'E' ? 'W' : 'E']: [bus] }), dirs: sideDirs,
+  widths: (b) => ({ ...Object.fromEntries(partList(b, pfx)), [bus]: sumParts(b, pfx) }),
+  size: (b, { f }) => [Math.max(...Object.values(partRanges(b, pfx)).map((r) => measure(r, f.mux))) + 22, 22 * Math.max(partList(b, pfx).length, 2) + 8],
+  draw(c, { x, y, w, h, ports }, b) {
+    const { S, text, line, f } = c, bx = many === 'E' ? x + 6 : x + w - 12, rg = partRanges(b, pfx);
+    const wd = { ...Object.fromEntries(partList(b, pfx)), [bus]: sumParts(b, pfx) };
+    let s = S`<rect x="${bx}" y="${y}" width="6" height="${h}" ${c.paint(b, c.t.stroke, 1)}/>`;
+    for (const p of ports) {
+      const e = p.side === 'E' ? bx + 6 : bx;
+      s += line(p.px, p.py, e, p.py, wd[p.name] > 1 ? c.t.bus : c.t.wire);
+      if (p.side === many) s += text(many === 'E' ? bx + 9 : x + 2, p.py - 4, rg[p.name], { a: 'start', sz: f.mux });
+    }
+    return s;
+  },
+  example: `blocks: {s: {type: ${one}, parts: [8, 8]}}`,
+  doc: one === 'split'
+    ? 'bus splitter: a (width = sum of parts) -> one E output per part (o0.. or the parts names), MSB part first; parts: [8, 8] or {hi: 8, lo: 8}'
+    : 'bus concatenation: one W input per part (in0.. or the parts names), MSB part first -> y (width = sum of parts)',
+});
 
 export const REGISTRY = {
   box: {
@@ -113,12 +149,16 @@ export const REGISTRY = {
     doc: `generic labelled block with user ports (ports: {W,E,N,S: [names]}); shape: ${Object.keys(SHAPES).join('|')} (default rounded)`,
   },
   reg: {
-    options: { en: 'bool' }, ports: (b) => ({ W: ['d', ...(b.en ? ['en'] : [])], E: ['q'] }), dirs: sideDirs,
+    options: { en: 'bool', clk: 'clock', rst: 'reset', init: 'value' },
+    ports: (b) => ({ W: ['d', ...(b.en ? ['en'] : [])], E: ['q'], S: [...(b.clk ? ['clk'] : []), ...(b.rst ? ['rst'] : [])] }), dirs: sideDirs,
+    widths: () => ({ en: 1, clk: 1, rst: 1 }), widthGroups: () => [['d', 'q']],
     size: boxSize, margins: boxMargins, draw: boxDraw,
-    example: 'blocks: {r: {type: reg, label: count, en: true}}', doc: 'clocked register: d (+ en when en: true) -> q, with clock triangle',
+    example: 'blocks: {r: {type: reg, label: count, en: true, rst: async, init: 0}}',
+    doc: 'clocked register: d (+ en when en: true) -> q, clock triangle; clk: true adds S port clk (clk: name wires it from that input); rst: true|async|sync adds S port rst; init: value is shown',
   },
   mux: {
     options: { n: 'int', labels: 'list' }, ports: (b) => ({ W: idx('in', b.n ?? 2), S: ['sel'], E: ['y'] }), dirs: sideDirs,
+    widthGroups: (b) => [[...idx('in', b.n ?? 2), 'y']],
     size: (b) => [34, 28 * Math.max(b.ports.W.length, 2) + 18],
     draw(c, { x, y, w, h, ports }, b) {
       const { S, text, line, f } = c, k = Math.min(14, h * 0.18), slope = (px) => k * (px - x) / w;
@@ -134,6 +174,7 @@ export const REGISTRY = {
   },
   op: {
     options: { binary: 'bool' }, ports: (b) => ({ W: ['a', ...(b.binary ? ['b'] : [])], E: ['y'] }), dirs: sideDirs,
+    widthGroups: () => [['a', 'b', 'y']],
     size: (b, { f }) => [Math.max(measure(b.label, f.op) + 24, 56), Math.max(b.ports.W.length, b.ports.E.length) * 24 + 16],
     draw: (c, { x, y, w, h }, b) => c.S`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" ${c.paint(b, c.t.op)}/>`
       + c.text(x + w / 2, y + h / 2 + c.f.op * 0.35, b.label, { sz: c.f.op }),
@@ -156,11 +197,13 @@ export const REGISTRY = {
   or: nGate(orDraw, 'or'),
   xor: nGate(orDraw, 'xor'),
   not: {
-    options: {}, ports: () => ({ W: ['a'], E: ['y'] }), dirs: sideDirs,
+    options: {}, ports: () => ({ W: ['a'], E: ['y'] }), dirs: sideDirs, widthGroups: () => [['a', 'y']],
     size: () => [40, 34],
     draw: (c, { x, y, w, h }, b) => c.S`<path d="M${x} ${y} L${x + w - 7} ${y + h / 2} L${x} ${y + h} Z" ${c.paint(b, c.t.gate)}/><circle cx="${x + w - 4}" cy="${y + h / 2}" r="3.5" fill="${c.t.bubble}" ${c.sw(1.4)}/>`,
     example: 'blocks: {i: {type: not}}', doc: 'inverter: a -> y',
   },
+  split: bar('E', 'split', 'o', 'a'),
+  concat: bar('W', 'concat', 'in', 'y'),
 };
 
 export const TYPES = Object.keys(REGISTRY);
