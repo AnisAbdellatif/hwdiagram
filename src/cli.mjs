@@ -9,15 +9,18 @@ import { types, describe } from './reference.mjs';
 import { schema } from './schema.mjs';
 import { formatSpec } from './format.mjs';
 import { TEMPLATES, TEMPLATE_NAMES } from './templates.mjs';
+import { validScale } from './measure.mjs';
 
 const HELP = `usage: hwdraw init     [file|-] [--template|-t name] [--list] [--force|-f] [--json]
        hwdraw validate <spec.yaml|-> [--strict] [--fix] [--config file]
        hwdraw fmt      <spec.yaml|-> [--write|-w] [--check] [--fix] [--json]
-       hwdraw render   <spec.yaml|-> [-o out.svg|out.png|out.pdf|-] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug]
-       hwdraw watch    <spec.yaml> [-o out.svg|out.png|out.pdf] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug] [--debounce ms]
+       hwdraw render   <spec.yaml|-> [-o out.svg|out.png|out.pdf|-] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug] [--scale n]
+       hwdraw watch    <spec.yaml> [-o out.svg|out.png|out.pdf] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug] [--scale n] [--debounce ms]
        hwdraw inspect  <spec.yaml|-> [--strict] [--theme name] [--config file]   resolved model + layout metrics (JSON)
        hwdraw types | schema | describe [--json]   language reference (types/schema: JSON; describe: prompt-sized text)
        hwdraw mcp                                  run MCP server over stdio (JSON-RPC 2.0)
+
+--scale n multiplies the SVG width/height attrs (default 1.6, max 20); png/pdf are rasterised from them, so it also sets raster resolution
 
 config: hwdraw.config.yaml in the cwd (or --config) may hold 'types:' and 'theme:' defaults; the spec wins
 
@@ -37,6 +40,7 @@ const OPTIONS = {
   config: { type: 'string' },
   debug: { type: 'boolean' },
   debounce: { type: 'string' },
+  scale: { type: 'string' },
   template: { type: 'string', short: 't' },
   list: { type: 'boolean' },
   force: { type: 'boolean', short: 'f' },
@@ -136,7 +140,12 @@ export async function run(argv, deps = {}) {
     if (!['validate', 'render', 'inspect', 'fmt', 'watch'].includes(cmd)) throw new CliError(2, 'usage', `${cmd ? `unknown command '${cmd}'` : 'missing command'}\n${HELP}`);
     if (!file || extra.length) throw new CliError(2, 'usage', `expected exactly one input file (or -)\n${HELP}`);
     if (cmd === 'fmt' && v.write && file === '-') throw new CliError(2, 'usage', '--write requires a file path, not stdin');
-    if (cmd === 'watch') return runWatch(file, v);
+    let scale;
+    if (v.scale !== undefined) {
+      scale = Number(v.scale);
+      if (v.scale.trim() === '' || !validScale(scale)) throw new CliError(2, 'usage', `--scale must be a number > 0 and <= 20 (got '${v.scale}')`);
+    }
+    if (cmd === 'watch') return runWatch(file, v, scale);
 
     let text;
     try { text = file === '-' ? await stdin() : readFile(file); }
@@ -195,7 +204,7 @@ export async function run(argv, deps = {}) {
     if (failed) { report(outputs); return 1; }
 
     const { renderModel } = await import('./api.mjs');
-    const { svg, metrics } = await renderModel(model, { debug: !!v.debug });
+    const { svg, metrics } = await renderModel(model, { debug: !!v.debug, scale });
     if (plan.stdout) { out(svg); return 0; }
 
     Object.assign(outputs, writeOutputs(plan, svg));
@@ -230,7 +239,7 @@ export async function run(argv, deps = {}) {
     return outputs;
   }
 
-  async function runWatch(file, v) {
+  async function runWatch(file, v, scale) {
     if (file === '-' || v.output === '-') throw new CliError(2, 'usage', 'watch requires file paths (no stdin/stdout)');
     let debounceMs = 120;
     if (v.debounce !== undefined) {
@@ -254,7 +263,7 @@ export async function run(argv, deps = {}) {
           else for (const d of [...errors, ...warnings]) stderr.write(fmt(d) + '\n');
           return;
         }
-        const { svg, metrics } = await renderModel(model, { debug: !!v.debug });
+        const { svg, metrics } = await renderModel(model, { debug: !!v.debug, scale });
         const outputs = writeOutputs(plan, svg);
         if (v.json) {
           out(JSON.stringify({ ok: true, event: 'render', outputs, metrics, warnings }) + '\n');

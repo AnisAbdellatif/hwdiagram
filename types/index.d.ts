@@ -23,6 +23,8 @@ export interface ParseOptions {
 export interface RenderOptions extends ParseOptions {
   /** include debug overlay (bounding boxes, port anchors, bend points, label boxes) */
   debug?: boolean;
+  /** multiplies the SVG width/height attributes (default 1.6, > 0 and <= 20); also sets png/pdf raster resolution */
+  scale?: number;
 }
 
 export interface Model {

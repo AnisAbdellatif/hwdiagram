@@ -1,5 +1,5 @@
 // Draw an ELK-laid-out graph as a textbook-style SVG block diagram.
-import { DEFAULT_THEME, measure, fonts, LINE, extraH } from './measure.mjs';
+import { DEFAULT_THEME, measure, fonts, LINE, extraH, scaleOf } from './measure.mjs';
 import { REGISTRY } from './registry.mjs';
 import { renderFsmSvg } from './fsm.mjs';
 import { debugOverlay } from './debug.mjs';
@@ -201,10 +201,12 @@ export function renderSvg(g, model, info = {}, opts = {}) {
     ext(cx - tw / 2, ty - tsz);
   }
   const minX = x0 - 16, minY = y0 - 16, W = x1 - x0 + 32, H = y1 - y0 + 32;
+  const sc = scaleOf(opts);
   info.canvas = { width: W, height: H };
   const mkMarker = (id, fill, rev = false) => S`<marker id="${id}" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="${rev ? 'auto-start-reverse' : 'auto'}"><path d="M0,1 L8,4.5 L0,8" fill="${fill}"/></marker>`;
   const defs = mkMarker('arr', t.stroke) + mkMarker('arrm', t.muted) + [...extraMarkers].map(([id, m]) => mkMarker(id, m.fill, m.rev)).join('');
-  return S`<svg xmlns="http://www.w3.org/2000/svg" width="${W * 1.6}" height="${H * 1.6}" viewBox="${minX} ${minY} ${W} ${H}" font-family="${t.font}">`
+  return S`<svg xmlns="http://www.w3.org/2000/svg" width="${W * sc}" height="${H * sc}" viewBox="${minX} ${minY} ${W} ${H}" font-family="${t.font}" role="img" aria-labelledby="hwdraw-title">`
+    + `<title id="hwdraw-title">${esc(model.title || "hwdraw diagram")}</title>`
     + `<defs>${defs}</defs>`
     + S`<rect x="${minX}" y="${minY}" width="${W}" height="${H}" fill="${t.bg}"/>${title}${body}${debugOverlay(g, info, opts, S, esc)}</svg>`;
 }

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import readline from 'node:readline';
 import { spawnSync } from 'node:child_process';
 import { validate, inspect, render } from './api.mjs';
+import { validScale } from './measure.mjs';
 import { formatSpec } from './format.mjs';
 import { types, describe } from './reference.mjs';
 import { schema } from './schema.mjs';
@@ -61,6 +62,7 @@ export const TOOLS = [
         theme: { type: 'string' },
         debug: { type: 'boolean' },
         image: { type: 'boolean', description: 'default true; also return a PNG image content block, needs rsvg-convert' },
+        scale: { type: 'number', exclusiveMinimum: 0, maximum: 20 },
       },
     },
   },
@@ -100,7 +102,7 @@ async function callTool(name, args, spawn = spawnSync) {
       return { text: JSON.stringify(r), isError: false };
     }
     case 'hwdraw_render': {
-      const { svg, metrics, errors, warnings } = await render(args.spec, { theme: args.theme, debug: !!args.debug });
+      const { svg, metrics, errors, warnings } = await render(args.spec, { theme: args.theme, debug: !!args.debug, scale: args.scale });
       const isError = errors.length > 0;
       let image;
       let imageError;
@@ -149,6 +151,9 @@ export async function handleRequest(msg, { spawn } = {}) {
     }
     if (['hwdraw_validate', 'hwdraw_inspect', 'hwdraw_render'].includes(name) && typeof args.spec !== 'string') {
       return err(id, -32602, `'spec' must be a string`);
+    }
+    if (name === 'hwdraw_render' && args.scale !== undefined && !validScale(args.scale)) {
+      return err(id, -32602, "'scale' must be a number > 0 and <= 20");
     }
     const { text, isError, image } = await callTool(name, args, spawn);
     return ok(id, {
