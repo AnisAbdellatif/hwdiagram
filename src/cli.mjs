@@ -7,8 +7,10 @@ import YAML from 'yaml';
 import { parse } from './spec.mjs';
 import { types, describe } from './reference.mjs';
 import { schema } from './schema.mjs';
+import { formatSpec } from './format.mjs';
 
-const HELP = `usage: hwdraw validate <spec.yaml|-> [--strict] [--config file]
+const HELP = `usage: hwdraw validate <spec.yaml|-> [--strict] [--fix] [--config file]
+       hwdraw fmt      <spec.yaml|-> [--write|-w] [--check] [--fix] [--json]
        hwdraw render   <spec.yaml|-> [-o out.svg|out.png|out.pdf|-] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file]
        hwdraw inspect  <spec.yaml|-> [--strict] [--theme name] [--config file]   resolved model + layout metrics (JSON)
        hwdraw types | schema | describe [--json]   language reference (types/schema: JSON; describe: prompt-sized text)
@@ -24,6 +26,9 @@ const OPTIONS = {
   pdf: { type: 'boolean' },
   json: { type: 'boolean' },
   strict: { type: 'boolean' },
+  fix: { type: 'boolean' },
+  write: { type: 'boolean', short: 'w' },
+  check: { type: 'boolean' },
   theme: { type: 'string' },
   config: { type: 'string' },
   help: { type: 'boolean', short: 'h' },
@@ -82,12 +87,46 @@ export async function run(argv, deps = {}) {
       else j(cmd === 'schema' ? schema() : cmd === 'types' ? types() : { text: describe(), ...types() });
       return 0;
     }
-    if (!['validate', 'render', 'inspect'].includes(cmd)) throw new CliError(2, 'usage', `${cmd ? `unknown command '${cmd}'` : 'missing command'}\n${HELP}`);
+    if (!['validate', 'render', 'inspect', 'fmt'].includes(cmd)) throw new CliError(2, 'usage', `${cmd ? `unknown command '${cmd}'` : 'missing command'}\n${HELP}`);
     if (!file || extra.length) throw new CliError(2, 'usage', `expected exactly one input file (or -)\n${HELP}`);
+    if (cmd === 'fmt' && v.write && file === '-') throw new CliError(2, 'usage', '--write requires a file path, not stdin');
 
     let text;
     try { text = file === '-' ? await stdin() : readFile(file); }
     catch (e) { throw new CliError(2, 'io-error', `cannot read ${file}: ${e.message}`); }
+
+    if (cmd === 'fmt') {
+      const r = formatSpec(text, { fix: !!v.fix });
+      if (!r.ok) {
+        if (v.json) j({ ok: false, errors: r.errors });
+        else for (const d of r.errors) stderr.write(fmt(d) + '\n');
+        return 1;
+      }
+      if (v.check) {
+        if (v.json) j({ ok: !r.changed, changed: r.changed, fixes: r.fixes });
+        else if (r.changed) stderr.write(`${file}: needs formatting\n`);
+        return r.changed ? 1 : 0;
+      }
+      if (v.write) {
+        if (r.changed) writeFile(file, r.text);
+        if (v.json) j({ ok: true, changed: r.changed, fixes: r.fixes });
+        else out(file + '\n');
+        return 0;
+      }
+      if (v.json) j({ ok: true, changed: r.changed, fixes: r.fixes, text: r.text });
+      else out(r.text);
+      return 0;
+    }
+
+    let fixRes = null;
+    if (cmd === 'validate' && v.fix) {
+      fixRes = formatSpec(text, { fix: true });
+      if (fixRes.ok && fixRes.changed) {
+        text = fixRes.text;
+        if (file !== '-') writeFile(file, text);
+      }
+    }
+
     const popts = { defaults: loadConfig(v.config), theme: v.theme };
     const { model, errors, warnings } = parse(text, popts);
     const failed = errors.length > 0 || (v.strict && warnings.length > 0);
@@ -99,7 +138,7 @@ export async function run(argv, deps = {}) {
     }
     const report = (outputs, metrics) => {
       if (v.json || cmd === 'validate') {
-        out(JSON.stringify({ ok: !failed, errors, warnings, ...(outputs && { outputs }), ...(metrics && { metrics }) }, null, 2) + '\n');
+        out(JSON.stringify({ ok: !failed, errors, warnings, ...(fixRes && { fixed: fixRes.changed, fixes: fixRes.fixes }), ...(outputs && { outputs }), ...(metrics && { metrics }) }, null, 2) + '\n');
       } else for (const d of [...errors, ...warnings]) stderr.write(fmt(d) + '\n');
     };
     if (cmd === 'validate') { report(); return failed ? 1 : 0; }

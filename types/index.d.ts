@@ -55,6 +55,10 @@ export interface InspectResult {
   metrics?: Metrics;
 }
 
+export interface FormatFix { code: string; path: string; message: string }
+export interface FormatResult { ok: boolean; text: string; changed: boolean; fixes: FormatFix[]; errors?: { code: string; message: string }[] }
+export function formatSpec(input: string, opts?: { fix?: boolean }): FormatResult;
+export function format(input: string, opts?: { fix?: boolean }): FormatResult;
 export function parse(spec: Spec, opts?: ParseOptions): ParseResult;
 export function layout(model: Model): Promise<any>;
 export function renderSvg(laidOut: any, model: Model, info?: object): string;

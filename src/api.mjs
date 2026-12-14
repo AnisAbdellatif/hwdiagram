@@ -3,6 +3,7 @@ import { parse } from './spec.mjs';
 import { layout } from './layout.mjs';
 import { renderSvg } from './render.mjs';
 import { computeMetrics } from './metrics.mjs';
+export { formatSpec, formatSpec as format } from './format.mjs';
 
 /** lay out + draw a parsed model */
 export async function renderModel(model) {
