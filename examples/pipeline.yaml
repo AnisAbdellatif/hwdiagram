@@ -1,0 +1,28 @@
+# Not hardware: a web backend drawn with user-defined types.
+title: order pipeline
+types:
+  service: {extends: box, shape: rounded, fill: '#e3f2e1'}
+  db: {extends: box, shape: cylinder, fill: '#fdf1d6', ports: {W: [q]}}
+  queue: {extends: box, shape: hexagon, fill: '#efe3f7', ports: {W: [pub], E: [sub]}}
+  ext: {extends: box, shape: ellipse, fill: '#fff', dash: '5 3'}
+inputs: {client: 1}
+outputs: {email: 1}
+blocks:
+  gw: {type: service, label: API gateway, ports: {W: [http], E: [orders, auth]}}
+  authsvc: {type: service, label: auth, ports: {W: [check], E: [sql]}}
+  orders: {type: service, label: orders, ports: {W: [rpc], E: [sql, emit]}}
+  users: {type: db, label: users}
+  odb: {type: db, label: orders db}
+  bus: {type: queue, label: events}
+  mailer: {type: service, label: mailer, ports: {W: [on_order], E: [smtp]}}
+  smtp: {type: ext, label: SMTP relay, ports: {W: [in], E: [out]}}
+nets:
+  - client -> gw.http : 1 HTTPS
+  - gw.auth -> authsvc.check
+  - gw.orders -> orders.rpc : 1 gRPC
+  - authsvc.sql -> users.q
+  - orders.sql -> odb.q
+  - orders.emit -> bus.pub
+  - bus.sub -> mailer.on_order
+  - mailer.smtp -> smtp.in
+  - smtp.out -> email

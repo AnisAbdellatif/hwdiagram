@@ -1,33 +1,17 @@
 // Parse + validate the YAML spec (text or pre-parsed object). Returns { model, errors, warnings }; diagnostics are objects an LLM can act on.
 import YAML from 'yaml';
 import { DEFAULT_THEME } from './measure.mjs';
+import { REGISTRY, TYPES, SHAPES } from './registry.mjs';
+import { THEMES } from './themes.mjs';
 
-const OPS = { add: '+', sub: '−', mul: '×', cmp: '=' };       // circle operators
-const GATES = ['and', 'or', 'xor', 'not'];
-export const TYPES = ['box', 'reg', 'mux', 'op', 'const', ...Object.keys(OPS), ...GATES];
-
-/** default ports per block type: { W: [...], E: [...], N: [...], S: [...] } */
-function defaultPorts(b) {
-  const n = b.n ?? 2;
-  const idx = (p, k) => Array.from({ length: k }, (_, i) => `${p}${i}`);
-  switch (b.type) {
-    case 'reg':   return { W: ['d', ...(b.en ? ['en'] : [])], E: ['q'] };
-    case 'mux':   return { W: idx('in', n), S: ['sel'], E: ['y'] };
-    case 'op':    return { W: ['a', ...(b.binary ? ['b'] : [])], E: ['y'] };
-    case 'box':   return {};
-    case 'const': return { E: ['y'] };
-    case 'not':   return { W: ['a'], E: ['y'] };
-    case 'and': case 'or': case 'xor': return { W: idx('in', n), E: ['y'] };
-    default:      return { W: ['a', 'b'], E: ['y'] };               // add, sub, mul, cmp
-  }
-}
-
-const BLOCK_KEYS = ['type', 'label', 'labels', 'ports', 'n', 'en', 'binary', 'fill', 'stroke', 'dash'];
-const TOP_KEYS = ['title', 'inputs', 'outputs', 'blocks', 'nets', 'theme'];
+export { TYPES };
+const COMMON_KEYS = ['type', 'label', 'ports', 'fill', 'stroke', 'dash', 'size'];   // allowed on every block / type def
+const TOP_KEYS = ['title', 'inputs', 'outputs', 'blocks', 'nets', 'theme', 'types'];
 const SIDE_ALIAS = { west: 'W', east: 'E', north: 'N', south: 'S' };
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const okWidth = (w) => Number.isSafeInteger(w) && w > 0;
 const badName = (s) => !s || /[\s.,]|->/.test(s);
+const okColour = (v) => typeof v === 'string' && !!v.trim() && !/["'<>]/.test(v);
 
 const lev = (a, b) => {
   let p = Array.from({ length: b.length + 1 }, (_, j) => j);
@@ -47,7 +31,8 @@ const closest = (s, list) => {
 };
 const fmt = (p) => p.map((k, i) => (typeof k === 'number' ? `[${k}]` : i ? `.${k}` : k)).join('');
 
-export function parse(input) {
+/** parse(spec, { defaults: { types, theme }, theme: presetName }): defaults merge under the spec (spec wins); `theme` forces a preset */
+export function parse(input, { defaults = {}, theme: forcePreset } = {}) {
   const diags = [];
   let doc = null, lc, root = input;
   if (typeof input === 'string') {
@@ -91,15 +76,58 @@ export function parse(input) {
   const outputs = section('outputs', isObj, 'a mapping of name: width', {});
   const bdefs = section('blocks', isObj, 'a mapping of name: {type, ...}', {});
   const netDefs = section('nets', Array.isArray, 'a list of net strings', []);
-  const theme = section('theme', isObj, 'a mapping', {});
-  const THEME_KEYS = Object.keys(DEFAULT_THEME);
+  const asTheme = (v) => (typeof v === 'string' ? { preset: v } : isObj(v) ? v : {});
+  const themeIn = section('theme', (v) => isObj(v) || typeof v === 'string', `a preset name (${Object.keys(THEMES).join(', ')}) or a mapping`, {});
+  const { preset, ...theme } = { ...asTheme(defaults.theme), ...asTheme(themeIn), ...(forcePreset ? { preset: forcePreset } : {}) };
+  const THEME_KEYS = Object.keys(DEFAULT_THEME), PRESETS = Object.keys(THEMES);
+  if (preset !== undefined && !Object.hasOwn(THEMES, preset)) err('bad-theme', `unknown theme preset ${JSON.stringify(preset)}`, typeof root.theme === 'string' ? ['theme'] : ['theme', 'preset'], { valid: PRESETS, suggestion: closest(preset, PRESETS) });
   for (const [k, v] of Object.entries(theme)) {
     const tp = ['theme', k], d = DEFAULT_THEME[k];
-    if (d === undefined) warn('unknown-key', `unknown theme key '${k}'`, tp, { valid: THEME_KEYS, suggestion: closest(k, THEME_KEYS) });
+    if (d === undefined) warn('unknown-key', `unknown theme key '${k}'`, tp, { valid: ['preset', ...THEME_KEYS], suggestion: closest(k, ['preset', ...THEME_KEYS]) });
     else if (typeof d === 'number') { if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) err('bad-theme', `theme.${k} must be a positive number, got ${JSON.stringify(v)}`, tp); }
     else if (k === 'font') { if (typeof v !== 'string' || !v.trim()) err('bad-theme', `theme.font must be a non-empty font-family string`, tp); }
-    else if (typeof v !== 'string' || !v.trim() || /["'<>]/.test(v)) err('bad-theme', `theme.${k} must be a colour string like '#dbe9f7' (no quotes or angle brackets), got ${JSON.stringify(v)}`, tp);
+    else if (!okColour(v)) err('bad-theme', `theme.${k} must be a colour string like '#dbe9f7' (no quotes or angle brackets), got ${JSON.stringify(v)}`, tp);
   }
+  if (Object.hasOwn(THEMES, preset ?? '')) Object.assign(theme, { ...THEMES[preset], ...theme });
+
+  // user types: {name: {extends: <type>, ...defaults}}, resolved to a built-in base + merged defaults
+  const tdefs = { ...(isObj(defaults.types) ? defaults.types : {}), ...section('types', isObj, 'a mapping of name: {extends: box, shape, fill, ports, ...}', {}) };
+  const checkFields = (obj, base, path, who, extra = []) => {
+    const ent = REGISTRY[base], keys = [...COMMON_KEYS, ...extra, ...Object.keys(ent.options)];
+    for (const [k, v] of Object.entries(obj)) {
+      const kp = [...path, k], kind = ent.options[k];
+      if (!keys.includes(k)) warn('unknown-key', `${who}: unknown key '${k}'`, kp, { valid: keys, suggestion: closest(k, keys) });
+      else if (kind === 'int') { if (!(Number.isInteger(v) && v >= 1 && v <= 16)) err('bad-option', `${who}: ${k} must be an integer 1..16`, kp); }
+      else if (kind === 'bool') { if (typeof v !== 'boolean') err('bad-option', `${who}: ${k} must be true or false`, kp); }
+      else if (kind === 'list') { if (!Array.isArray(v)) err('bad-option', `${who}: ${k} must be a list`, kp); }
+      else if (kind === 'shape') { if (!Object.hasOwn(SHAPES, v)) err('unknown-shape', `${who}: unknown shape ${JSON.stringify(v)}`, kp, { valid: Object.keys(SHAPES), suggestion: closest(v, Object.keys(SHAPES)) }); }
+      else if (k === 'label') { if (typeof v !== 'string') err('bad-option', `${who}: label must be a string`, kp); }
+      else if (k === 'fill' || k === 'stroke') { if (!okColour(v)) err('bad-option', `${who}: ${k} must be a colour string like '#eef' (no quotes or angle brackets)`, kp); }
+      else if (k === 'dash') { if (!(typeof v === 'number' ? v > 0 && Number.isFinite(v) : /^\d+(\.\d+)?([ ,]+\d+(\.\d+)?)*$/.test(String(v)))) err('bad-option', `${who}: dash must be a positive number or a list like '4 2'`, kp); }
+      else if (k === 'size') { if (!(Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === 'number' && Number.isFinite(x) && x > 0))) err('bad-option', `${who}: size must be [width, height] with positive numbers`, kp); }
+    }
+  };
+  const utypes = Object.create(null);   // name -> { base, def }
+  for (const [tn, d] of Object.entries(tdefs)) {
+    const tp = ['types', tn], names = [...TYPES, ...Object.keys(tdefs)];
+    if (Object.hasOwn(REGISTRY, tn)) { err('bad-type-def', `types.${tn}: '${tn}' is a built-in type and cannot be redefined`, tp); continue; }
+    if (badName(tn)) err('bad-name', `'${tn}' is not a valid type name (no whitespace, '.', ',' or '->')`, tp);
+    if (!isObj(d)) { err('bad-type-def', `types.${tn} must be a mapping like {extends: box, shape: rounded}`, tp); continue; }
+    const ext = d.extends ?? 'box';
+    if (typeof ext !== 'string' || !names.includes(ext)) { err('bad-type-def', `types.${tn}: unknown extends ${JSON.stringify(ext)}`, [...tp, 'extends'], { valid: names, suggestion: closest(ext, names) }); continue; }
+    const chain = [tn];
+    for (let cur = ext; !Object.hasOwn(REGISTRY, cur); cur = tdefs[cur].extends ?? 'box') {
+      if (chain.includes(cur)) { err('bad-type-def', `types.${tn}: extends cycle ${[...chain, cur].join(' -> ')}`, [...tp, 'extends']); chain.length = 0; break; }
+      if (!isObj(tdefs[cur]) || !names.includes(tdefs[cur].extends ?? 'box')) { chain.length = 0; break; }   // reported on that type
+      chain.push(cur);
+    }
+    if (!chain.length) continue;
+    let base = tdefs[chain.at(-1)].extends ?? 'box';
+    const { extends: _, ...def } = Object.assign({}, ...chain.reverse().map((n) => tdefs[n]));
+    checkFields(d, base, tp, `type '${tn}'`, ['extends']);
+    utypes[tn] = { base, def };
+  }
+  const allTypes = [...TYPES, ...Object.keys(utypes)];
 
   const ios = Object.create(null);   // name -> { dir: 'in'|'out', width }
   for (const [sec, dir, defs] of [['inputs', 'in', inputs], ['outputs', 'out', outputs]]) {
@@ -117,15 +145,18 @@ export function parse(input) {
     if (badName(name)) err('bad-name', `'${name}' is not a valid block name (no whitespace, '.', ',' or '->')`, bp);
     if (ios[name]) err('duplicate', `block '${name}' has the same name as an input/output`, bp);
     if (!isObj(b0)) { err('bad-structure', `block '${name}' must be a mapping with at least 'type'`, bp); continue; }
-    const b = { ...b0 };
-    for (const k of Object.keys(b)) if (!BLOCK_KEYS.includes(k)) warn('unknown-key', `block '${name}': unknown key '${k}'`, [...bp, k], { valid: BLOCK_KEYS, suggestion: closest(k, BLOCK_KEYS) });
-    if (!TYPES.includes(b.type)) { err('block-type', `block '${name}': unknown type '${b.type}'`, [...bp, 'type'], { valid: TYPES, suggestion: closest(b.type, TYPES) }); continue; }
-    if (b.n !== undefined && !(Number.isInteger(b.n) && b.n >= 1 && b.n <= 16)) err('bad-option', `block '${name}': n must be an integer 1..16`, [...bp, 'n']);
-    for (const k of ['en', 'binary']) if (b[k] !== undefined && typeof b[k] !== 'boolean') err('bad-option', `block '${name}': ${k} must be true or false`, [...bp, k]);
-    if (b.label !== undefined && typeof b.label !== 'string') err('bad-option', `block '${name}': label must be a string`, [...bp, 'label']);
+    const ut = typeof b0.type === 'string' ? utypes[b0.type] : undefined, base = ut ? ut.base : b0.type;
+    if (!Object.hasOwn(REGISTRY, base ?? '')) {
+      if (!Object.hasOwn(tdefs, b0.type ?? '')) err('block-type', `block '${name}': unknown type '${b0.type}'`, [...bp, 'type'], { valid: allTypes, suggestion: closest(b0.type, allTypes) });
+      continue;   // a broken user type is reported on its definition
+    }
+    checkFields(b0, base, bp, `block '${name}'`);
+    const ent = REGISTRY[base], b = { ...ut?.def, ...b0, type: base, ...(ut && { utype: b0.type }) };
     const n = Number.isInteger(b.n) && b.n >= 1 && b.n <= 16 ? b.n : 2;
     const custom = b.ports !== undefined;
-    let raw = custom ? b.ports : defaultPorts({ ...b, n });
+    let raw = custom ? b.ports : ent.ports({ ...b, n });
+    const dm = custom ? null : ent.dirs(raw);
+    if (dm) dirs.set(name, new Map(Object.entries(dm)));
     if (!isObj(raw)) { err('bad-structure', `block '${name}': ports must be a mapping of side -> [names]`, [...bp, 'ports']); raw = {}; }
     const ports = { W: [], E: [], N: [], S: [] }, seen = new Set();
     for (const [side0, list] of Object.entries(raw)) {
@@ -137,11 +168,10 @@ export function parse(input) {
         if (badName(p)) err('bad-name', `block '${name}': '${p}' is not a valid port name (no whitespace, '.', ',' or '->')`, sp);
         if (seen.has(p)) err('duplicate-port', `block '${name}': port '${p}' is declared more than once`, sp);
         seen.add(p);
-        if (!custom && b.type !== 'box') (dirs.get(name) ?? dirs.set(name, new Map()).get(name)).set(p, side === 'E' ? 'out' : 'in');
       }
       ports[side].push(...list);
     }
-    blocks[name] = { ...b, name, ports, label: typeof b.label === 'string' ? b.label : b.type === 'box' ? name : b.type === 'const' ? '0' : OPS[b.type] ?? b.type };
+    blocks[name] = { ...b, name, ports, label: typeof b.label === 'string' ? b.label : ent.label?.(name) ?? base };
   }
 
   const portSet = (bn) => Object.values(blocks[bn].ports).flat();

@@ -3,10 +3,13 @@ import { readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import YAML from 'yaml';
 import { parse } from './spec.mjs';
 
-const HELP = `usage: hwdraw validate <spec.yaml|-> [--strict]
-       hwdraw render   <spec.yaml|-> [-o out.svg|out.png|out.pdf|-] [--png] [--pdf] [--json] [--strict]
+const HELP = `usage: hwdraw validate <spec.yaml|-> [--strict] [--config file]
+       hwdraw render   <spec.yaml|-> [-o out.svg|out.png|out.pdf|-] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file]
+
+config: hwdraw.config.yaml in the cwd (or --config) may hold 'types:' and 'theme:' defaults; the spec wins
 
 exit codes: 0 ok, 1 invalid spec, 2 usage/IO error, 3 conversion failure
 `;
@@ -17,6 +20,8 @@ const OPTIONS = {
   pdf: { type: 'boolean' },
   json: { type: 'boolean' },
   strict: { type: 'boolean' },
+  theme: { type: 'string' },
+  config: { type: 'string' },
   help: { type: 'boolean', short: 'h' },
   version: { type: 'boolean' },
 };
@@ -72,7 +77,7 @@ export async function run(argv, deps = {}) {
     let text;
     try { text = file === '-' ? await stdin() : readFile(file); }
     catch (e) { throw new CliError(2, 'io-error', `cannot read ${file}: ${e.message}`); }
-    const { model, errors, warnings } = parse(text);
+    const { model, errors, warnings } = parse(text, { defaults: loadConfig(v.config), theme: v.theme });
     const failed = errors.length > 0 || (v.strict && warnings.length > 0);
     const report = (outputs) => {
       if (v.json || cmd === 'validate') {
@@ -114,6 +119,20 @@ export async function run(argv, deps = {}) {
     else for (const p of Object.values(outputs)) if (p) out(p + '\n');
     if (!v.json && warnings.length) for (const d of warnings) stderr.write(fmt(d) + '\n');
     return 0;
+  }
+
+  function loadConfig(explicit) {
+    const p = explicit ?? 'hwdraw.config.yaml';
+    let text;
+    try { text = readFile(p); } catch (e) {
+      if (explicit) throw new CliError(2, 'io-error', `cannot read config ${p}: ${e.message}`);
+      return {};   // the cwd config is optional
+    }
+    let c;
+    try { c = YAML.parse(text) ?? {}; } catch (e) { throw new CliError(2, 'bad-config', `config ${p}: ${e.message}`); }
+    const extra = c && typeof c === 'object' && !Array.isArray(c) ? Object.keys(c).filter((k) => k !== 'types' && k !== 'theme') : null;
+    if (!extra || extra.length) throw new CliError(2, 'bad-config', `config ${p}: must be a mapping with only 'types' and 'theme'${extra?.length ? ` (got '${extra.join("', '")}')` : ''}`);
+    return { types: c.types, theme: c.theme };
   }
 
   function planOutputs(file, v) {

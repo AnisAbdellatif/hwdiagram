@@ -1,5 +1,6 @@
 // Draw an ELK-laid-out graph as a textbook-style SVG block diagram.
-import { DEFAULT_THEME, measure, fonts, bands } from './measure.mjs';
+import { DEFAULT_THEME, measure, fonts } from './measure.mjs';
+import { REGISTRY } from './registry.mjs';
 
 export { DEFAULT_THEME };
 const ENT = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' };
@@ -16,7 +17,10 @@ export function renderSvg(g, model) {
   const fs = Number(t.fontSize), f = fonts(fs);
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   const ext = (x, y) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); };
-  const sw = (w = 1.6) => S`stroke="${t.stroke}" stroke-width="${Number(w)}" stroke-linejoin="round"`;
+  // per-block stroke/dash/fill overrides (b) fall back to the theme
+  const sw = (w = 1.6, b) => S`stroke="${b?.stroke != null ? esc(b.stroke) : t.stroke}" stroke-width="${Number(w)}" stroke-linejoin="round"`
+    + (b?.dash != null ? ` stroke-dasharray="${esc(b.dash)}"` : '');
+  const paint = (b, fill, w) => `fill="${b.fill != null ? esc(b.fill) : fill}" ${sw(w, b)}`;
   const text = (x, y, s, { a = 'middle', sz = f.port, bold = false, halo = false } = {}) => {
     const w = measure(s, sz) * (bold ? 1.1 : 1), l = a === 'middle' ? x - w / 2 : a === 'end' ? x - w : x;
     ext(l, y - sz); ext(l + w, y + sz * 0.3);
@@ -24,6 +28,7 @@ export function renderSvg(g, model) {
       + (halo ? S` stroke="${t.bg}" stroke-width="4" stroke-linejoin="round" paint-order="stroke"` : '') + `>${esc(s)}</text>`;
   };
   const line = (ax, ay, bx, by, w = t.wire) => (Math.hypot(bx - ax, by - ay) < 0.5 ? '' : S`<line x1="${ax}" y1="${ay}" x2="${bx}" y2="${by}" ${sw(w)}/>`);
+  const c = { S, sw, paint, text, line, t, f, fs };
   let body = '';
 
   for (const n of g.children) {
@@ -35,65 +40,7 @@ export function renderSvg(g, model) {
       continue;
     }
     const b = n.block, ports = (n.ports ?? []).map((p) => ({ ...p, px: x + p.x, py: y + p.y }));
-    switch (b.type) {
-      case 'box': case 'reg': {
-        const bd = bands(b, fs);
-        body += S`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="${b.type === 'box' ? t.box : t.reg}" ${sw()}/>`;
-        body += text(x + w / 2, y + bd.titleY, b.label, { bold: true, sz: f.title });
-        // clock triangle: bottom centre, or bottom-left when S ports would land on it
-        const cx = b.ports.S.length ? x + 14 : x + w / 2;
-        if (b.type === 'reg') body += S`<path d="M${cx - 7} ${y + h} L${cx} ${y + h - 9} L${cx + 7} ${y + h}" fill="none" ${sw(1.2)}/>`;
-        for (const p of ports) {
-          if (p.side === 'W') body += text(p.px + 5, p.py + fs * 0.35, p.name, { a: 'start' });
-          else if (p.side === 'E') body += text(p.px - 5, p.py + fs * 0.35, p.name, { a: 'end' });
-          else if (p.side === 'S') body += text(p.px, p.py - 6, p.name);
-          else body += text(p.px, p.py + fs + 3, p.name);
-        }
-        break;
-      }
-      case 'op':
-        body += S`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="${t.op}" ${sw()}/>`;
-        body += text(x + w / 2, y + h / 2 + f.op * 0.35, b.label, { sz: f.op }); break;
-      case 'mux': {
-        const k = Math.min(14, h * 0.18), slope = (px) => k * (px - x) / w;
-        body += S`<path d="M${x} ${y} L${x + w} ${y + k} L${x + w} ${y + h - k} L${x} ${y + h} Z" fill="${t.op}" ${sw()}/>`;
-        ports.filter((p) => p.side === 'W').forEach((p, i) => { body += text(x + 8, p.py + 3, b.labels?.[i] ?? i, { sz: f.mux }); });
-        for (const p of ports) {
-          if (p.side === 'S') body += line(p.px, p.py, p.px, y + h - slope(p.px));
-          if (p.side === 'N') body += line(p.px, p.py, p.px, y + slope(p.px));
-        }
-        break;
-      }
-      case 'and': {
-        const r = Math.min(h / 2, w * 0.55), bx = x + w - r;   // quarter arcs + straight right edge keep tall gates inside the box
-        body += S`<path d="M${x} ${y} H${bx} A${r} ${r} 0 0 1 ${x + w} ${y + r} V${y + h - r} A${r} ${r} 0 0 1 ${bx} ${y + h} H${x} Z" fill="${t.gate}" ${sw()}/>`;
-        break;
-      }
-      case 'or': case 'xor': {
-        const gx = b.type === 'xor' ? x + 6 : x, gw = w - (gx - x);
-        body += S`<path d="M${gx} ${y} Q${gx + gw * 0.62} ${y} ${x + w} ${y + h / 2} Q${gx + gw * 0.62} ${y + h} ${gx} ${y + h} Q${gx + gw * 0.22} ${y + h / 2} ${gx} ${y} Z" fill="${t.gate}" ${sw()}/>`;
-        if (b.type === 'xor') body += S`<path d="M${x} ${y} Q${x + gw * 0.22} ${y + h / 2} ${x} ${y + h}" fill="none" ${sw(1.4)}/>`;
-        for (const p of ports) if (p.side === 'W') {
-          const u = (y + h - p.py) / h;   // back curve is a quadratic with linear y, so solve x directly
-          body += line(p.px, p.py, gx + 2 * u * (1 - u) * gw * 0.22, p.py);
-        }
-        break;
-      }
-      case 'not':
-        body += S`<path d="M${x} ${y} L${x + w - 7} ${y + h / 2} L${x} ${y + h} Z" fill="${t.gate}" ${sw()}/><circle cx="${x + w - 4}" cy="${y + h / 2}" r="3.5" fill="${t.bubble}" ${sw(1.4)}/>`; break;
-      case 'const': body += text(x + w / 2, y + h / 2 + f.op * 0.35, b.label ?? '0', { sz: f.op }); break;
-      default: { // add sub mul cmp
-        const cx = x + w / 2, cy = y + h / 2, r = w / 2, off = (d) => Math.sqrt(Math.max(0, r * r - d * d));
-        body += S`<circle cx="${cx}" cy="${cy}" r="${r}" fill="${t.op}" ${sw()}/>`;
-        body += text(cx, cy + f.sym * 0.32, b.label, { sz: f.sym });
-        for (const p of ports) {
-          if (p.side === 'W') body += line(p.px, p.py, cx - off(p.py - cy), p.py);
-          else if (p.side === 'E') body += line(p.px, p.py, cx + off(p.py - cy), p.py);
-          else if (p.side === 'N') body += line(p.px, p.py, p.px, cy - off(p.px - cx));
-          else body += line(p.px, p.py, p.px, cy + off(p.px - cx));
-        }
-      }
-    }
+    body += REGISTRY[b.type].draw(c, { x, y, w, h, ports }, b);
   }
 
   // wires: fan-out branches share trunk segments, so each segment / junction dot is drawn once
