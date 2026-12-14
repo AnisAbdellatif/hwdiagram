@@ -73,6 +73,9 @@ export function renderSvg(g, model, info = {}, opts = {}) {
     return id;
   };
   const pk = (p) => `${num(p.x)},${num(p.y)}`, drawn = new Set(), dots = new Set(), groups = new Map();
+  const nodeBoxes = g.children.map((n) => ({ x0: n.x - 2, y0: n.y - 2, x1: n.x + n.width + 2, y1: n.y + n.height + 2 }));
+  const allSegs = [], seenSeg = new Set(), arrowBoxes = [];
+  const overlaps = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
   let slices = '';
   const slice = (x, y, str, a) => { const w = measure(str, f.mux), l = a === 'end' ? x - w : x; info.labels.push({ x0: l, x1: l + w, y0: y - f.mux, y1: y + f.mux * 0.3 }); slices += text(x, y, str, { a, sz: f.mux, halo: true }); };
   for (const e of g.edges) {
@@ -83,8 +86,13 @@ export function renderSvg(g, model, info = {}, opts = {}) {
       const pts = [s.startPoint, ...(s.bendPoints ?? []), s.endPoint];
       for (const p of pts) ext(p.x, p.y);
       for (let i = 0; i + 1 < pts.length; i++) {
-        const a = pts[i], b = pts[i + 1], k = `${bus}|${muted ? 1 : 0}|${stKey}|${[pk(a), pk(b)].sort().join('|')}`;
+        const a = pts[i], b = pts[i + 1], segKey = [pk(a), pk(b)].sort().join('|');
+        const k = `${bus}|${muted ? 1 : 0}|${stKey}|${segKey}`;
         segs.push([a, b]);
+        if (!seenSeg.has(segKey)) {
+          seenSeg.add(segKey);
+          allSegs.push({ x0: Math.min(a.x, b.x) - 3, y0: Math.min(a.y, b.y) - 3, x1: Math.max(a.x, b.x) + 3, y1: Math.max(a.y, b.y) + 3, key: segKey });
+        }
         if (!branch && !drawn.has(k)) branch = [a, b];
         if (drawn.has(k) && i + 2 < pts.length && !(st?.bidir && i === 0)) continue;   // keep the last segment so the arrowhead is drawn
         drawn.add(k);
@@ -104,6 +112,11 @@ export function renderSvg(g, model, info = {}, opts = {}) {
       slice(hz ? a.x + 4 : a.x + 5, hz ? a.y - 5 : a.y + (b.y > a.y ? f.mux + 4 : -6), e.net.fromSlice, 'start');
     }
     const end = e.sections?.at(-1)?.endPoint;
+    if (end) arrowBoxes.push({ x0: end.x - 10, y0: end.y - 7, x1: end.x + 10, y1: end.y + 7 });
+    if (st?.bidir) {
+      const start = e.sections?.[0]?.startPoint;
+      if (start) arrowBoxes.push({ x0: start.x - 10, y0: start.y - 7, x1: start.x + 10, y1: start.y + 7 });
+    }
     if (e.net.toSlice && end) slice(end.x - 10, end.y - 5, e.net.toSlice, 'end');
     if (bus || e.net.label) {
       const key = `${e.net.from}${e.net.fromSlice ?? ''}|${e.net.width}|${e.net.label ?? ''}`;
@@ -112,18 +125,51 @@ export function renderSvg(g, model, info = {}, opts = {}) {
   }
 
   // width/label markers, one per (source, width, label), drawn last so no wire crosses them
-  const len = ([a, b]) => Math.hypot(b.x - a.x, b.y - a.y), longest = (l) => l.reduce((m, s) => (len(s) > len(m) ? s : m));
+  const len = ([a, b]) => Math.hypot(b.x - a.x, b.y - a.y);
   let slashes = '', labels = '';
   for (const { net, segs } of groups.values()) {
     if (!segs.length) { info.dropped++; continue; }
-    const long = segs.filter((s) => len(s) > 22), hz = long.filter(([a, b]) => Math.abs(a.y - b.y) < 0.5);
-    const best = hz.length ? longest(hz) : long.length ? longest(long) : longest(segs);   // never drop a label
-    const horiz = Math.abs(best[0].y - best[1].y) < 0.5, mx = (best[0].x + best[1].x) / 2, my = (best[0].y + best[1].y) / 2;
+    const uniq = new Map();
+    for (const s of segs) {
+      const k = [pk(s[0]), pk(s[1])].sort().join('|');
+      if (!uniq.has(k)) uniq.set(k, s);
+    }
     const str = [net.width > 1 ? net.width : '', net.label ?? ''].filter(Boolean).join(' ');
-    const lw = measure(str, f.bus), lh = extraH(str, f.bus), lx = horiz ? mx - lw / 2 : mx + 8, ly = horiz ? my - 9 : my + f.bus * 0.35;
-    info.labels.push({ x0: lx, x1: lx + lw, y0: ly - lh / 2 - f.bus, y1: ly + lh / 2 + f.bus * 0.3 });
-    if (net.width > 1) slashes += horiz ? line(mx - 3, my + 6, mx + 3, my - 6, 1.2) : line(mx - 6, my + 3, mx + 6, my - 3, 1.2);
-    labels += horiz ? text(mx, my - 9, str, { sz: f.bus, halo: true }) : text(mx + 8, my + f.bus * 0.35, str, { a: 'start', sz: f.bus, halo: true });
+    const lw = measure(str, f.bus), lh = extraH(str, f.bus);
+    let best = null;
+    for (const [segKey, seg] of uniq) {
+      const [a, b] = seg, L = len(seg), horiz = Math.abs(a.y - b.y) < 0.5;
+      const fracs = L >= 32 ? [0.5, 0.35, 0.65, 0.25, 0.75] : L >= 20 ? [0.5, 0.35, 0.65] : [0.5];
+      for (const frac of fracs) {
+        const mx = a.x + (b.x - a.x) * frac, my = a.y + (b.y - a.y) * frac;
+        const slashBox = net.width > 1
+          ? (horiz ? { x0: mx - 4, x1: mx + 4, y0: my - 6, y1: my + 6 } : { x0: mx - 6, x1: mx + 6, y0: my - 4, y1: my + 4 })
+          : null;
+        const sides = horiz
+          ? [
+            { tx: mx, ty: my - 9, anchor: 'middle', sidePen: 0, box: { x0: mx - lw / 2, x1: mx + lw / 2, y0: my - 9 - lh / 2 - f.bus, y1: my - 9 + lh / 2 + f.bus * 0.3 } },
+            { tx: mx, ty: my + f.bus + 7, anchor: 'middle', sidePen: 1, box: { x0: mx - lw / 2, x1: mx + lw / 2, y0: my + f.bus + 7 - lh / 2 - f.bus, y1: my + f.bus + 7 + lh / 2 + f.bus * 0.3 } },
+          ]
+          : [
+            { tx: mx + 8, ty: my + f.bus * 0.35, anchor: 'start', sidePen: 0.5, box: { x0: mx + 8, x1: mx + 8 + lw, y0: my + f.bus * 0.35 - lh / 2 - f.bus, y1: my + f.bus * 0.35 + lh / 2 + f.bus * 0.3 } },
+            { tx: mx - 8, ty: my + f.bus * 0.35, anchor: 'end', sidePen: 1.5, box: { x0: mx - 8 - lw, x1: mx - 8, y0: my + f.bus * 0.35 - lh / 2 - f.bus, y1: my + f.bus * 0.35 + lh / 2 + f.bus * 0.3 } },
+          ];
+        for (const cand of sides) {
+          let score = (horiz ? 0 : 8) + (L < 22 ? 20 : 0) + Math.max(0, 10 - L / 25) + Math.abs(frac - 0.5) * 6 + cand.sidePen * 2;
+          for (const nb of nodeBoxes) if (overlaps(cand.box, nb)) score += 1000;
+          for (const lb of info.labels) if (overlaps(cand.box, lb)) score += 500;
+          for (const ab of arrowBoxes) if (overlaps(cand.box, ab) || (slashBox && overlaps(slashBox, ab))) score += 300;
+          for (const sg of allSegs) {
+            if (overlaps(cand.box, sg)) score += 100;
+            if (slashBox && sg.key !== segKey && overlaps(slashBox, sg)) score += 80;
+          }
+          if (!best || score < best.score) best = { score, mx, my, horiz, ...cand };
+        }
+      }
+    }
+    info.labels.push(best.box);
+    if (net.width > 1) slashes += best.horiz ? line(best.mx - 3, best.my + 6, best.mx + 3, best.my - 6, 1.2) : line(best.mx - 6, best.my + 3, best.mx + 6, best.my - 3, 1.2);
+    labels += text(best.tx, best.ty, str, { a: best.anchor, sz: f.bus, halo: true });
   }
   body += slashes + labels + slices;
 
