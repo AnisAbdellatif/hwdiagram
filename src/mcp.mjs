@@ -1,6 +1,7 @@
 // Zero-dependency thin MCP server over stdio JSON-RPC 2.0.
 import { readFileSync } from 'node:fs';
 import readline from 'node:readline';
+import { spawnSync } from 'node:child_process';
 import { validate, inspect, render } from './api.mjs';
 import { formatSpec } from './format.mjs';
 import { types, describe } from './reference.mjs';
@@ -59,6 +60,7 @@ export const TOOLS = [
         spec: { type: 'string' },
         theme: { type: 'string' },
         debug: { type: 'boolean' },
+        image: { type: 'boolean', description: 'default true; also return a PNG image content block, needs rsvg-convert' },
       },
     },
   },
@@ -69,7 +71,7 @@ const TOOL_NAMES = new Set(TOOLS.map((t) => t.name));
 const ok = (id, result) => ({ jsonrpc: '2.0', id, result });
 const err = (id, code, message) => ({ jsonrpc: '2.0', id, error: { code, message } });
 
-async function callTool(name, args) {
+async function callTool(name, args, spawn = spawnSync) {
   switch (name) {
     case 'hwdraw_describe':
       return { text: describe(), isError: false };
@@ -100,15 +102,23 @@ async function callTool(name, args) {
     case 'hwdraw_render': {
       const { svg, metrics, errors, warnings } = await render(args.spec, { theme: args.theme, debug: !!args.debug });
       const isError = errors.length > 0;
+      let image;
+      let imageError;
+      if (svg && args.image !== false) {
+        const r = spawn('rsvg-convert', ['-f', 'png'], { input: svg, maxBuffer: 64 * 1024 * 1024 });
+        if (!r.error && r.status === 0) image = r.stdout.toString('base64');
+        else imageError = `${r.error?.message || String(r.stderr).trim() || 'rsvg-convert failed'}; install librsvg (rsvg-convert)`;
+      }
       return {
-        text: JSON.stringify({ ok: !isError, svg, metrics, errors, warnings }),
+        text: JSON.stringify({ ok: !isError, svg, metrics, errors, warnings, ...(imageError && { imageError }) }),
         isError,
+        image,
       };
     }
   }
 }
 
-export async function handleRequest(msg) {
+export async function handleRequest(msg, { spawn } = {}) {
   if (!msg || typeof msg !== 'object' || Array.isArray(msg) || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
     return err(msg?.id ?? null, -32600, 'invalid request');
   }
@@ -140,9 +150,9 @@ export async function handleRequest(msg) {
     if (['hwdraw_validate', 'hwdraw_inspect', 'hwdraw_render'].includes(name) && typeof args.spec !== 'string') {
       return err(id, -32602, `'spec' must be a string`);
     }
-    const { text, isError } = await callTool(name, args);
+    const { text, isError, image } = await callTool(name, args, spawn);
     return ok(id, {
-      content: [{ type: 'text', text }],
+      content: [{ type: 'text', text }, ...(image ? [{ type: 'image', data: image, mimeType: 'image/png' }] : [])],
       ...(isError && { isError: true }),
     });
   }

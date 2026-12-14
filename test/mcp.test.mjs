@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
 import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { handleRequest, runMcp, TOOLS } from '../src/mcp.mjs';
 import { run } from '../src/cli.mjs';
 
@@ -185,4 +186,25 @@ test('cli mcp rejects extra positional args', async () => {
   });
   assert.equal(code, 2);
   assert.match(err, /takes no arguments/);
+});
+
+const call = (args, deps) => handleRequest(rpc('tools/call', { name: 'hwdraw_render', arguments: { spec: GOOD, ...args } }), deps);
+const hasRsvg = spawnSync('rsvg-convert', ['--version']).status === 0;
+
+test('hwdraw_render: image content block (PNG), image: false, converter failure', { skip: !hasRsvg && 'rsvg-convert missing' }, async () => {
+  const res = await call({});
+  assert.equal(res.result.content.length, 2);
+  assert.equal(res.result.content[1].mimeType, 'image/png');
+  assert.deepEqual([...Buffer.from(res.result.content[1].data, 'base64').subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47]);
+});
+
+test('hwdraw_render: image: false returns text only', async () => {
+  assert.equal((await call({ image: false })).result.content.length, 1);
+});
+
+test('hwdraw_render: failing converter -> imageError, no image, not isError', async () => {
+  const res = await call({}, { spawn: () => ({ error: new Error('spawn rsvg-convert ENOENT') }) });
+  assert.equal(res.result.content.length, 1);
+  assert.equal(res.result.isError, undefined);
+  assert.match(JSON.parse(res.result.content[0].text).imageError, /ENOENT.*install librsvg/);
 });
