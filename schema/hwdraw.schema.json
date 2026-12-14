@@ -55,7 +55,20 @@
                   "and",
                   "or",
                   "xor",
+                  "nand",
+                  "nor",
+                  "xnor",
                   "not",
+                  "buf",
+                  "demux",
+                  "alu",
+                  "adder",
+                  "decoder",
+                  "dff",
+                  "counter",
+                  "ram",
+                  "rom",
+                  "fifo",
                   "split",
                   "concat"
                 ]
@@ -197,6 +210,30 @@
             "type": "array"
           },
           "binary": {
+            "type": "boolean"
+          },
+          "flags": {
+            "type": "boolean"
+          },
+          "cin": {
+            "type": "boolean"
+          },
+          "cout": {
+            "type": "boolean"
+          },
+          "set": {
+            "type": "boolean"
+          },
+          "qn": {
+            "type": "boolean"
+          },
+          "load": {
+            "type": "boolean"
+          },
+          "dir": {
+            "type": "boolean"
+          },
+          "ovf": {
             "type": "boolean"
           },
           "parts": {
@@ -485,6 +522,72 @@
             "if": {
               "properties": {
                 "type": {
+                  "const": "nand"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "n": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 16
+                }
+              },
+              "description": "NAND gate, inputs in0..in{n-1} (n default 2) -> output y"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "nor"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "n": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 16
+                }
+              },
+              "description": "NOR gate, inputs in0..in{n-1} (n default 2) -> output y"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "xnor"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "n": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 16
+                }
+              },
+              "description": "XNOR gate, inputs in0..in{n-1} (n default 2) -> output y"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
                   "const": "not"
                 }
               },
@@ -495,6 +598,296 @@
             "then": {
               "properties": {},
               "description": "inverter: a -> y"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "buf"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "en": {
+                  "type": "boolean"
+                }
+              },
+              "description": "buffer / tri-state (en: true adds S en): a -> y"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "demux"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "n": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 16
+                },
+                "labels": {
+                  "type": "array"
+                }
+              },
+              "description": "demux trapezoid: a + sel -> y0..y{n-1}; labels names outputs"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "alu"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "flags": {
+                  "type": "boolean"
+                }
+              },
+              "description": "V-notched ALU: a, b + op -> y (+ flags)"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "adder"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "cin": {
+                  "type": "boolean"
+                },
+                "cout": {
+                  "type": "boolean"
+                }
+              },
+              "description": "adder: a, b (+ cin) -> sum (+ cout)"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "decoder"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "n": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 16
+                },
+                "en": {
+                  "type": "boolean"
+                }
+              },
+              "description": "decoder: a (+ en) -> 1-bit y0..y{n-1} (n default 4)"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "dff"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "en": {
+                  "type": "boolean"
+                },
+                "clk": {
+                  "type": [
+                    "boolean",
+                    "string"
+                  ],
+                  "description": "true adds a clk port; a name also wires it from that input"
+                },
+                "rst": {
+                  "enum": [
+                    true,
+                    false,
+                    "async",
+                    "sync"
+                  ]
+                },
+                "set": {
+                  "type": "boolean"
+                },
+                "qn": {
+                  "type": "boolean"
+                },
+                "init": {
+                  "type": [
+                    "number",
+                    "string"
+                  ]
+                }
+              },
+              "description": "D flip-flop: d (+ en) -> q (+ qn bubble); S clk/rst/set, init"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "counter"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "en": {
+                  "type": "boolean"
+                },
+                "load": {
+                  "type": "boolean"
+                },
+                "dir": {
+                  "type": "boolean"
+                },
+                "ovf": {
+                  "type": "boolean"
+                },
+                "clk": {
+                  "type": [
+                    "boolean",
+                    "string"
+                  ],
+                  "description": "true adds a clk port; a name also wires it from that input"
+                },
+                "rst": {
+                  "enum": [
+                    true,
+                    false,
+                    "async",
+                    "sync"
+                  ]
+                },
+                "init": {
+                  "type": [
+                    "number",
+                    "string"
+                  ]
+                }
+              },
+              "description": "counter: optional en/load+d/up -> q (+ ovf); S clk/rst, init"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "ram"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "clk": {
+                  "type": [
+                    "boolean",
+                    "string"
+                  ],
+                  "description": "true adds a clk port; a name also wires it from that input"
+                }
+              },
+              "description": "RAM: addr, din, we -> dout; optional S clk"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "rom"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "clk": {
+                  "type": [
+                    "boolean",
+                    "string"
+                  ],
+                  "description": "true adds a clk port; a name also wires it from that input"
+                }
+              },
+              "description": "ROM: addr -> dout; optional S clk"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "fifo"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "clk": {
+                  "type": [
+                    "boolean",
+                    "string"
+                  ],
+                  "description": "true adds a clk port; a name also wires it from that input"
+                },
+                "rst": {
+                  "enum": [
+                    true,
+                    false,
+                    "async",
+                    "sync"
+                  ]
+                }
+              },
+              "description": "FIFO: din, wr, rd -> dout, full, empty; optional S clk/rst"
             }
           },
           {
@@ -964,6 +1357,30 @@
             "type": "array"
           },
           "binary": {
+            "type": "boolean"
+          },
+          "flags": {
+            "type": "boolean"
+          },
+          "cin": {
+            "type": "boolean"
+          },
+          "cout": {
+            "type": "boolean"
+          },
+          "set": {
+            "type": "boolean"
+          },
+          "qn": {
+            "type": "boolean"
+          },
+          "load": {
+            "type": "boolean"
+          },
+          "dir": {
+            "type": "boolean"
+          },
+          "ovf": {
             "type": "boolean"
           },
           "parts": {

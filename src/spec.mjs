@@ -327,7 +327,7 @@ export function parse(input, { defaults = {}, theme: forcePreset } = {}) {
     }
     checkFields(b0, base, bp, `block '${name}'`);
     const ent = REGISTRY[base], b = { ...ut?.def, ...b0, type: base, ...(ut && { utype: b0.type }) };
-    const n = Number.isInteger(b.n) && b.n >= 1 && b.n <= 16 ? b.n : 2;
+    const n = Number.isInteger(b.n) && b.n >= 1 && b.n <= 16 ? b.n : undefined;
     const clk = 'clk' in ent.options && (clock === 'implicit' ? false : clockName ? b.clk !== false : !!b.clk);
     const custom = b.ports !== undefined, args = { ...b, n, clk };
     let raw = custom ? b.ports : ent.ports(args);

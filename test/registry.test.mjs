@@ -19,15 +19,15 @@ test('every built-in has options/ports/dirs/size/draw/example/doc and its exampl
 });
 
 const T = `types:
-  base: {extends: box, shape: cylinder, fill: '#eef', label: FIFO, ports: {W: [din], E: [dout]}}
-  fifo: {extends: base, stroke: '#00f'}
+  base: {extends: box, shape: cylinder, fill: '#eef', label: QUEUE, ports: {W: [din], E: [dout]}}
+  queue: {extends: base, stroke: '#00f'}
   myreg: {extends: reg, fill: '#fff'}
 `;
 test('custom type inheritance; block fields override; built-in base keeps directions', () => {
-  const { model, errors } = parse(T + 'blocks:\n  a: {type: fifo}\n  b: {type: fifo, label: B, shape: hexagon}\n  r: {type: myreg, en: true}\nnets: [a.dout -> b.din]');
+  const { model, errors } = parse(T + 'blocks:\n  a: {type: queue}\n  b: {type: queue, label: B, shape: hexagon}\n  r: {type: myreg, en: true}\nnets: [a.dout -> b.din]');
   assert.deepEqual(errors, []);
   const { a, b, r } = model.blocks;
-  assert.deepEqual([a.type, a.utype, a.shape, a.fill, a.stroke, a.label, a.ports.W], ['box', 'fifo', 'cylinder', '#eef', '#00f', 'FIFO', ['din']]);
+  assert.deepEqual([a.type, a.utype, a.shape, a.fill, a.stroke, a.label, a.ports.W], ['box', 'queue', 'cylinder', '#eef', '#00f', 'QUEUE', ['din']]);
   assert.deepEqual([b.label, b.shape], ['B', 'hexagon']);
   assert.deepEqual([r.type, r.fill, r.ports.W], ['reg', '#fff', ['d', 'en']]);
   assert.ok(parse(T + 'blocks:\n  r: {type: myreg}\n  s: {type: myreg}\nnets: [r.d -> s.d]').errors.some((e) => e.code === 'direction'));
@@ -46,8 +46,8 @@ test('type-def diagnostics: unknown extends, cycles, built-in redefinition, unkn
   assert.deepEqual([e.suggestion, e.valid], ['cylinder', Object.keys(SHAPES)]);
   assert.ok(codes('blocks:\n  b: {type: box, shape: circle}').some((x) => x.code === 'unknown-shape'));
   assert.ok(codes('blocks:\n  b: {type: box, fill: "a<b"}').some((x) => x.code === 'bad-option'));
-  e = parse('types:\n  fifo: {}\nblocks:\n  b: {type: fiffo}').errors.find((x) => x.code === 'block-type');
-  assert.equal(e.suggestion, 'fifo');
+  e = parse('types:\n  queue: {}\nblocks:\n  b: {type: queu}').errors.find((x) => x.code === 'block-type');
+  assert.equal(e.suggestion, 'queue');
   assert.ok(parse('blocks:\n  r: {type: reg, shape: rect}').warnings.some((x) => x.code === 'unknown-key'), 'shape is a box option');
 });
 

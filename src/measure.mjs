@@ -18,12 +18,15 @@ export const LINE = 1.2;   // line height in em
 /** height a multi-line text adds over a single line */
 export const extraH = (str, fontSize) => (String(str ?? '').split('\n').length - 1) * fontSize * LINE;
 
+const CLOCKED = new Set(['reg', 'dff', 'counter']);
+
 /** font sizes of each text role, derived from theme.fontSize */
 /** box/reg vertical bands: N-port label row, header (N row + title) and bottom (S labels + clock) */
 export function bands(b, fs) {
-  const f = fonts(fs), hN = b.ports.N.length ? f.port + 6 : 0, hI = b.type === 'reg' && b.init != null ? f.mux + 4 : 0;
+  const f = fonts(fs), clocked = CLOCKED.has(b.type);
+  const hN = b.ports.N.length ? f.port + 6 : 0, hI = clocked && b.init != null ? f.mux + 4 : 0;
   const hL = extraH(b.label, f.title);   // titleY is the centre line of a multi-line title
-  return { hN, hL, titleY: hN + f.title + 4 + hL / 2, top: hN + f.title + 13 + hI + hL, bottom: (b.ports.S.length ? f.port + 8 : 0) + (b.type === 'reg' ? 14 : 6) };
+  return { hN, hL, titleY: hN + f.title + 4 + hL / 2, top: hN + f.title + 13 + hI + hL, bottom: (b.ports.S.length ? f.port + 8 : 0) + (clocked ? 14 : 6) };
 }
 
 export const fonts =(fs) => ({ port: fs, title: fs + 2, op: fs + 1, io: fs + 1, bus: fs - 1, mux: fs - 2, sym: fs * 2 });

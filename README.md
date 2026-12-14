@@ -54,12 +54,22 @@ See [examples/regbank.yaml](examples/regbank.yaml).
 |---|---|---|---|
 | `box` | none (set `ports:`) | shape | generic block; shape: rect, rounded (default), ellipse, diamond, hexagon, cylinder |
 | `reg` | W: d; E: q | en (bool), clk (bool or input name), rst (bool, async, sync), init (value) | clocked register; `en: true` adds W `en`; clk/rst add S ports |
-| `mux` | W: in0, in1; E: y; S: sel | n (int), labels (list) | in0..in{n-1} |
+| `dff` | W: d; E: q | en, clk, rst, set (bool), qn (bool), init | D flip-flop; `qn: true` adds inverted E `qn` with bubble; clock triangle |
+| `counter` | E: q | en, load, dir, ovf (bool), clk, rst, init | synchronous counter; optional W `en`/`load`+`d`/`up`, E `ovf`, S `clk`/`rst` |
+| `mux` | W: in0, in1; E: y; S: sel | n (int), labels (list) | multiplexer trapezoid: in0..in{n-1} |
+| `demux` | W: a; E: y0, y1; S: sel | n (int), labels (list) | demultiplexer trapezoid: y0..y{n-1} |
 | `op` | W: a; E: y | binary (bool) | text-label box; `binary: true` adds `b` |
 | `const` | E: y | - | `label` is the value (default 0) |
 | `add` `sub` `mul` `cmp` | W: a, b; E: y | - | circled + − × = |
-| `and` `or` `xor` | W: in0, in1; E: y | n (int) | n inputs, default 2 |
+| `alu` | W: a, b; E: y; S: op | flags (bool) | V-notched ALU; `flags: true` adds E `flags` |
+| `adder` | W: a, b, cin; E: sum, cout | cin (bool), cout (bool) | ripple/full adder (`cin`/`cout` default true, 1 bit) |
+| `decoder` | W: a; E: y0..y3 | n (int), en (bool) | n-output decoder (n default 4, 1-bit outputs) |
+| `and` `or` `xor` `nand` `nor` `xnor` | W: in0, in1; E: y | n (int) | n-input logic gates, default 2 |
 | `not` | W: a; E: y | - | inverter |
+| `buf` | W: a; E: y | en (bool) | buffer / tri-state (`en: true` adds S `en`) |
+| `ram` | W: addr, din, we; E: dout | clk (clock) | read/write memory; optional S `clk` |
+| `rom` | W: addr; E: dout | clk (clock) | read-only memory; optional S `clk` |
+| `fifo` | W: din, wr, rd; E: dout, full, empty | clk (clock), rst (reset) | FIFO buffer; optional S `clk`/`rst` |
 | `split` | W: a; E: o0, o1.. | parts (list or map) | bus splitter bar; `parts: [8, 8]` or `{hi: 8, lo: 8}`, MSB first; a = sum of parts |
 | `concat` | W: in0, in1..; E: y | parts (list or map) | bus concatenation bar; y = sum of parts |
 
@@ -73,8 +83,8 @@ See [examples/regbank.yaml](examples/regbank.yaml).
 
 ```yaml
 types:
-  fifo: {extends: box, shape: cylinder, label: FIFO, ports: {W: [din], E: [dout]}}
-blocks: {f: {type: fifo}}
+  queue: {extends: box, shape: cylinder, label: QUEUE, ports: {W: [din], E: [dout]}}
+blocks: {q: {type: queue}}
 ```
 
 `extends` is a built-in or another user type (default `box`); other keys are defaults the block can override. `hwdraw.config.yaml` in the cwd (or `--config file`) may hold `types:` and `theme:` defaults; the spec wins.

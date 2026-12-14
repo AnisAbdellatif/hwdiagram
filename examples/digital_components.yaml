@@ -1,0 +1,47 @@
+# yaml-language-server: $schema=../schema/hwdraw.schema.json
+title: Digital Components Datapath
+clock: clk
+inputs:
+  run: 1
+  rst: 1
+  b_in: 16
+  op: 3
+  sel: 1
+  oe: 1
+outputs:
+  out0: 16
+  out1: 16
+  q_bar: 16
+  carry: 1
+  flags: 4
+blocks:
+  pc: {type: counter, label: PC, en: true, rst: sync, init: 0}
+  prog: {type: rom, label: ROM}
+  alu0: {type: alu, flags: true}
+  add0: {type: adder, label: inc, cin: false}
+  one: {type: const, label: '1'}
+  ff: {type: dff, label: out_reg, qn: true, rst: sync, init: 0}
+  en_g: {type: nand}
+  tri: {type: buf, en: true}
+  dm: {type: demux, n: 2, labels: [A, B]}
+nets:
+  - run -> pc.en
+  - rst -> pc.rst, ff.rst
+  - pc.q -> prog.addr : 8
+  - prog.dout -> alu0.a : 16
+  - b_in -> alu0.b
+  - op -> alu0.op
+  - alu0.flags -> flags
+  - alu0.y -> add0.a
+  - one.y -> add0.b
+  - add0.cout -> carry
+  - add0.sum -> ff.d
+  - ff.q -> tri.a
+  - ff.qn -> q_bar
+  - oe -> en_g.in0
+  - rst -> en_g.in1
+  - en_g.y -> tri.en
+  - tri.y -> dm.a
+  - sel -> dm.sel
+  - dm.y0 -> out0
+  - dm.y1 -> out1

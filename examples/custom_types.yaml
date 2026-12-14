@@ -3,8 +3,8 @@
 title: custom types
 theme: {preset: print}
 types:
-  fifo: {extends: box, shape: cylinder, label: FIFO, ports: {W: [din, wr], E: [dout, rd]}}
-  deepfifo: {extends: fifo, label: deep FIFO, fill: '#d6e4f5'}
+  queue: {extends: box, shape: cylinder, label: QUEUE, ports: {W: [din, wr], E: [dout, rd]}}
+  deepq: {extends: queue, label: deep QUEUE, fill: '#d6e4f5'}
   ctl: {extends: box, shape: hexagon, ports: {W: [go], E: [wr, rd]}}
   dec: {extends: box, shape: diamond, ports: {W: [x], E: ['y']}}
   pipe: {extends: reg, fill: '#fff', label: stage}
@@ -12,8 +12,8 @@ inputs: {din: 32, go: 1}
 outputs: {dout: 32, hit: 1}
 blocks:
   ctrl: {type: ctl, label: control}
-  f0: {type: fifo}
-  f1: {type: deepfifo}
+  f0: {type: queue}
+  f1: {type: deepq}
   s0: {type: pipe}
   chk: {type: dec, label: match?}
   src: {type: box, shape: ellipse, label: tap, ports: {W: [i], E: [o]}}

@@ -41,7 +41,7 @@ test('schema covers every type and shape', () => {
 test('describe is compact and lists every type', () => {
   const d = api.describe();
   for (const t of api.TYPES) assert.ok(d.includes(`- ${t} `), t);
-  assert.ok(d.length < 3200);
+  assert.ok(d.length < 4500);
 });
 
 test('CLI types/describe/schema/inspect and render --json metrics', async () => {

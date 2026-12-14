@@ -110,10 +110,10 @@ nets:
     defaultFile: 'hwdraw.config.yaml',
     content: `theme: light
 types:
-  fifo:
+  queue:
     extends: box
     shape: cylinder
-    label: FIFO
+    label: QUEUE
     ports: {W: [din], E: [dout]}
   service:
     extends: box
