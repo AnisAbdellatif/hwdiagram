@@ -1,0 +1,145 @@
+import { parseArgs } from 'node:util';
+import { readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { parse } from './spec.mjs';
+
+const HELP = `usage: hwdraw validate <spec.yaml|-> [--strict]
+       hwdraw render   <spec.yaml|-> [-o out.svg|out.png|out.pdf|-] [--png] [--pdf] [--json] [--strict]
+
+exit codes: 0 ok, 1 invalid spec, 2 usage/IO error, 3 conversion failure
+`;
+
+const OPTIONS = {
+  output: { type: 'string', short: 'o' },
+  png: { type: 'boolean' },
+  pdf: { type: 'boolean' },
+  json: { type: 'boolean' },
+  strict: { type: 'boolean' },
+  help: { type: 'boolean', short: 'h' },
+  version: { type: 'boolean' },
+};
+
+class CliError extends Error {
+  constructor(exit, code, message) { super(message); this.exit = exit; this.code = code; }
+}
+
+const readStdin = async () => {
+  let s = '';
+  for await (const c of process.stdin) s += c;
+  return s;
+};
+
+const fmt = (d) => `${d.severity ?? 'error'} ${d.code}${d.path ? ` ${d.path}` : ''}${d.line ? ` (line ${d.line})` : ''}: ${d.message}`;
+
+export async function run(argv, deps = {}) {
+  const {
+    stdin = readStdin,
+    stdout = process.stdout,
+    stderr = process.stderr,
+    readFile = (p) => readFileSync(p, 'utf8'),
+    writeFile = (p, d) => writeFileSync(p, d),
+    spawn = spawnSync,
+  } = deps;
+  const json = argv.includes('--json');
+  const out = (s) => stdout.write(s);
+  try {
+    return await main(argv);
+  } catch (e) {
+    const err = e instanceof CliError ? e : new CliError(2, 'io-error', e?.message ?? String(e));
+    if (json) out(JSON.stringify({ ok: false, errors: [{ code: err.code, message: err.message }] }, null, 2) + '\n');
+    else stderr.write(`hwdraw: ${err.message}\n`);
+    return err.exit;
+  }
+
+  async function main(args) {
+    let parsed;
+    try {
+      parsed = parseArgs({ args, options: OPTIONS, allowPositionals: true });
+    } catch (e) {
+      throw new CliError(2, 'usage', `${e.message}\n${HELP}`);
+    }
+    const { values: v, positionals: [cmd, file, ...extra] } = parsed;
+    if (v.help) { out(HELP); return 0; }
+    if (v.version) {
+      out(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version + '\n');
+      return 0;
+    }
+    if (!['validate', 'render'].includes(cmd)) throw new CliError(2, 'usage', `${cmd ? `unknown command '${cmd}'` : 'missing command'}\n${HELP}`);
+    if (!file || extra.length) throw new CliError(2, 'usage', `expected exactly one input file (or -)\n${HELP}`);
+
+    let text;
+    try { text = file === '-' ? await stdin() : readFile(file); }
+    catch (e) { throw new CliError(2, 'io-error', `cannot read ${file}: ${e.message}`); }
+    const { model, errors, warnings } = parse(text);
+    const failed = errors.length > 0 || (v.strict && warnings.length > 0);
+    const report = (outputs) => {
+      if (v.json || cmd === 'validate') {
+        out(JSON.stringify({ ok: !failed, errors, warnings, ...(outputs && { outputs }) }, null, 2) + '\n');
+      } else for (const d of [...errors, ...warnings]) stderr.write(fmt(d) + '\n');
+    };
+    if (cmd === 'validate') { report(); return failed ? 1 : 0; }
+
+    const plan = planOutputs(file, v);
+    const outputs = { svg: null, png: null, pdf: null };
+    if (failed) { report(outputs); return 1; }
+
+    const { layout } = await import('./layout.mjs');
+    const { renderSvg } = await import('./render.mjs');
+    const svg = renderSvg(await layout(model), model);
+    if (plan.stdout) { out(svg); return 0; }
+
+    let svgFile = plan.svg, temp = false;
+    if (!svgFile) { svgFile = path.join(tmpdir(), `hwdraw-${process.pid}-${Date.now()}.svg`); temp = true; }
+    try {
+      writeFile(svgFile, svg);
+      if (!temp) outputs.svg = svgFile;
+      const convert = (kind, args) => {
+        const dest = plan[kind];
+        if (!dest) return;
+        const r = spawn('rsvg-convert', [...args, svgFile, '-o', dest], { encoding: 'utf8' });
+        if (r.error || r.status !== 0) {
+          const why = r.error?.code === 'ENOENT' ? 'rsvg-convert not found' : `rsvg-convert failed${r.status != null ? ` (exit ${r.status})` : ''}${r.stderr ? `: ${String(r.stderr).trim()}` : ''}`;
+          throw new CliError(3, 'convert-failed', `${why}; install librsvg (rsvg-convert)`);
+        }
+        outputs[kind] = dest;
+      };
+      convert('png', ['-w', '1600']);
+      convert('pdf', ['-f', 'pdf']);
+    } finally {
+      if (temp) rmSync(svgFile, { force: true });
+    }
+    if (v.json) report(outputs);
+    else for (const p of Object.values(outputs)) if (p) out(p + '\n');
+    if (!v.json && warnings.length) for (const d of warnings) stderr.write(fmt(d) + '\n');
+    return 0;
+  }
+
+  function planOutputs(file, v) {
+    const o = v.output;
+    if (o === '-' || (o === undefined && file === '-')) {
+      if (v.png || v.pdf) throw new CliError(2, 'usage', '--png/--pdf need a file output path (-o)');
+      return { stdout: true };
+    }
+    let base, kinds;
+    if (o !== undefined) {
+      const p = path.parse(o);
+      const ext = p.ext.slice(1).toLowerCase();
+      if (!['svg', 'png', 'pdf'].includes(ext)) throw new CliError(2, 'usage', `-o must end in .svg, .png or .pdf (got '${o}')`);
+      base = path.join(p.dir, p.name);
+      kinds = { svg: ext === 'svg', png: ext === 'png' || !!v.png, pdf: ext === 'pdf' || !!v.pdf };
+      var explicit = { [ext]: o };
+    } else {
+      const p = path.parse(file);
+      base = path.join(p.dir, p.name);
+      kinds = { svg: true, png: !!v.png, pdf: !!v.pdf };
+    }
+    const plan = {};
+    for (const k of ['svg', 'png', 'pdf']) if (kinds[k]) plan[k] = explicit?.[k] ?? `${base}.${k}`;
+    const paths = Object.values(plan).map((p) => path.resolve(p));
+    if (file !== '-') paths.push(path.resolve(file));
+    if (new Set(paths).size !== paths.length) throw new CliError(2, 'output-collision', 'output path collides with the input or another output');
+    return plan;
+  }
+}

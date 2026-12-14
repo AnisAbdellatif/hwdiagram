@@ -7,7 +7,7 @@ Output: SVG (PDF/PNG via `rsvg-convert`). Designed to be written by humans or LL
 ```
 npm install
 node bin/hwdraw.mjs validate examples/gain_control.yaml   # JSON {ok, errors[]}, exit 1 on errors
-node bin/hwdraw.mjs render   examples/gain_control.yaml -o out.svg [--pdf] [--png]
+node bin/hwdraw.mjs render   examples/gain_control.yaml -o out.svg [--png] [--pdf] [--json] [--strict]
 npm test
 ```
 
