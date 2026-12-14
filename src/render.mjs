@@ -76,6 +76,21 @@ export function renderSvg(g, model, info = {}, opts = {}) {
   const nodeBoxes = g.children.map((n) => ({ x0: n.x - 2, y0: n.y - 2, x1: n.x + n.width + 2, y1: n.y + n.height + 2 }));
   const allSegs = [], seenSeg = new Set(), arrowBoxes = [];
   const overlaps = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+  // uniform-grid index: query() returns overlapping-cell items once, in insertion order (keeps score summation order)
+  const grid = (cell = 64) => {
+    const cells = new Map(), items = [], rng = (b) => [Math.floor(b.x0 / cell), Math.floor(b.x1 / cell), Math.floor(b.y0 / cell), Math.floor(b.y1 / cell)];
+    return {
+      add(b) {
+        const i = items.push(b) - 1, [a, c, d, e] = rng(b);
+        for (let x = a; x <= c; x++) for (let y = d; y <= e; y++) { const k = x + ',' + y; (cells.get(k) ?? cells.set(k, []).get(k)).push(i); }
+      },
+      query(b) {
+        const [a, c, d, e] = rng(b), ids = new Set();
+        for (let x = a; x <= c; x++) for (let y = d; y <= e; y++) for (const i of cells.get(x + ',' + y) ?? []) ids.add(i);
+        return [...ids].sort((p, q) => p - q).map((i) => items[i]);
+      },
+    };
+  };
   let slices = '';
   const slice = (x, y, str, a) => { const w = measure(str, f.mux), l = a === 'end' ? x - w : x; info.labels.push({ x0: l, x1: l + w, y0: y - f.mux, y1: y + f.mux * 0.3 }); slices += text(x, y, str, { a, sz: f.mux, halo: true }); };
   for (const e of g.edges) {
@@ -126,6 +141,11 @@ export function renderSvg(g, model, info = {}, opts = {}) {
 
   // width/label markers, one per (source, width, label), drawn last so no wire crosses them
   const len = ([a, b]) => Math.hypot(b.x - a.x, b.y - a.y);
+  const nodeGrid = grid(), arrowGrid = grid(), segGrid = grid(), labelGrid = grid();
+  for (const b of nodeBoxes) nodeGrid.add(b);
+  for (const b of arrowBoxes) arrowGrid.add(b);
+  for (const b of allSegs) segGrid.add(b);
+  for (const b of info.labels) labelGrid.add(b);
   let slashes = '', labels = '';
   for (const { net, segs } of groups.values()) {
     if (!segs.length) { info.dropped++; continue; }
@@ -156,10 +176,11 @@ export function renderSvg(g, model, info = {}, opts = {}) {
           ];
         for (const cand of sides) {
           let score = (horiz ? 0 : 8) + (L < 22 ? 20 : 0) + Math.max(0, 10 - L / 25) + Math.abs(frac - 0.5) * 6 + cand.sidePen * 2;
-          for (const nb of nodeBoxes) if (overlaps(cand.box, nb)) score += 1000;
-          for (const lb of info.labels) if (overlaps(cand.box, lb)) score += 500;
-          for (const ab of arrowBoxes) if (overlaps(cand.box, ab) || (slashBox && overlaps(slashBox, ab))) score += 300;
-          for (const sg of allSegs) {
+          const un = slashBox ? { x0: Math.min(cand.box.x0, slashBox.x0), x1: Math.max(cand.box.x1, slashBox.x1), y0: Math.min(cand.box.y0, slashBox.y0), y1: Math.max(cand.box.y1, slashBox.y1) } : cand.box;
+          for (const nb of nodeGrid.query(cand.box)) if (overlaps(cand.box, nb)) score += 1000;
+          for (const lb of labelGrid.query(cand.box)) if (overlaps(cand.box, lb)) score += 500;
+          for (const ab of arrowGrid.query(un)) if (overlaps(cand.box, ab) || (slashBox && overlaps(slashBox, ab))) score += 300;
+          for (const sg of segGrid.query(un)) {
             if (overlaps(cand.box, sg)) score += 100;
             if (slashBox && sg.key !== segKey && overlaps(slashBox, sg)) score += 80;
           }
@@ -167,7 +188,7 @@ export function renderSvg(g, model, info = {}, opts = {}) {
         }
       }
     }
-    info.labels.push(best.box);
+    info.labels.push(best.box); labelGrid.add(best.box);
     if (net.width > 1) slashes += best.horiz ? line(best.mx - 3, best.my + 6, best.mx + 3, best.my - 6, 1.2) : line(best.mx - 6, best.my + 3, best.mx + 6, best.my - 3, 1.2);
     labels += text(best.tx, best.ty, str, { a: best.anchor, sz: f.bus, halo: true });
   }
