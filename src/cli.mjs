@@ -17,6 +17,7 @@ const HELP = `usage: hwdraw init     [file|-] [--template|-t name] [--list] [--f
        hwdraw watch    <spec.yaml> [-o out.svg|out.png|out.pdf] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug] [--debounce ms]
        hwdraw inspect  <spec.yaml|-> [--strict] [--theme name] [--config file]   resolved model + layout metrics (JSON)
        hwdraw types | schema | describe [--json]   language reference (types/schema: JSON; describe: prompt-sized text)
+       hwdraw mcp                                  run MCP server over stdio (JSON-RPC 2.0)
 
 config: hwdraw.config.yaml in the cwd (or --config) may hold 'types:' and 'theme:' defaults; the spec wins
 
@@ -94,6 +95,12 @@ export async function run(argv, deps = {}) {
       if (file) throw new CliError(2, 'usage', `'${cmd}' takes no input file\n${HELP}`);
       if (cmd === 'describe' && !v.json) out(describe() + '\n');
       else j(cmd === 'schema' ? schema() : cmd === 'types' ? types() : { text: describe(), ...types() });
+      return 0;
+    }
+    if (cmd === 'mcp') {
+      if (file) throw new CliError(2, 'usage', `'mcp' takes no arguments\n${HELP}`);
+      const { runMcp } = await import('./mcp.mjs');
+      await runMcp({ stdout });
       return 0;
     }
     if (cmd === 'init') {

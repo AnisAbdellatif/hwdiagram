@@ -112,7 +112,10 @@ hwdraw render   <spec|-> [-o out.svg|png|pdf|-] [--png] [--pdf] [--json] [--stri
 hwdraw watch    <spec> [-o out.svg|png|pdf] [--png] [--pdf] [--json] [--strict] [--theme name] [--config f] [--debug] [--debounce ms]
 hwdraw inspect  <spec|-> [--strict] [--theme name] [--config f]
 hwdraw types | schema | describe [--json]
+hwdraw mcp
 ```
+
+- `mcp` starts a zero-dependency Model Context Protocol server over stdio (JSON-RPC 2.0) exposing `hwdraw_describe`, `hwdraw_types`, `hwdraw_schema`, `hwdraw_validate`, `hwdraw_inspect`, and `hwdraw_render`.
 
 - `init` scaffolds a starter spec (`datapath`, `pipeline`, `fsm`, `system`, `config`; use `--list` to view or `-` for stdout).
 - `fmt` formats specs canonically while preserving comments; `--fix` (on `fmt` or `validate`) applies unambiguous auto-repairs (port lists, side names, YAML net quoting, duplicate ports, 1-edit key typos).
@@ -132,6 +135,21 @@ const { svg, errors, warnings, model, metrics } = await render(yamlTextOrObject,
 ```
 
 Also exported: `parse`, `layout`, `renderSvg`, `formatSpec`, `REGISTRY`, `TYPES`, `THEMES`, `DEFAULT_THEME`. Types in `types/index.d.ts`. `schema/hwdraw.schema.json` is generated: `npm run schema` (a test fails if it drifts).
+
+## MCP
+
+Run `hwdraw mcp` to start the stdio JSON-RPC 2.0 MCP server (`hwdraw_describe`, `hwdraw_types`, `hwdraw_schema`, `hwdraw_validate`, `hwdraw_inspect`, `hwdraw_render`):
+
+```json
+{
+  "mcpServers": {
+    "hwdraw": {
+      "command": "npx",
+      "args": ["hwdraw", "mcp"]
+    }
+  }
+}
+```
 
 ## Agent loop
 

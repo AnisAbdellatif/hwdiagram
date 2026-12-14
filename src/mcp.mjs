@@ -1,0 +1,166 @@
+// Zero-dependency thin MCP server over stdio JSON-RPC 2.0.
+import { readFileSync } from 'node:fs';
+import readline from 'node:readline';
+import { validate, inspect, render } from './api.mjs';
+import { formatSpec } from './format.mjs';
+import { types, describe } from './reference.mjs';
+import { schema } from './schema.mjs';
+
+const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+
+export const TOOLS = [
+  {
+    name: 'hwdraw_describe',
+    description: 'Return compact hwdraw YAML specification language reference text.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'hwdraw_types',
+    description: 'Return built-in block types, default ports, options, and examples as JSON.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'hwdraw_schema',
+    description: 'Return the JSON Schema for hwdraw YAML specifications.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'hwdraw_validate',
+    description: 'Validate a hwdraw YAML spec, optionally applying unambiguous auto-fixes first.',
+    inputSchema: {
+      type: 'object',
+      required: ['spec'],
+      properties: {
+        spec: { type: 'string' },
+        fix: { type: 'boolean' },
+        theme: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'hwdraw_inspect',
+    description: 'Inspect a hwdraw YAML spec and return the resolved model, unconnected ports, and layout metrics as JSON.',
+    inputSchema: {
+      type: 'object',
+      required: ['spec'],
+      properties: {
+        spec: { type: 'string' },
+        theme: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'hwdraw_render',
+    description: 'Render a hwdraw YAML spec to SVG and return SVG, metrics, errors, and warnings as JSON.',
+    inputSchema: {
+      type: 'object',
+      required: ['spec'],
+      properties: {
+        spec: { type: 'string' },
+        theme: { type: 'string' },
+        debug: { type: 'boolean' },
+      },
+    },
+  },
+];
+
+const TOOL_NAMES = new Set(TOOLS.map((t) => t.name));
+
+const ok = (id, result) => ({ jsonrpc: '2.0', id, result });
+const err = (id, code, message) => ({ jsonrpc: '2.0', id, error: { code, message } });
+
+async function callTool(name, args) {
+  switch (name) {
+    case 'hwdraw_describe':
+      return { text: describe(), isError: false };
+    case 'hwdraw_types':
+      return { text: JSON.stringify(types()), isError: false };
+    case 'hwdraw_schema':
+      return { text: JSON.stringify(schema()), isError: false };
+    case 'hwdraw_validate': {
+      let text = args.spec;
+      let fixRes = null;
+      if (args.fix) {
+        fixRes = formatSpec(text, { fix: true });
+        if (fixRes.ok && fixRes.changed) text = fixRes.text;
+      }
+      const r = validate(text, { theme: args.theme });
+      const payload = {
+        ok: r.ok,
+        errors: r.errors,
+        warnings: r.warnings,
+        ...(args.fix && { fixed: fixRes.changed, fixes: fixRes.fixes, text }),
+      };
+      return { text: JSON.stringify(payload), isError: false };
+    }
+    case 'hwdraw_inspect': {
+      const r = await inspect(args.spec, { theme: args.theme });
+      return { text: JSON.stringify(r), isError: false };
+    }
+    case 'hwdraw_render': {
+      const { svg, metrics, errors, warnings } = await render(args.spec, { theme: args.theme, debug: !!args.debug });
+      const isError = errors.length > 0;
+      return {
+        text: JSON.stringify({ ok: !isError, svg, metrics, errors, warnings }),
+        isError,
+      };
+    }
+  }
+}
+
+export async function handleRequest(msg) {
+  if (!msg || typeof msg !== 'object' || Array.isArray(msg) || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
+    return err(msg?.id ?? null, -32600, 'invalid request');
+  }
+  const { id, method, params } = msg;
+  if (id === undefined) return null;
+
+  if (method === 'initialize') {
+    return ok(id, {
+      protocolVersion: '2024-11-05',
+      capabilities: { tools: {} },
+      serverInfo: { name: 'hwdraw', version },
+    });
+  }
+  if (method === 'ping') {
+    return ok(id, {});
+  }
+  if (method === 'tools/list') {
+    return ok(id, { tools: TOOLS });
+  }
+  if (method === 'tools/call') {
+    const name = params?.name;
+    const args = params?.arguments ?? {};
+    if (typeof name !== 'string' || !TOOL_NAMES.has(name)) {
+      return err(id, -32602, `unknown tool: ${name}`);
+    }
+    if (!args || typeof args !== 'object' || Array.isArray(args)) {
+      return err(id, -32602, 'arguments must be an object');
+    }
+    if (['hwdraw_validate', 'hwdraw_inspect', 'hwdraw_render'].includes(name) && typeof args.spec !== 'string') {
+      return err(id, -32602, `'spec' must be a string`);
+    }
+    const { text, isError } = await callTool(name, args);
+    return ok(id, {
+      content: [{ type: 'text', text }],
+      ...(isError && { isError: true }),
+    });
+  }
+  return err(id, -32601, `method not found: ${method}`);
+}
+
+export async function runMcp({ stdin = process.stdin, stdout = process.stdout } = {}) {
+  const rl = readline.createInterface({ input: stdin, crlfDelay: Infinity });
+  for await (const line of rl) {
+    if (!line.trim()) continue;
+    let msg;
+    try {
+      msg = JSON.parse(line);
+    } catch {
+      stdout.write(JSON.stringify(err(null, -32700, 'parse error')) + '\n');
+      continue;
+    }
+    const res = await handleRequest(msg);
+    if (res != null) stdout.write(JSON.stringify(res) + '\n');
+  }
+}
