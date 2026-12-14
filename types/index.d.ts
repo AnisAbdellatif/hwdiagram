@@ -74,6 +74,8 @@ export function inspect(spec: Spec, opts?: ParseOptions): Promise<InspectResult>
 export function describe(): string;
 /** JSON Schema (Draft 2020-12) of the spec */
 export function schema(): Record<string, unknown>;
+/** Yosys write_json netlist -> hwdraw spec object (throws if no top module can be picked) */
+export function fromYosys(json: unknown, opts?: { top?: string }): { spec: Record<string, unknown>; warnings: string[] };
 export const REGISTRY: Record<string, { options: Record<string, string>; example: string; doc: string; [k: string]: unknown }>;
 export const TYPES: string[];
 export const THEMES: Record<string, Record<string, string | number>>;

@@ -121,6 +121,7 @@ hwdraw fmt      <spec|-> [--write|-w] [--check] [--fix] [--json]
 hwdraw render   <spec|-> [-o out.svg|png|pdf|-] [--png] [--pdf] [--json] [--strict] [--theme name] [--config f] [--debug]
 hwdraw watch    <spec> [-o out.svg|png|pdf] [--png] [--pdf] [--json] [--strict] [--theme name] [--config f] [--debug] [--debounce ms]
 hwdraw inspect  <spec|-> [--strict] [--theme name] [--config f]
+hwdraw import   <yosys.json|-> [-o out.yaml] [--top name] [--json]
 hwdraw types | schema | describe [--json]
 hwdraw mcp
 ```
@@ -137,6 +138,15 @@ hwdraw mcp
 - `inspect`: resolved blocks/states (ports with in/out directions and widths), nets/transitions, `unconnected` ports, and layout `metrics`: `canvas`, `nodes` (bbox), `edgeCrossings`, `bendCount`, `labelCollisions`, `droppedLabels`, `backwardEdges`.
 - Exit codes: 0 ok, 1 invalid spec, 2 usage/IO error, 3 conversion failure (`rsvg-convert` missing).
 
+### Import from Yosys
+
+```
+yosys -p "read_verilog top.v; proc; opt; write_json top.json"   # proc; opt (not synth) keeps word-level cells
+npx hwdraw import top.json -o top.yaml [--top name] [--json]
+```
+
+Ports become inputs/outputs; `$add/$sub/$mul`, compares, gates, `$mux/$pmux`, flops (`reg`, with `clock:` when one input clocks them all) and memories map to built-in types, other cells (and submodule instances) to boxes. Bits are grouped into sliced nets, constants into `const` blocks. Flop polarities and reset values are not kept.
+
 ## Library
 
 ```js
@@ -144,7 +154,7 @@ import { render, validate, inspect, describe, schema, format } from 'hwdraw';
 const { svg, errors, warnings, model, metrics } = await render(yamlTextOrObject, { theme: 'dark' }); // svg null on errors
 ```
 
-Also exported: `parse`, `layout`, `renderSvg`, `formatSpec`, `REGISTRY`, `TYPES`, `THEMES`, `DEFAULT_THEME`. Types in `types/index.d.ts`. `schema/hwdraw.schema.json` is generated: `npm run schema` (a test fails if it drifts).
+Also exported: `parse`, `layout`, `renderSvg`, `formatSpec`, `fromYosys`, `REGISTRY`, `TYPES`, `THEMES`, `DEFAULT_THEME`. Types in `types/index.d.ts`. `schema/hwdraw.schema.json` is generated: `npm run schema` (a test fails if it drifts).
 
 ## MCP
 
