@@ -1,5 +1,6 @@
 // Parse + validate the YAML spec (text or pre-parsed object). Returns { model, errors, warnings }; diagnostics are objects an LLM can act on.
 import YAML from 'yaml';
+import { DEFAULT_THEME } from './measure.mjs';
 
 const OPS = { add: '+', sub: '−', mul: '×', cmp: '=' };       // circle operators
 const GATES = ['and', 'or', 'xor', 'not'];
@@ -91,6 +92,14 @@ export function parse(input) {
   const bdefs = section('blocks', isObj, 'a mapping of name: {type, ...}', {});
   const netDefs = section('nets', Array.isArray, 'a list of net strings', []);
   const theme = section('theme', isObj, 'a mapping', {});
+  const THEME_KEYS = Object.keys(DEFAULT_THEME);
+  for (const [k, v] of Object.entries(theme)) {
+    const tp = ['theme', k], d = DEFAULT_THEME[k];
+    if (d === undefined) warn('unknown-key', `unknown theme key '${k}'`, tp, { valid: THEME_KEYS, suggestion: closest(k, THEME_KEYS) });
+    else if (typeof d === 'number') { if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) err('bad-theme', `theme.${k} must be a positive number, got ${JSON.stringify(v)}`, tp); }
+    else if (k === 'font') { if (typeof v !== 'string' || !v.trim()) err('bad-theme', `theme.font must be a non-empty font-family string`, tp); }
+    else if (typeof v !== 'string' || !v.trim() || /["'<>]/.test(v)) err('bad-theme', `theme.${k} must be a colour string like '#dbe9f7' (no quotes or angle brackets), got ${JSON.stringify(v)}`, tp);
+  }
 
   const ios = Object.create(null);   // name -> { dir: 'in'|'out', width }
   for (const [sec, dir, defs] of [['inputs', 'in', inputs], ['outputs', 'out', outputs]]) {
