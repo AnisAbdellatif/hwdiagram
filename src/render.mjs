@@ -2,6 +2,7 @@
 import { DEFAULT_THEME, measure, fonts, LINE, extraH } from './measure.mjs';
 import { REGISTRY } from './registry.mjs';
 import { renderFsmSvg } from './fsm.mjs';
+import { debugOverlay } from './debug.mjs';
 
 export { DEFAULT_THEME };
 const ENT = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' };
@@ -14,8 +15,8 @@ const num = (v) => {
 const S = (s, ...v) => s.reduce((a, p, i) => a + p + (i < v.length ? (typeof v[i] === 'number' ? num(v[i]) : v[i]) : ''), '');
 
 /** `info` (optional out-param) receives { labels: bbox[], dropped, canvas } for layout metrics */
-export function renderSvg(g, model, info = {}) {
-  if (model.mode === 'fsm') return renderFsmSvg(g, model, info);
+export function renderSvg(g, model, info = {}, opts = {}) {
+  if (model.mode === 'fsm') return renderFsmSvg(g, model, info, opts);
   info.labels = []; info.dropped = 0;
   const t = Object.fromEntries(Object.entries({ ...DEFAULT_THEME, ...model.theme }).map(([k, v]) => [k, typeof v === 'string' ? esc(v) : v]));
   const fs = Number(t.fontSize), f = fonts(fs);
@@ -138,5 +139,5 @@ export function renderSvg(g, model, info = {}) {
   const defs = mkMarker('arr', t.stroke) + mkMarker('arrm', t.muted) + [...extraMarkers].map(([id, m]) => mkMarker(id, m.fill, m.rev)).join('');
   return S`<svg xmlns="http://www.w3.org/2000/svg" width="${W * 1.6}" height="${H * 1.6}" viewBox="${minX} ${minY} ${W} ${H}" font-family="${t.font}">`
     + `<defs>${defs}</defs>`
-    + S`<rect x="${minX}" y="${minY}" width="${W}" height="${H}" fill="${t.bg}"/>${title}${body}</svg>`;
+    + S`<rect x="${minX}" y="${minY}" width="${W}" height="${H}" fill="${t.bg}"/>${title}${body}${debugOverlay(g, info, opts, S, esc)}</svg>`;
 }

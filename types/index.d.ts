@@ -20,6 +20,11 @@ export interface ParseOptions {
   theme?: string;
 }
 
+export interface RenderOptions extends ParseOptions {
+  /** include debug overlay (bounding boxes, port anchors, bend points, label boxes) */
+  debug?: boolean;
+}
+
 export interface Model {
   title: string | null;
   ios: Record<string, { dir: 'in' | 'out'; width: number }>;
@@ -61,8 +66,8 @@ export function formatSpec(input: string, opts?: { fix?: boolean }): FormatResul
 export function format(input: string, opts?: { fix?: boolean }): FormatResult;
 export function parse(spec: Spec, opts?: ParseOptions): ParseResult;
 export function layout(model: Model): Promise<any>;
-export function renderSvg(laidOut: any, model: Model, info?: object): string;
-export function render(spec: Spec, opts?: ParseOptions): Promise<RenderResult>;
+export function renderSvg(laidOut: any, model: Model, info?: object, opts?: { debug?: boolean }): string;
+export function render(spec: Spec, opts?: RenderOptions): Promise<RenderResult>;
 export function validate(spec: Spec, opts?: ParseOptions): ValidateResult;
 export function inspect(spec: Spec, opts?: ParseOptions): Promise<InspectResult>;
 /** compact plain-text language reference, for pasting in a prompt */

@@ -6,9 +6,9 @@ import { computeMetrics } from './metrics.mjs';
 export { formatSpec, formatSpec as format } from './format.mjs';
 
 /** lay out + draw a parsed model */
-export async function renderModel(model) {
+export async function renderModel(model, opts = {}) {
   const g = await layout(model), info = {};
-  const svg = renderSvg(g, model, info);
+  const svg = renderSvg(g, model, info, opts);
   return { svg, metrics: computeMetrics(g, info, model.layout?.direction) };
 }
 
@@ -20,7 +20,7 @@ export function validate(spec, opts) {
 export async function render(spec, opts) {
   const { model, errors, warnings } = parse(spec, opts);
   if (errors.length) return { svg: null, errors, warnings, model: null, metrics: null };
-  return { ...(await renderModel(model)), errors, warnings, model };
+  return { ...(await renderModel(model, opts)), errors, warnings, model };
 }
 
 /** resolved model (ports with directions, nets, unconnected ports) + layout metrics */

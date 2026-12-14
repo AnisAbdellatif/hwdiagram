@@ -1,5 +1,5 @@
 import { parseArgs } from 'node:util';
-import { readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { readFileSync, writeFileSync, rmSync, existsSync, watch as fsWatch } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -11,7 +11,8 @@ import { formatSpec } from './format.mjs';
 
 const HELP = `usage: hwdraw validate <spec.yaml|-> [--strict] [--fix] [--config file]
        hwdraw fmt      <spec.yaml|-> [--write|-w] [--check] [--fix] [--json]
-       hwdraw render   <spec.yaml|-> [-o out.svg|out.png|out.pdf|-] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file]
+       hwdraw render   <spec.yaml|-> [-o out.svg|out.png|out.pdf|-] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug]
+       hwdraw watch    <spec.yaml> [-o out.svg|out.png|out.pdf] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug] [--debounce ms]
        hwdraw inspect  <spec.yaml|-> [--strict] [--theme name] [--config file]   resolved model + layout metrics (JSON)
        hwdraw types | schema | describe [--json]   language reference (types/schema: JSON; describe: prompt-sized text)
 
@@ -31,6 +32,8 @@ const OPTIONS = {
   check: { type: 'boolean' },
   theme: { type: 'string' },
   config: { type: 'string' },
+  debug: { type: 'boolean' },
+  debounce: { type: 'string' },
   help: { type: 'boolean', short: 'h' },
   version: { type: 'boolean' },
 };
@@ -87,9 +90,10 @@ export async function run(argv, deps = {}) {
       else j(cmd === 'schema' ? schema() : cmd === 'types' ? types() : { text: describe(), ...types() });
       return 0;
     }
-    if (!['validate', 'render', 'inspect', 'fmt'].includes(cmd)) throw new CliError(2, 'usage', `${cmd ? `unknown command '${cmd}'` : 'missing command'}\n${HELP}`);
+    if (!['validate', 'render', 'inspect', 'fmt', 'watch'].includes(cmd)) throw new CliError(2, 'usage', `${cmd ? `unknown command '${cmd}'` : 'missing command'}\n${HELP}`);
     if (!file || extra.length) throw new CliError(2, 'usage', `expected exactly one input file (or -)\n${HELP}`);
     if (cmd === 'fmt' && v.write && file === '-') throw new CliError(2, 'usage', '--write requires a file path, not stdin');
+    if (cmd === 'watch') return runWatch(file, v);
 
     let text;
     try { text = file === '-' ? await stdin() : readFile(file); }
@@ -148,9 +152,18 @@ export async function run(argv, deps = {}) {
     if (failed) { report(outputs); return 1; }
 
     const { renderModel } = await import('./api.mjs');
-    const { svg, metrics } = await renderModel(model);
+    const { svg, metrics } = await renderModel(model, { debug: !!v.debug });
     if (plan.stdout) { out(svg); return 0; }
 
+    Object.assign(outputs, writeOutputs(plan, svg));
+    if (v.json) report(outputs, metrics);
+    else for (const p of Object.values(outputs)) if (p) out(p + '\n');
+    if (!v.json && warnings.length) for (const d of warnings) stderr.write(fmt(d) + '\n');
+    return 0;
+  }
+
+  function writeOutputs(plan, svg) {
+    const outputs = { svg: null, png: null, pdf: null };
     let svgFile = plan.svg, temp = false;
     if (!svgFile) { svgFile = path.join(tmpdir(), `hwdraw-${process.pid}-${Date.now()}.svg`); temp = true; }
     try {
@@ -171,9 +184,110 @@ export async function run(argv, deps = {}) {
     } finally {
       if (temp) rmSync(svgFile, { force: true });
     }
-    if (v.json) report(outputs, metrics);
-    else for (const p of Object.values(outputs)) if (p) out(p + '\n');
-    if (!v.json && warnings.length) for (const d of warnings) stderr.write(fmt(d) + '\n');
+    return outputs;
+  }
+
+  async function runWatch(file, v) {
+    if (file === '-' || v.output === '-') throw new CliError(2, 'usage', 'watch requires file paths (no stdin/stdout)');
+    let debounceMs = 120;
+    if (v.debounce !== undefined) {
+      if (!/^\d+$/.test(v.debounce) || !Number.isSafeInteger(Number(v.debounce))) {
+        throw new CliError(2, 'usage', `--debounce must be a non-negative integer (got '${v.debounce}')`);
+      }
+      debounceMs = Number(v.debounce);
+    }
+    const plan = planOutputs(file, v);
+    const { renderModel } = await import('./api.mjs');
+    const ts = () => new Date().toTimeString().slice(0, 8);
+
+    async function buildOnce() {
+      try {
+        const text = readFile(file);
+        const popts = { defaults: loadConfig(v.config), theme: v.theme };
+        const { model, errors, warnings } = parse(text, popts);
+        const failed = errors.length > 0 || (v.strict && warnings.length > 0);
+        if (failed) {
+          if (v.json) out(JSON.stringify({ ok: false, event: 'error', errors, warnings }) + '\n');
+          else for (const d of [...errors, ...warnings]) stderr.write(fmt(d) + '\n');
+          return;
+        }
+        const { svg, metrics } = await renderModel(model, { debug: !!v.debug });
+        const outputs = writeOutputs(plan, svg);
+        if (v.json) {
+          out(JSON.stringify({ ok: true, event: 'render', outputs, metrics, warnings }) + '\n');
+        } else {
+          const written = Object.values(outputs).filter(Boolean).join(', ');
+          stderr.write(`[${ts()}] rendered ${written}\n`);
+          for (const d of warnings) stderr.write(fmt(d) + '\n');
+        }
+      } catch (e) {
+        const err = e instanceof CliError ? { code: e.code, message: e.message } : { code: 'io-error', message: e?.message ?? String(e) };
+        if (v.json) out(JSON.stringify({ ok: false, event: 'error', errors: [err], warnings: [] }) + '\n');
+        else stderr.write(`[${ts()}] error: ${err.message}\n`);
+      }
+    }
+
+    const specPath = path.resolve(file);
+    const dirTargets = new Map();
+    const addTarget = (p) => {
+      const dir = path.dirname(p), base = path.basename(p);
+      if (!dirTargets.has(dir)) dirTargets.set(dir, new Set());
+      dirTargets.get(dir).add(base);
+    };
+    addTarget(specPath);
+    const cfgPath = path.resolve(v.config ?? 'hwdraw.config.yaml');
+    if ((v.config || existsSync(cfgPath)) && existsSync(path.dirname(cfgPath))) addTarget(cfgPath);
+
+    let timer = null, running = false, pending = false, closed = false, inFlight = null;
+    const trigger = () => {
+      timer = null;
+      if (closed) return;
+      if (running) { pending = true; return; }
+      running = true;
+      inFlight = buildOnce().finally(() => {
+        running = false;
+        inFlight = null;
+        if (pending && !closed) { pending = false; trigger(); }
+      });
+    };
+    const schedule = () => {
+      if (closed) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(trigger, debounceMs);
+    };
+
+    const watchers = [];
+    for (const [dir, names] of dirTargets) {
+      const w = fsWatch(dir, (_ev, filename) => {
+        if (filename == null || names.has(String(filename))) schedule();
+      });
+      w.on('error', (e) => {
+        if (closed) return;
+        if (v.json) out(JSON.stringify({ ok: false, event: 'error', errors: [{ code: 'io-error', message: e.message }], warnings: [] }) + '\n');
+        else stderr.write(`[${ts()}] watch error: ${e.message}\n`);
+      });
+      watchers.push(w);
+    }
+
+    if (!deps.signal?.aborted) trigger();
+
+    await new Promise((resolve) => {
+      const stop = () => {
+        if (closed) return;
+        closed = true;
+        if (timer) { clearTimeout(timer); timer = null; }
+        for (const w of watchers) { try { w.close(); } catch {} }
+        process.off('SIGINT', stop);
+        process.off('SIGTERM', stop);
+        deps.signal?.removeEventListener('abort', stop);
+        if (inFlight) inFlight.finally(() => resolve());
+        else resolve();
+      };
+      if (deps.signal?.aborted) { stop(); return; }
+      process.on('SIGINT', stop);
+      process.on('SIGTERM', stop);
+      deps.signal?.addEventListener('abort', stop, { once: true });
+    });
     return 0;
   }
 
