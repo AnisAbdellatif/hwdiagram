@@ -150,6 +150,8 @@ Also exported: `parse`, `layout`, `renderSvg`, `formatSpec`, `REGISTRY`, `TYPES`
 
 Run `hwdraw mcp` to start the stdio JSON-RPC 2.0 MCP server (`hwdraw_describe`, `hwdraw_types`, `hwdraw_schema`, `hwdraw_validate`, `hwdraw_inspect`, `hwdraw_render`):
 
+`hwdraw_render` also returns a PNG as an MCP image content block (needs `rsvg-convert`; pass `image: false` to skip, failures surface as `imageError`).
+
 ```json
 {
   "mcpServers": {
