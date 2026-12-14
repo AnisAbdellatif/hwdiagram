@@ -10,6 +10,7 @@ import { schema } from './schema.mjs';
 import { formatSpec } from './format.mjs';
 import { TEMPLATES, TEMPLATE_NAMES } from './templates.mjs';
 import { validScale } from './measure.mjs';
+import { fromYosys } from './yosys.mjs';
 
 const HELP = `usage: hwdraw init     [file|-] [--template|-t name] [--list] [--force|-f] [--json]
        hwdraw validate <spec.yaml|-> [--strict] [--fix] [--config file]
@@ -17,6 +18,7 @@ const HELP = `usage: hwdraw init     [file|-] [--template|-t name] [--list] [--f
        hwdraw render   <spec.yaml|-> [-o out.svg|out.png|out.pdf|-] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug] [--scale n]
        hwdraw watch    <spec.yaml> [-o out.svg|out.png|out.pdf] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug] [--scale n] [--debounce ms]
        hwdraw inspect  <spec.yaml|-> [--strict] [--theme name] [--config file]   resolved model + layout metrics (JSON)
+       hwdraw import   <yosys.json|-> [-o out.yaml] [--top name] [--json]   Yosys write_json netlist -> spec
        hwdraw types | schema | describe [--json]   language reference (types/schema: JSON; describe: prompt-sized text)
        hwdraw mcp                                  run MCP server over stdio (JSON-RPC 2.0)
 
@@ -44,6 +46,7 @@ const OPTIONS = {
   template: { type: 'string', short: 't' },
   list: { type: 'boolean' },
   force: { type: 'boolean', short: 'f' },
+  top: { type: 'string' },
   help: { type: 'boolean', short: 'h' },
   version: { type: 'boolean' },
 };
@@ -136,6 +139,23 @@ export async function run(argv, deps = {}) {
       if (v.json) j({ ok: true, file: target, template: tplName });
       else out(target + '\n');
       return 0;
+    }
+    if (cmd === 'import') {
+      if (!file || extra.length) throw new CliError(2, 'usage', `expected exactly one input file (or -)\n${HELP}`);
+      let res;
+      try { res = fromYosys(JSON.parse(file === '-' ? await stdin() : readFile(file)), { top: v.top }); }
+      catch (e) { throw new CliError(2, 'io-error', `cannot import ${file}: ${e.message}`); }
+      const { spec, warnings } = res;
+      const text = '# yaml-language-server: $schema=https://hwdraw.dev/schema/hwdraw.schema.json\n' + formatSpec(YAML.stringify(spec)).text;
+      const { errors } = parse(text);
+      if (v.output && v.output !== '-') writeFile(v.output, text);
+      if (v.json) j({ ok: !errors.length, spec, warnings, errors });
+      else {
+        if (!v.output || v.output === '-') out(text);
+        for (const w of warnings) stderr.write(`warning: ${w}\n`);
+        for (const d of errors) stderr.write(fmt(d) + '\n');
+      }
+      return errors.length ? 1 : 0;
     }
     if (!['validate', 'render', 'inspect', 'fmt', 'watch'].includes(cmd)) throw new CliError(2, 'usage', `${cmd ? `unknown command '${cmd}'` : 'missing command'}\n${HELP}`);
     if (!file || extra.length) throw new CliError(2, 'usage', `expected exactly one input file (or -)\n${HELP}`);
