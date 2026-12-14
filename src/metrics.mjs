@@ -28,8 +28,12 @@ export function bendCount(polylines) {
   return n;
 }
 
-/** edges whose end lies left of their start (against the left-to-right flow) */
-export const backwardEdges = (polylines) => polylines.filter(({ points: p }) => p.length > 1 && p[0].x - p.at(-1).x > EPS).length;
+/** edges whose end lies behind their start (against the flow direction) */
+export const backwardEdges = (polylines, direction = 'right') => polylines.filter(({ points: p }) => {
+  if (p.length <= 1) return false;
+  const a = p[0], b = p.at(-1);
+  return direction === 'left' ? b.x - a.x > EPS : direction === 'down' ? a.y - b.y > EPS : direction === 'up' ? b.y - a.y > EPS : a.x - b.x > EPS;
+}).length;
 
 const overlap = (a, b) => a.x0 < b.x1 - EPS && b.x0 < a.x1 - EPS && a.y0 < b.y1 - EPS && b.y0 < a.y1 - EPS;
 /** label/label and label/block bbox overlaps */
@@ -43,7 +47,7 @@ export function labelCollisions(labels, boxes) {
 }
 
 /** metrics of a laid-out ELK graph `g`; `info` is what renderSvg filled in */
-export function computeMetrics(g, info) {
+export function computeMetrics(g, info, direction = 'right') {
   const polylines = (g.edges ?? []).flatMap((e) => (e.sections ?? []).map((s) => ({
     group: e.net.from, points: [s.startPoint, ...(s.bendPoints ?? []), s.endPoint],
   })));
@@ -52,6 +56,6 @@ export function computeMetrics(g, info) {
   return {
     canvas: info.canvas, nodes,
     edgeCrossings: edgeCrossings(polylines), bendCount: bendCount(polylines),
-    labelCollisions: labelCollisions(info.labels, boxes), droppedLabels: info.dropped, backwardEdges: backwardEdges(polylines),
+    labelCollisions: labelCollisions(info.labels, boxes), droppedLabels: info.dropped, backwardEdges: backwardEdges(polylines, direction),
   };
 }

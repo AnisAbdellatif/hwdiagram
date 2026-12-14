@@ -2,6 +2,7 @@
 import { REGISTRY, SHAPES } from './registry.mjs';
 import { THEMES } from './themes.mjs';
 import { DEFAULT_THEME } from './measure.mjs';
+import { LAYOUT } from './spec.mjs';
 
 const optSchema = (kind) => ({
   int: { type: 'integer', minimum: 1, maximum: 16 }, bool: { type: 'boolean' }, list: { type: 'array' },
@@ -26,6 +27,7 @@ export function schema() {
     fill: { type: 'string' }, stroke: { type: 'string' },
     dash: { oneOf: [{ type: 'number', exclusiveMinimum: 0 }, { type: 'string' }] },
     size: { type: 'array', items: { type: 'number', exclusiveMinimum: 0 }, minItems: 2, maxItems: 2 },
+    layer: { enum: LAYOUT.layer },
   };
   const themeProps = Object.fromEntries(Object.entries(DEFAULT_THEME).map(([k, v]) => [k, typeof v === 'number' ? { type: 'number', exclusiveMinimum: 0 } : { type: 'string' }]));
   const presets = { enum: Object.keys(THEMES) };
@@ -56,8 +58,33 @@ export function schema() {
       },
       nets: {
         type: 'array',
-        description: "'from -> to[, to2] [: width [label]]'; an endpoint may carry a bit slice: a[7:0], blk.q[3]",
+        description: "'from -> to[, to2] [: width [label]] [{dashed, bidir, thick, color=<colour>}]'; an endpoint may carry a bit slice: a[7:0], blk.q[3]",
         items: { oneOf: [{ type: 'string' }, { type: 'object', minProperties: 1, maxProperties: 1 }] },
+      },
+      layout: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          direction: { enum: LAYOUT.direction },
+          density: { enum: LAYOUT.density },
+          spacing: { type: 'number', exclusiveMinimum: 0, maximum: 1000 },
+          elk: { type: 'object', additionalProperties: { type: 'string' } },
+        },
+      },
+      groups: {
+        type: 'object',
+        additionalProperties: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            label: { type: 'string' },
+            members: { type: 'array', items: { type: 'string' } },
+            groups: { type: 'array', items: { type: 'string' } },
+            fill: { type: 'string' },
+            stroke: { type: 'string' },
+            dash: { oneOf: [{ type: 'number', exclusiveMinimum: 0 }, { type: 'string' }] },
+          },
+        },
       },
       clock: { type: 'string', description: "'implicit' hides clk ports; a name declares that 1-bit input and wires it to every reg's clk" },
       theme: { oneOf: [presets, { type: 'object', properties: { preset: presets, ...themeProps }, additionalProperties: false }] },

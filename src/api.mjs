@@ -8,7 +8,7 @@ import { computeMetrics } from './metrics.mjs';
 export async function renderModel(model) {
   const g = await layout(model), info = {};
   const svg = renderSvg(g, model, info);
-  return { svg, metrics: computeMetrics(g, info) };
+  return { svg, metrics: computeMetrics(g, info, model.layout?.direction) };
 }
 
 export function validate(spec, opts) {
@@ -41,7 +41,8 @@ export async function inspect(spec, opts) {
   const unconnected = Object.values(model.blocks).flatMap((b) => Object.values(b.ports).flat().map((p) => `${b.name}.${p}`))
     .concat(Object.keys(model.ios)).filter((r) => !from.has(r) && !to.has(r));
   const ios = Object.entries(model.ios).map(([name, io]) => ({ name, ...io }));
+  const groupList = Object.values(model.groups ?? {}).map((g) => ({ name: g.name, label: g.label, members: g.members }));
   const { metrics } = await renderModel(model);
-  return { ok: true, errors, warnings, title: model.title, ios, blocks, nets, unconnected, metrics };
+  return { ok: true, errors, warnings, title: model.title, ios, blocks, nets, ...(groupList.length && { groups: groupList }), unconnected, metrics };
 }
 

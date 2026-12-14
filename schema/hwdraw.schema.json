@@ -141,6 +141,12 @@
             "minItems": 2,
             "maxItems": 2
           },
+          "layer": {
+            "enum": [
+              "first",
+              "last"
+            ]
+          },
           "shape": {
             "enum": [
               "rect",
@@ -565,7 +571,7 @@
     },
     "nets": {
       "type": "array",
-      "description": "'from -> to[, to2] [: width [label]]'; an endpoint may carry a bit slice: a[7:0], blk.q[3]",
+      "description": "'from -> to[, to2] [: width [label]] [{dashed, bidir, thick, color=<colour>}]'; an endpoint may carry a bit slice: a[7:0], blk.q[3]",
       "items": {
         "oneOf": [
           {
@@ -577,6 +583,79 @@
             "maxProperties": 1
           }
         ]
+      }
+    },
+    "layout": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "direction": {
+          "enum": [
+            "right",
+            "down",
+            "left",
+            "up"
+          ]
+        },
+        "density": {
+          "enum": [
+            "compact",
+            "normal",
+            "wide"
+          ]
+        },
+        "spacing": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1000
+        },
+        "elk": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "groups": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "fill": {
+            "type": "string"
+          },
+          "stroke": {
+            "type": "string"
+          },
+          "dash": {
+            "oneOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              {
+                "type": "string"
+              }
+            ]
+          }
+        }
       }
     },
     "clock": {
@@ -634,6 +713,12 @@
               "type": "string"
             },
             "muted": {
+              "type": "string"
+            },
+            "groupFill": {
+              "type": "string"
+            },
+            "groupStroke": {
               "type": "string"
             },
             "fontSize": {
@@ -743,6 +828,12 @@
             },
             "minItems": 2,
             "maxItems": 2
+          },
+          "layer": {
+            "enum": [
+              "first",
+              "last"
+            ]
           },
           "shape": {
             "enum": [

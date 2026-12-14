@@ -1,0 +1,26 @@
+# yaml-language-server: $schema=../schema/hwdraw.schema.json
+# Grouped pipeline stages with multi-line labels and styled nets.
+title: Grouped DSP Pipeline
+layout: {direction: right, density: normal}
+inputs: {din: 16, coeff: 16, valid_in: 1}
+outputs: {dout: 16, valid_out: 1}
+blocks:
+  in_reg: {type: reg, label: "Input\nStage", init: 0}
+  mul: {type: mul}
+  acc_reg: {type: reg, label: "Accum\nRegister", en: true, init: 0}
+  sat: {type: op, label: "Saturate\n16-bit"}
+  ctrl: {type: box, label: "Control\nFSM", ports: {W: [v_in], E: [en, v_out]}, fill: '#efe3f7'}
+groups:
+  datapath: {label: "Datapath\n(16-bit)", groups: [mac], members: [in_reg, sat]}
+  mac: {label: MAC Unit, members: [mul, acc_reg], fill: '#eef5fc', stroke: '#4a76a8'}
+  control: {label: Control Plane, members: [ctrl], fill: '#f7f0fb', stroke: '#8a5ca8', dash: '4 3'}
+nets:
+  - din -> in_reg.d : 16
+  - in_reg.q -> mul.a : 16 {thick}
+  - coeff -> mul.b : 16
+  - mul.y -> acc_reg.d : 16 {thick, color=#1a5fb4}
+  - acc_reg.q -> sat.a : 16 {bidir, color=#1a5fb4}
+  - sat.y -> dout : 16
+  - valid_in -> ctrl.v_in : 1 {dashed, color=#8a5ca8}
+  - ctrl.en -> acc_reg.en : 1 {dashed, color=#8a5ca8}
+  - ctrl.v_out -> valid_out : 1 {dashed, color=#8a5ca8}

@@ -1,7 +1,7 @@
 // Single source of truth for block types: options, default ports + directions, size, drawing, docs.
 // widths(b): fixed port widths; widthGroups(b): lists of ports that share one width (used by width inference).
 // draw(c, n, b): c = render context { S, sw, paint, text, line, t, f, fs }, n = { x, y, w, h, ports[{side,name,px,py}] }.
-import { measure, bands } from './measure.mjs';
+import { measure, bands, extraH } from './measure.mjs';
 
 const idx = (p, k) => Array.from({ length: k }, (_, i) => `${p}${i}`);
 const maxW = (list, sz) => Math.max(0, ...list.map((p) => measure(p, sz)));
@@ -52,7 +52,7 @@ function boxDraw(c, n, b) {
   let s = sh.draw(c, n, c.paint(b, b.type === 'box' ? c.t.box : c.t.reg), b);
   s += text(mx, sh.center ? my + f.title * 0.35 : y + bd.titleY + (sh.pad ?? 0), b.label, { bold: true, sz: f.title });
   const reg = b.type === 'reg', clk = reg && n.ports.find((p) => p.side === 'S' && p.name === 'clk');
-  if (reg && b.init != null) s += text(mx, y + bd.titleY + f.mux + 3, `init ${b.init}`, { sz: f.mux });
+  if (reg && b.init != null) s += text(mx, y + bd.titleY + bd.hL / 2 + f.mux + 3, `init ${b.init}`, { sz: f.mux });
   // clock triangle: on the clk port, else bottom centre, or bottom-left when S ports would land on it
   const cx = clk ? clk.px : b.ports.S.length ? x + 14 : x + w / 2;
   if (reg) s += S`<path d="M${cx - 7} ${y + h} L${cx} ${y + h - 9} L${cx + 7} ${y + h}" fill="none" ${c.sw(1.2)}/>`;
@@ -175,14 +175,14 @@ export const REGISTRY = {
   op: {
     options: { binary: 'bool' }, ports: (b) => ({ W: ['a', ...(b.binary ? ['b'] : [])], E: ['y'] }), dirs: sideDirs,
     widthGroups: () => [['a', 'b', 'y']],
-    size: (b, { f }) => [Math.max(measure(b.label, f.op) + 24, 56), Math.max(b.ports.W.length, b.ports.E.length) * 24 + 16],
+    size: (b, { f }) => [Math.max(measure(b.label, f.op) + 24, 56), Math.max(b.ports.W.length, b.ports.E.length) * 24 + 16 + extraH(b.label, f.op)],
     draw: (c, { x, y, w, h }, b) => c.S`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" ${c.paint(b, c.t.op)}/>`
       + c.text(x + w / 2, y + h / 2 + c.f.op * 0.35, b.label, { sz: c.f.op }),
     example: 'blocks: {s: {type: op, label: ">> 6"}}', doc: 'rounded operator box with a text label: a (+ b when binary: true) -> y',
   },
   const: {
     options: {}, ports: () => ({ E: ['y'] }), dirs: sideDirs, label: () => '0',
-    size: (b, { f }) => [Math.max(measure(b.label, f.op) + 10, 22), 18],
+    size: (b, { f }) => [Math.max(measure(b.label, f.op) + 10, 22), 18 + extraH(b.label, f.op)],
     draw: (c, { x, y, w, h }, b) => c.text(x + w / 2, y + h / 2 + c.f.op * 0.35, b.label ?? '0', { sz: c.f.op }),
     example: 'blocks: {k: {type: const, label: "0"}}', doc: 'constant value text (label, default 0) -> y',
   },

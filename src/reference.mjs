@@ -22,8 +22,9 @@ export function describe() {
   });
   return [
     'hwdraw: YAML spec -> block diagram SVG. Ports sit on fixed sides (W in, E out by default); wires auto-route.',
-    'top keys: title, inputs {name: width}, outputs {name: width}, blocks {name: {type, label?, ports?, fill?, stroke?, dash?, size?, <options>}}, nets [..], theme, types, clock.',
-    'net: "from -> to[, to2] [: width [label]]"; endpoint = input/output name or block.port; fan-out with commas; a target has one driver; width is a positive integer (>1 draws a bus); omitted widths are inferred from ports. Endpoint slices: a[7:0], blk.q[3].',
+    'top keys: title, inputs {name: width}, outputs {name: width}, blocks {name: {type, label?, ports?, fill?, stroke?, dash?, size?, layer?: first|last, <options>}}, nets [..], layout, groups, theme, types, clock.',
+    'net: "from -> to[, to2] [: width [label]] [{dashed, bidir, thick, color=<colour>}]"; endpoint = input/output name or block.port; fan-out with commas; one driver per target; width >1 draws a bus; omitted widths are inferred. Slices: a[7:0], blk.q[3]. Labels support \\n.',
+    'layout: {direction?: right|down|left|up, density?: compact|normal|wide, spacing?: px, elk?: {opt: str}}. groups: {name: {label?, members?: [names], groups?: [names], fill?, stroke?, dash?}}.',
     'ports: {W: [names], E: [...], N: [...], S: [...]} overrides default ports on any block; a port may carry a width: a:8 or {name: a, width: 8}.',
     "clock: implicit (hide reg clk ports) | <name> (1-bit input wired to every reg clk); clk/rst wires draw dashed.",
     'block types [default ports]:', ...rows,
