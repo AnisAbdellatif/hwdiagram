@@ -11,8 +11,8 @@ export const MODES = ['datapath', 'fsm'];
 export const STATE_SHAPES = ['ellipse', 'circle', 'rounded', 'rect'];
 const STATE_KEYS = ['label', 'outputs', 'initial', 'accepting', 'shape', 'fill', 'stroke', 'dash', 'layer'];
 const DATAPATH_KEYS = ['inputs', 'outputs', 'blocks', 'nets', 'types', 'clock'];
-export const LAYOUT = { direction: ['right', 'down', 'left', 'up'], density: ['compact', 'normal', 'wide'], layer: ['first', 'last'] };
-const LAYOUT_KEYS = ['direction', 'spacing', 'density', 'elk'];
+export const LAYOUT = { direction: ['right', 'down', 'left', 'up'], density: ['compact', 'normal', 'wide'], placement: ['straight', 'compact'], layer: ['first', 'last'] };
+const LAYOUT_KEYS = ['direction', 'spacing', 'density', 'placement', 'elk'];
 export const NET_STYLES = ['dashed', 'bidir', 'thick', 'color=<colour>'];
 const GROUP_KEYS = ['label', 'members', 'groups', 'fill', 'stroke', 'dash'];
 const nl = (s) => s.replace(/\\n/g, '\n');   // a literal backslash-n in a label is a line break too

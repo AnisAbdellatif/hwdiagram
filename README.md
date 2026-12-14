@@ -91,7 +91,7 @@ blocks: {q: {type: queue}}
 
 ### Layout and groups
 
-- `layout: {direction?: right|down|left|up, density?: compact|normal|wide, spacing?: px, elk?: {opt: str}}` controls flow direction, spacing, and raw ELK options. Set `layer: first|last` on blocks or states to pin them to the first/last layer.
+- `layout: {direction?: right|down|left|up, density?: compact|normal|wide, placement?: straight|compact, spacing?: px, elk?: {opt: str}}` controls flow direction, spacing, node placement (`straight` aligns edges horizontally by default; `compact` packs tighter), and raw ELK options. Set `layer: first|last` on blocks or states to pin them to the first/last layer.
 - `groups: {name: {label?, members?, groups?, fill?, stroke?, dash?}}` draws labeled dashed containers around blocks or states (nesting supported via `groups:`). See [examples/groups.yaml](examples/groups.yaml).
 
 ### FSM mode

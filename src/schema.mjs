@@ -98,6 +98,7 @@ export function schema() {
         properties: {
           direction: { enum: LAYOUT.direction },
           density: { enum: LAYOUT.density },
+          placement: { enum: LAYOUT.placement },
           spacing: { type: 'number', exclusiveMinimum: 0, maximum: 1000 },
           elk: { type: 'object', additionalProperties: { type: 'string' } },
         },

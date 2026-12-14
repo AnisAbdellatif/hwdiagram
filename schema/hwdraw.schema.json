@@ -1083,6 +1083,12 @@
             "wide"
           ]
         },
+        "placement": {
+          "enum": [
+            "straight",
+            "compact"
+          ]
+        },
         "spacing": {
           "type": "number",
           "exclusiveMinimum": 0,

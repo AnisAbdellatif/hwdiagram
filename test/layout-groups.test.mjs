@@ -202,6 +202,7 @@ test('negative validation: layout, layer, net styles, and groups', () => {
   const errCodes = (spec) => parse(spec).errors.map((e) => e.code);
   assert.ok(errCodes({ ...CHAIN, layout: { direction: 'diagonal' } }).includes('bad-layout'));
   assert.ok(errCodes({ ...CHAIN, layout: { density: 'huge' } }).includes('bad-layout'));
+  assert.ok(errCodes({ ...CHAIN, layout: { placement: 'diagonal' } }).includes('bad-layout'));
   assert.ok(errCodes({ ...CHAIN, layout: { spacing: -10 } }).includes('bad-layout'));
   assert.ok(errCodes({ ...CHAIN, layout: { spacing: 5000 } }).includes('bad-layout'));
   assert.ok(errCodes({ ...CHAIN, layout: { elk: { a: 123 } } }).includes('bad-layout'));
@@ -224,4 +225,27 @@ test('examples/groups.yaml parses clean and renders well-formed SVG', async () =
   assert.deepEqual(r.errors, []);
   assert.deepEqual(r.warnings, []);
   wellFormed(r.svg);
+});
+
+test('layout placement: straight (default) reduces bends and straightens rd.y -> ro.d vs compact', async () => {
+  const text = readFileSync(new URL('../examples/gain_control.yaml', import.meta.url), 'utf8');
+  const { model: straightModel, errors } = parse(text);
+  assert.deepEqual(errors, []);
+  const gStraight = await layout(straightModel);
+  const rdToRo = gStraight.edges.find((e) => e.net.from === 'rd.y' && e.net.to === 'ro.d');
+  assert.ok(rdToRo, 'expected rd.y -> ro.d edge');
+  const rdToRoBends = (rdToRo.sections ?? []).reduce((n, s) => n + (s.bendPoints?.length ?? 0), 0);
+  assert.equal(rdToRoBends, 0);
+
+  const straightRes = await render(text);
+  const compactRes = await render(`${text}\nlayout: {placement: compact}\n`);
+  assert.deepEqual(straightRes.errors, []);
+  assert.deepEqual(compactRes.errors, []);
+  assert.ok(
+    straightRes.metrics.bendCount < compactRes.metrics.bendCount,
+    `expected straight (${straightRes.metrics.bendCount}) < compact (${compactRes.metrics.bendCount})`,
+  );
+
+  const bad = parse({ ...CHAIN, layout: { placement: 'invalid' } });
+  assert.ok(bad.errors.some((e) => e.code === 'bad-layout'));
 });

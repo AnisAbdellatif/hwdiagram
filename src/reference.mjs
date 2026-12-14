@@ -25,7 +25,7 @@ export function describe() {
     'keys: title, mode? (datapath|fsm), inputs, outputs, blocks, nets, states, transitions, layout, groups, theme, types, clock.',
     'net: "from -> to[, to2] [: width [label]] [{dashed, bidir, thick, color=<c>}]"; slices: a[7:0], blk.q[3]; \\n breaks lines.',
     'fsm (auto on states/transitions): states {name: null|"lbl"|{label?, outputs?, initial?, accepting?, shape?: ellipse|circle|rounded|rect, fill?, stroke?, dash?, layer?}}, transitions ["from -> to [: lbl] [{style}]"]; self-loops & groups supported.',
-    'layout: {direction?: right|down|left|up, density?: compact|normal|wide, spacing?: px, elk?: {opt: str}}. groups: {name: {label?, members?, groups?, fill?, stroke?, dash?}}.',
+    'layout: {direction?: right|down|left|up, density?: compact|normal|wide, placement?: straight|compact, spacing?: px, elk?: {opt: str}}. groups: {name: {label?, members?, groups?, fill?, stroke?, dash?}}.',
     'ports: {W/E/N/S: [names]} overrides block ports (width: a:8 or {name, width}). clock: implicit | <name> (wires reg clk; clk/rst dashed).',
     'block types [default ports]:', ...rows,
     `shapes (box): ${t.shapes.join(', ')}`,

@@ -11,6 +11,14 @@ const DENSITY = {
   normal: { between: 56, node: 28, ee: 12, en: 14 },
   wide: { between: 84, node: 42, ee: 16, en: 20 },
 };
+const PLACEMENT = {
+  straight: {
+    'elk.layered.nodePlacement.strategy': 'BRANDES_KOEPF',
+    'elk.layered.nodePlacement.bk.edgeStraightening': 'IMPROVE_STRAIGHTNESS',
+    'elk.layered.nodePlacement.favorStraightEdges': 'true',
+  },
+  compact: { 'elk.layered.nodePlacement.strategy': 'NETWORK_SIMPLEX' },
+};
 const elk = new ELK();
 
 function flatten(out, byId, edgeMap, edgeField, portInfo) {
@@ -67,6 +75,7 @@ export async function layout(model) {
   const fs = Number({ ...DEFAULT_THEME, ...model.theme }.fontSize), f = fonts(fs);
   const lay = model.layout ?? {}, dir = DIR[lay.direction] ?? 'RIGHT', [inSide, outSide] = IO_SIDE[dir];
   const sp = DENSITY[lay.density] ?? DENSITY.normal;
+  const placementOpts = PLACEMENT[lay.placement] ?? PLACEMENT.straight;
   const spacingOpts = {
     'elk.layered.spacing.nodeNodeBetweenLayers': String(lay.spacing ?? sp.between),
     'elk.spacing.nodeNode': String(sp.node), 'elk.spacing.edgeEdge': String(sp.ee), 'elk.spacing.edgeNode': String(sp.en),
@@ -121,7 +130,7 @@ export async function layout(model) {
       layoutOptions: {
         'elk.algorithm': 'layered', 'elk.direction': dir, 'elk.edgeRouting': 'ORTHOGONAL',
         ...spacingOpts, 'elk.layered.mergeEdges': 'false', 'elk.spacing.edgeEdge': '18',
-        'elk.edgeLabels.placement': 'CENTER', 'elk.layered.nodePlacement.strategy': 'NETWORK_SIMPLEX',
+        'elk.edgeLabels.placement': 'CENTER', ...placementOpts,
         'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
         ...(hasGroups && { 'elk.hierarchyHandling': 'INCLUDE_CHILDREN' }),
         ...lay.elk,
@@ -179,7 +188,7 @@ export async function layout(model) {
     id: 'root', children: rootChildren, edges,
     layoutOptions: {
       'elk.algorithm': 'layered', 'elk.direction': dir, 'elk.edgeRouting': 'ORTHOGONAL',
-      ...spacingOpts, 'elk.layered.mergeEdges': 'true', 'elk.layered.nodePlacement.strategy': 'NETWORK_SIMPLEX',
+      ...spacingOpts, 'elk.layered.mergeEdges': 'true', ...placementOpts,
       'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
       ...(hasGroups && { 'elk.hierarchyHandling': 'INCLUDE_CHILDREN' }),
       ...lay.elk,
