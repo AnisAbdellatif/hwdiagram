@@ -89,6 +89,21 @@ blocks: {q: {type: queue}}
 
 `extends` is a built-in or another user type (default `box`); other keys are defaults the block can override. `hwdraw.config.yaml` in the cwd (or `--config file`) may hold `types:` and `theme:` defaults; the spec wins.
 
+### Modules
+```yml
+modules:
+  fa:                              # inputs, outputs, blocks, nets (and types) like a spec
+    inputs: {a: 1, b: 1, cin: 1}
+    outputs: {s: 1, cout: 1}
+    blocks: {x1: {type: xor}, x2: {type: xor}, a1: {type: and}, a2: {type: and}, o1: {type: or}}
+    nets: ["a -> x1.in0, a1.in0", "b -> x1.in1, a1.in1", "x2.y -> s", "o1.y -> cout"]   # ...elided
+blocks:
+  fa0: {type: fa}                  # box: W = inputs, E = outputs (widths and directions known)
+  fa1: {type: fa, expand: true}    # inlined as blocks fa1/x1 .. in group fa1 ("fa1: fa")
+nets: [fa0.cout -> fa1.cin, fa1.s -> sum]
+```
+A block whose `type` is a module draws it collapsed; `expand: true` replaces it with the module blocks renamed `<inst>/<blk>` inside a group `<inst>` (nested in the instance's group, if any), and rewires nets through the module ports (fan-out, pass-through, a slice on one side of a port). Modules are validated once on their own (diagnostics under `modules.<name>.`), may use other modules (no cycles, depth <= 8), and may not hold `theme`, `layout`, `title` or `clock`. Module `types:` are merged into the top-level types. See [examples/modules.yaml](examples/modules.yaml).
+
 ### Layout and groups
 
 - `layout: {direction?: right|down|left|up, density?: compact|normal|wide, placement?: straight|compact, spacing?: px, elk?: {opt: str}}` controls flow direction, spacing, node placement (`straight` aligns edges horizontally by default; `compact` packs tighter), and raw ELK options. Set `layer: first|last` on blocks or states to pin them to the first/last layer.

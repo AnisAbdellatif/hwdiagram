@@ -1,0 +1,39 @@
+# yaml-language-server: $schema=../schema/hwdraw.schema.json
+# A full-adder module instantiated twice: fa0 drawn collapsed, fa1 expanded in place.
+title: 2-bit ripple adder
+modules:
+  fa:
+    inputs: {a: 1, b: 1, cin: 1}
+    outputs: {s: 1, cout: 1}
+    blocks:
+      x1: {type: xor}
+      x2: {type: xor}
+      a1: {type: and}
+      a2: {type: and}
+      o1: {type: or}
+    nets:
+      - a -> x1.in0, a1.in0
+      - b -> x1.in1, a1.in1
+      - x1.y -> x2.in0, a2.in0
+      - cin -> x2.in1, a2.in1
+      - x2.y -> s
+      - a1.y -> o1.in0
+      - a2.y -> o1.in1
+      - o1.y -> cout
+inputs: {a: 2, b: 2, cin: 1}
+outputs: {sum: 2, cout: 1}
+blocks:
+  fa0: {type: fa, label: "FA 0"}
+  fa1: {type: fa, expand: true}
+  cat: {type: concat, parts: [1, 1]}
+nets:
+  - a[0] -> fa0.a
+  - b[0] -> fa0.b
+  - cin -> fa0.cin
+  - a[1] -> fa1.a
+  - b[1] -> fa1.b
+  - fa0.cout -> fa1.cin
+  - fa1.s -> cat.in0
+  - fa0.s -> cat.in1
+  - cat.y -> sum
+  - fa1.cout -> cout

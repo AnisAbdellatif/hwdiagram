@@ -54,7 +54,7 @@ export interface InspectResult {
   warnings: Diagnostic[];
   title?: string | null;
   ios?: { name: string; dir: 'in' | 'out'; width: number }[];
-  blocks?: { name: string; type: string; userType?: string; label: string; ports: Partial<Record<'W' | 'E' | 'N' | 'S', { name: string; dir: Dir; width: number | null }[]>> }[];
+  blocks?: { name: string; type: string; /** user type or (collapsed) module name */ userType?: string; label: string; ports: Partial<Record<'W' | 'E' | 'N' | 'S', { name: string; dir: Dir; width: number | null }[]>> }[];
   nets?: { from: string; to: string[]; width: number; label: string | null; fanout: number; role?: "clock" | "reset" }[];
   unconnected?: string[];
   metrics?: Metrics;

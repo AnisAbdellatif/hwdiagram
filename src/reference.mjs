@@ -22,7 +22,7 @@ export function describe() {
   });
   return [
     'hwdraw: YAML -> SVG (datapath or FSM). Datapath ports sit on fixed sides (W in, E out); wires auto-route.',
-    'keys: title, mode? (datapath|fsm), inputs, outputs, blocks, nets, states, transitions, layout, groups, theme, types, clock.',
+    'keys: title, mode? (datapath|fsm), inputs, outputs, blocks, nets, states, transitions, layout, groups, theme, types, clock, modules.',
     'net: "from -> to[, to2] [: width [label]] [{dashed, bidir, thick, color=<c>}]"; slices: a[7:0], blk.q[3]; \\n breaks lines.',
     'fsm (auto on states/transitions): states {name: null|"lbl"|{label?, outputs?, initial?, accepting?, shape?: ellipse|circle|rounded|rect, fill?, stroke?, dash?, layer?}}, transitions ["from -> to [: lbl] [{style}]"]; self-loops & groups supported.',
     'layout: {direction?: right|down|left|up, density?: compact|normal|wide, placement?: straight|compact, spacing?: px, elk?: {opt: str}}. groups: {name: {label?, members?, groups?, fill?, stroke?, dash?}}.',
@@ -31,6 +31,7 @@ export function describe() {
     `shapes (box): ${t.shapes.join(', ')}`,
     `theme: preset (${t.theme.presets.join(', ')}) or {preset?, ${Object.keys(t.theme.keys).join(', ')}}`,
     'types: {name: {extends: <type>, ...}} defines user types.',
+    'modules: {name: {inputs, outputs, blocks, nets, types?}} sub-circuits; block {type: <module>} draws a box (W inputs, E outputs); expand: true inlines it as blocks inst/blk in group inst.',
     'ex: {inputs: {a: 8}, outputs: {y: 8}, blocks: {r: {type: reg, label: acc}}, nets: ["a -> r.d : 8", "r.q -> y : 8"]}',
   ].join('\n');
 }
