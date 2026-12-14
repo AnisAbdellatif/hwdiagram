@@ -3,6 +3,7 @@ import { REGISTRY, SHAPES } from './registry.mjs';
 import { THEMES } from './themes.mjs';
 import { DEFAULT_THEME } from './measure.mjs';
 import { LAYOUT, MODES, STATE_SHAPES } from './spec.mjs';
+import { MODULE_KEYS } from './modules.mjs';
 
 const optSchema = (kind) => ({
   int: { type: 'integer', minimum: 1, maximum: 16 }, bool: { type: 'boolean' }, list: { type: 'array' },
@@ -31,7 +32,7 @@ export function schema() {
   };
   const themeProps = Object.fromEntries(Object.entries(DEFAULT_THEME).map(([k, v]) => [k, typeof v === 'number' ? { type: 'number', exclusiveMinimum: 0 } : { type: 'string' }]));
   const presets = { enum: Object.keys(THEMES) };
-  return {
+  const s = {
     $schema: 'https://json-schema.org/draft/2020-12/schema',
     $id: 'https://hwdraw.dev/schema/hwdraw.schema.json',
     title: 'hwdraw spec',
@@ -48,7 +49,8 @@ export function schema() {
           type: 'object',
           required: ['type'],
           properties: {
-            type: { anyOf: [{ enum: names }, { type: 'string', description: 'a user type from types:' }] },
+            type: { anyOf: [{ enum: names }, { type: 'string', description: 'a user type from types: or a module from modules:' }] },
+            expand: { type: 'boolean', description: 'module instances only: inline the module as blocks <inst>/<blk> in group <inst>' },
             ...common, ...allOpts,
           },
           allOf: names.map((n) => ({
@@ -129,4 +131,10 @@ export function schema() {
       },
     },
   };
+  s.properties.modules = {
+    type: 'object',
+    description: 'reusable sub-circuits: a block {type: <module>} draws a box (W inputs, E outputs); expand: true inlines it',
+    additionalProperties: { type: 'object', additionalProperties: false, properties: Object.fromEntries(MODULE_KEYS.map((k) => [k, { $ref: `#/properties/${k}` }])) },
+  };
+  return s;
 }

@@ -3,14 +3,15 @@ import YAML from 'yaml';
 import { DEFAULT_THEME } from './measure.mjs';
 import { REGISTRY, TYPES, SHAPES } from './registry.mjs';
 import { THEMES } from './themes.mjs';
+import { expandModules } from './modules.mjs';
 
 export { TYPES };
 const COMMON_KEYS = ['type', 'label', 'ports', 'fill', 'stroke', 'dash', 'size', 'layer'];   // allowed on every block / type def
-const TOP_KEYS = ['title', 'mode', 'inputs', 'outputs', 'blocks', 'nets', 'states', 'transitions', 'theme', 'types', 'clock', 'layout', 'groups'];
+const TOP_KEYS = ['title', 'mode', 'inputs', 'outputs', 'blocks', 'nets', 'states', 'transitions', 'theme', 'types', 'clock', 'layout', 'groups', 'modules'];
 export const MODES = ['datapath', 'fsm'];
 export const STATE_SHAPES = ['ellipse', 'circle', 'rounded', 'rect'];
 const STATE_KEYS = ['label', 'outputs', 'initial', 'accepting', 'shape', 'fill', 'stroke', 'dash', 'layer'];
-const DATAPATH_KEYS = ['inputs', 'outputs', 'blocks', 'nets', 'types', 'clock'];
+const DATAPATH_KEYS = ['inputs', 'outputs', 'blocks', 'nets', 'types', 'clock', 'modules'];
 export const LAYOUT = { direction: ['right', 'down', 'left', 'up'], density: ['compact', 'normal', 'wide'], placement: ['straight', 'compact'], layer: ['first', 'last'] };
 // Measured: compact (NETWORK_SIMPLEX) placement goes past ~1-2 s above ~60 nodes and up to 15 s at 120.
 export const COMPACT_MAX_NODES = 60;
@@ -21,7 +22,7 @@ const nl = (s) => s.replace(/\\n/g, '\n');   // a literal backslash-n in a label
 const SIDE_ALIAS = { west: 'W', east: 'E', north: 'N', south: 'S' };
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const okWidth = (w) => Number.isSafeInteger(w) && w > 0;
-const badName = (s) => !s || /[\s.,:[\]]|->/.test(s);
+export const badName = (s) => !s || /[\s.,:[\]]|->/.test(s);
 const okDash = (v) => (typeof v === 'number' ? v > 0 && Number.isFinite(v) : /^\d+(\.\d+)?([ ,]+\d+(\.\d+)?)*$/.test(String(v)));
 const okColour = (v) => typeof v === 'string' && !!v.trim() && !/["'<>]/.test(v);
 
@@ -44,7 +45,7 @@ const closest = (s, list) => {
 const fmt = (p) => p.map((k, i) => (typeof k === 'number' ? `[${k}]` : i ? `.${k}` : k)).join('');
 
 /** parse(spec, { defaults: { types, theme }, theme: presetName }): defaults merge under the spec (spec wins); `theme` forces a preset */
-export function parse(input, { defaults = {}, theme: forcePreset } = {}) {
+export function parse(input, { defaults = {}, theme: forcePreset, _skip } = {}) {
   const diags = [];
   let doc = null, lc, root = input;
   if (typeof input === 'string') {
@@ -247,6 +248,7 @@ export function parse(input, { defaults = {}, theme: forcePreset } = {}) {
     };
   }
 
+  if (root.modules !== undefined) root = expandModules(root, err, { defaults, skip: _skip });   // _skip: internal, set when validating a module
   const inputs = section('inputs', isObj, 'a mapping of name: width', {});
   const outputs = section('outputs', isObj, 'a mapping of name: width', {});
   const bdefs = section('blocks', isObj, 'a mapping of name: {type, ...}', {});
@@ -297,6 +299,16 @@ export function parse(input, { defaults = {}, theme: forcePreset } = {}) {
     checkFields(d, base, tp, `type '${tn}'`, ['extends']);
     utypes[tn] = { base, def };
   }
+  // modules: a collapsed instance is a box with W = module inputs, E = module outputs (known directions)
+  for (const [mn, m] of Object.entries(isObj(root.modules) ? root.modules : {})) {
+    const mp = ['modules', mn];
+    if (Object.hasOwn(REGISTRY, mn)) { if (!_skip) err('bad-type-def', `modules.${mn}: '${mn}' is a built-in type and cannot be redefined`, mp); continue; }
+    if (Object.hasOwn(tdefs, mn)) { if (!_skip) err('duplicate', `module '${mn}' has the same name as a user type`, mp); continue; }
+    if (!isObj(m)) continue;
+    const side = (defs) => Object.entries(isObj(defs) ? defs : {}).map(([k, v]) => { const w = isObj(v) ? v.width : v; return okWidth(w) ? `${k}:${w}` : k; });
+    const W = side(m.inputs), E = side(m.outputs), name = (p) => p.split(':')[0];
+    utypes[mn] = { base: 'box', def: { label: mn, ports: { W, E } }, module: true, dirs: Object.fromEntries([...W.map((p) => [name(p), 'in']), ...E.map((p) => [name(p), 'out'])]) };
+  }
   const allTypes = [...TYPES, ...Object.keys(utypes)];
 
   const ios = Object.create(null);   // name -> { dir: 'in'|'out', width }
@@ -331,13 +343,14 @@ export function parse(input, { defaults = {}, theme: forcePreset } = {}) {
       if (!Object.hasOwn(tdefs, b0.type ?? '')) err('block-type', `block '${name}': unknown type '${b0.type}'`, [...bp, 'type'], { valid: allTypes, suggestion: closest(b0.type, allTypes) });
       continue;   // a broken user type is reported on its definition
     }
-    checkFields(b0, base, bp, `block '${name}'`);
+    checkFields(b0, base, bp, `block '${name}'`, ut?.module ? ['expand'] : []);
+    if (ut?.module && b0.expand !== undefined && typeof b0.expand !== 'boolean') err('bad-option', `block '${name}': expand must be true or false`, [...bp, 'expand']);
     const ent = REGISTRY[base], b = { ...ut?.def, ...b0, type: base, ...(ut && { utype: b0.type }) };
     const n = Number.isInteger(b.n) && b.n >= 1 && b.n <= 16 ? b.n : undefined;
     const clk = 'clk' in ent.options && (clock === 'implicit' ? false : clockName ? b.clk !== false : !!b.clk);
     const custom = b.ports !== undefined, args = { ...b, n, clk };
     let raw = custom ? b.ports : ent.ports(args);
-    const dm = custom ? null : ent.dirs(raw);
+    const dm = ut?.dirs && b0.ports === undefined ? ut.dirs : custom ? null : ent.dirs(raw);
     if (dm) dirs.set(name, new Map(Object.entries(dm)));
     if (!isObj(raw)) { err('bad-structure', `block '${name}': ports must be a mapping of side -> [names]`, [...bp, 'ports']); raw = {}; }
     const ports = { W: [], E: [], N: [], S: [] }, seen = new Set(), widths = {};

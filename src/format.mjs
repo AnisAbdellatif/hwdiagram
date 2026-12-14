@@ -3,7 +3,7 @@
 import YAML from 'yaml';
 import { REGISTRY } from './registry.mjs';
 
-const TOP_ORDER = ['title', 'mode', 'theme', 'clock', 'layout', 'types', 'inputs', 'outputs', 'blocks', 'nets', 'states', 'transitions', 'groups'];
+const TOP_ORDER = ['title', 'mode', 'theme', 'clock', 'layout', 'types', 'modules', 'inputs', 'outputs', 'blocks', 'nets', 'states', 'transitions', 'groups'];
 const LAYOUT_KEYS = ['direction', 'spacing', 'density', 'elk'];
 const GROUP_KEYS = ['label', 'members', 'groups', 'fill', 'stroke', 'dash'];
 const STATE_KEYS = ['label', 'outputs', 'initial', 'accepting', 'shape', 'fill', 'stroke', 'dash', 'layer'];
@@ -236,8 +236,10 @@ export function formatSpec(input, { fix = false } = {}) {
           }
         }
         const typeName = typePair && YAML.isScalar(typePair.value) && typeof typePair.value.value === 'string' ? typePair.value.value : null;
-        const base = resolveBaseType(typeName, typesMap);
-        const validKeys = [...COMMON_KEYS, ...Object.keys(REGISTRY[base]?.options ?? {})];
+        const modulesPair = getPair(root, 'modules');
+        const isModule = !!typeName && YAML.isMap(modulesPair?.value) && !!getPair(modulesPair.value, typeName);
+        const base = isModule ? 'box' : resolveBaseType(typeName, typesMap);
+        const validKeys = [...COMMON_KEYS, ...(isModule ? ['expand'] : []), ...Object.keys(REGISTRY[base]?.options ?? {})];
         fixKeyTypos(bp.value, validKeys, ['blocks', bname], fixes);
       }
       const pp = getPair(bp.value, 'ports');
