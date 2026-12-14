@@ -1,0 +1,11 @@
+{
+  "name": "hwdraw",
+  "version": "0.1.0",
+  "description": "Textbook-style hardware block diagrams from a small text spec (YAML -> elkjs layout -> SVG/PDF). Made to be written by LLM agents.",
+  "type": "module",
+  "bin": { "hwdraw": "bin/hwdraw.mjs" },
+  "scripts": { "test": "node --test test/*.test.mjs" },
+  "license": "MIT",
+  "engines": { "node": ">=20" },
+  "dependencies": { "elkjs": "^0.10.0", "yaml": "^2.6.0" }
+}

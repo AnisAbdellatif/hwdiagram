@@ -1,0 +1,40 @@
+title: gain_control
+inputs: {ain_data: 16, ain_sync: 1, regif_addr: 8, regif_cs: 1, regif_wen: 1, regif_data_in: 8}
+outputs: {aout_data: 16, aout_sync: 1, regif_data_out: 8}
+blocks:
+  s2p: {type: box, label: serial→parallel, ports: {W: [ain_data, ain_sync], E: [smp_data], S: [valid, ack]}}
+  mul: {type: mul, label: "×"}
+  shr: {type: op, label: ">> 6"}
+  sat: {type: op, label: saturate}
+  p2s: {type: box, label: parallel→serial, ports: {W: [smp_data], S: [valid, ack], E: [aout_data, aout_sync]}}
+  hs: {type: and}
+  z: {type: op, label: addr = 0}
+  sel: {type: and}
+  we: {type: and}
+  gf: {type: reg, label: gain_factor, en: true}
+  rd: {type: mux}
+  zero: {type: const, label: "0"}
+  ro: {type: reg, label: regif_dout}
+nets:
+  - ain_data -> s2p.ain_data : 16
+  - ain_sync -> s2p.ain_sync
+  - s2p.smp_data -> mul.a : 16
+  - gf.q -> mul.b, rd.in0 : 8
+  - mul.y -> shr.a : 25
+  - shr.y -> sat.a : 25
+  - sat.y -> p2s.smp_data : 16
+  - p2s.aout_data -> aout_data : 16
+  - p2s.aout_sync -> aout_sync
+  - s2p.valid -> hs.in0
+  - p2s.ack -> hs.in1
+  - hs.y -> s2p.ack, p2s.valid
+  - regif_addr -> z.a : 8
+  - z.y -> sel.in0
+  - regif_cs -> sel.in1
+  - sel.y -> we.in0
+  - regif_wen -> we.in1
+  - we.y -> gf.en
+  - regif_data_in -> gf.d : 8
+  - zero.y -> rd.in1 : 8
+  - rd.y -> ro.d : 8
+  - ro.q -> regif_data_out : 8
