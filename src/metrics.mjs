@@ -49,7 +49,7 @@ export function labelCollisions(labels, boxes) {
 /** metrics of a laid-out ELK graph `g`; `info` is what renderSvg filled in */
 export function computeMetrics(g, info, direction = 'right') {
   const polylines = (g.edges ?? []).flatMap((e) => (e.sections ?? []).map((s) => ({
-    group: e.net.from, points: [s.startPoint, ...(s.bendPoints ?? []), s.endPoint],
+    group: e.net?.from ?? e.transition?.from ?? e.id, points: [s.startPoint, ...(s.bendPoints ?? []), s.endPoint],
   })));
   const nodes = g.children.map((c) => ({ id: c.id, x: c.x, y: c.y, width: c.width, height: c.height }));
   const boxes = g.children.filter((c) => !c.io).map((c) => ({ x0: c.x, y0: c.y, x1: c.x + c.width, y1: c.y + c.height }));

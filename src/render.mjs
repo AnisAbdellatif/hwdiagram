@@ -1,6 +1,7 @@
 // Draw an ELK-laid-out graph as a textbook-style SVG block diagram.
 import { DEFAULT_THEME, measure, fonts, LINE, extraH } from './measure.mjs';
 import { REGISTRY } from './registry.mjs';
+import { renderFsmSvg } from './fsm.mjs';
 
 export { DEFAULT_THEME };
 const ENT = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' };
@@ -14,6 +15,7 @@ const S = (s, ...v) => s.reduce((a, p, i) => a + p + (i < v.length ? (typeof v[i
 
 /** `info` (optional out-param) receives { labels: bbox[], dropped, canvas } for layout metrics */
 export function renderSvg(g, model, info = {}) {
+  if (model.mode === 'fsm') return renderFsmSvg(g, model, info);
   info.labels = []; info.dropped = 0;
   const t = Object.fromEntries(Object.entries({ ...DEFAULT_THEME, ...model.theme }).map(([k, v]) => [k, typeof v === 'string' ? esc(v) : v]));
   const fs = Number(t.fontSize), f = fonts(fs);

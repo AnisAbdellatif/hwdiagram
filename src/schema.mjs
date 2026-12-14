@@ -2,7 +2,7 @@
 import { REGISTRY, SHAPES } from './registry.mjs';
 import { THEMES } from './themes.mjs';
 import { DEFAULT_THEME } from './measure.mjs';
-import { LAYOUT } from './spec.mjs';
+import { LAYOUT, MODES, STATE_SHAPES } from './spec.mjs';
 
 const optSchema = (kind) => ({
   int: { type: 'integer', minimum: 1, maximum: 16 }, bool: { type: 'boolean' }, list: { type: 'array' },
@@ -39,6 +39,7 @@ export function schema() {
     additionalProperties: false,
     properties: {
       title: { type: 'string' },
+      mode: { enum: MODES, description: 'diagram mode (auto-detected as fsm when states/transitions are present)' },
       inputs: { type: 'object', additionalProperties: { type: 'integer', minimum: 1 }, description: 'name: bit width' },
       outputs: { type: 'object', additionalProperties: { type: 'integer', minimum: 1 }, description: 'name: bit width' },
       blocks: {
@@ -59,6 +60,36 @@ export function schema() {
       nets: {
         type: 'array',
         description: "'from -> to[, to2] [: width [label]] [{dashed, bidir, thick, color=<colour>}]'; an endpoint may carry a bit slice: a[7:0], blk.q[3]",
+        items: { oneOf: [{ type: 'string' }, { type: 'object', minProperties: 1, maxProperties: 1 }] },
+      },
+      states: {
+        type: 'object',
+        description: 'FSM states: name -> null | label string | {label?, outputs?, initial?, accepting?, shape?, fill?, stroke?, dash?, layer?}',
+        additionalProperties: {
+          oneOf: [
+            { type: 'null' },
+            { type: 'string' },
+            {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                label: { type: 'string' },
+                outputs: { type: 'string' },
+                initial: { type: 'boolean' },
+                accepting: { type: 'boolean' },
+                shape: { enum: STATE_SHAPES },
+                fill: { type: 'string' },
+                stroke: { type: 'string' },
+                dash: { oneOf: [{ type: 'number', exclusiveMinimum: 0 }, { type: 'string' }] },
+                layer: { enum: LAYOUT.layer },
+              },
+            },
+          ],
+        },
+      },
+      transitions: {
+        type: 'array',
+        description: "FSM transitions: 'from -> to [: label] [{dashed, bidir, thick, color=<colour>}]'",
         items: { oneOf: [{ type: 'string' }, { type: 'object', minProperties: 1, maxProperties: 1 }] },
       },
       layout: {

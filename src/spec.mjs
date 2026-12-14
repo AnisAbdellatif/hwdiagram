@@ -6,7 +6,11 @@ import { THEMES } from './themes.mjs';
 
 export { TYPES };
 const COMMON_KEYS = ['type', 'label', 'ports', 'fill', 'stroke', 'dash', 'size', 'layer'];   // allowed on every block / type def
-const TOP_KEYS = ['title', 'inputs', 'outputs', 'blocks', 'nets', 'theme', 'types', 'clock', 'layout', 'groups'];
+const TOP_KEYS = ['title', 'mode', 'inputs', 'outputs', 'blocks', 'nets', 'states', 'transitions', 'theme', 'types', 'clock', 'layout', 'groups'];
+export const MODES = ['datapath', 'fsm'];
+export const STATE_SHAPES = ['ellipse', 'circle', 'rounded', 'rect'];
+const STATE_KEYS = ['label', 'outputs', 'initial', 'accepting', 'shape', 'fill', 'stroke', 'dash', 'layer'];
+const DATAPATH_KEYS = ['inputs', 'outputs', 'blocks', 'nets', 'types', 'clock'];
 export const LAYOUT = { direction: ['right', 'down', 'left', 'up'], density: ['compact', 'normal', 'wide'], layer: ['first', 'last'] };
 const LAYOUT_KEYS = ['direction', 'spacing', 'density', 'elk'];
 export const NET_STYLES = ['dashed', 'bidir', 'thick', 'color=<colour>'];
@@ -70,7 +74,7 @@ export function parse(input, { defaults = {}, theme: forcePreset } = {}) {
   const err = add('error'), warn = add('warning');
   const fail = () => ({ model: null, errors: diags.filter((d) => d.severity === 'error'), warnings: [] });
 
-  if (!isObj(root)) { err('bad-structure', 'the spec must be a mapping with inputs/outputs/blocks/nets', []); return fail(); }
+  if (!isObj(root)) { err('bad-structure', 'the spec must be a mapping with inputs/outputs/blocks/nets or states/transitions', []); return fail(); }
   for (const k of Object.keys(root)) if (!TOP_KEYS.includes(k)) warn('unknown-key', `unknown top-level key '${k}'`, [k], { valid: TOP_KEYS, suggestion: closest(k, TOP_KEYS) });
   const section = (name, isType, what, dflt) => {
     const v = root[name];
@@ -78,10 +82,17 @@ export function parse(input, { defaults = {}, theme: forcePreset } = {}) {
     if (!isType(v)) { err('bad-structure', `'${name}' must be ${what}`, [name]); return dflt; }
     return v;
   };
-  const inputs = section('inputs', isObj, 'a mapping of name: width', {});
-  const outputs = section('outputs', isObj, 'a mapping of name: width', {});
-  const bdefs = section('blocks', isObj, 'a mapping of name: {type, ...}', {});
-  const netDefs = section('nets', Array.isArray, 'a list of net strings', []);
+  let mode = root.states !== undefined || root.transitions !== undefined ? 'fsm' : 'datapath';
+  if (root.mode !== undefined) {
+    if (MODES.includes(root.mode)) mode = root.mode;
+    else err('bad-option', `mode must be 'datapath' or 'fsm', got ${JSON.stringify(root.mode)}`, ['mode'], { valid: MODES, suggestion: closest(root.mode, MODES) });
+  }
+  if (mode === 'fsm') {
+    for (const k of DATAPATH_KEYS) if (root[k] !== undefined) err('mixed-mode', `'${k}' is only valid in datapath mode, not fsm mode`, [k]);
+  } else {
+    for (const k of ['states', 'transitions']) if (root[k] !== undefined) err('mixed-mode', `'${k}' is only valid in fsm mode, not datapath mode`, [k]);
+  }
+
   const asTheme = (v) => (typeof v === 'string' ? { preset: v } : isObj(v) ? v : {});
   const themeIn = section('theme', (v) => isObj(v) || typeof v === 'string', `a preset name (${Object.keys(THEMES).join(', ')}) or a mapping`, {});
   const { preset, ...theme } = { ...asTheme(defaults.theme), ...asTheme(themeIn), ...(forcePreset ? { preset: forcePreset } : {}) };
@@ -95,6 +106,145 @@ export function parse(input, { defaults = {}, theme: forcePreset } = {}) {
     else if (!okColour(v)) err('bad-theme', `theme.${k} must be a colour string like '#dbe9f7' (no quotes or angle brackets), got ${JSON.stringify(v)}`, tp);
   }
   if (Object.hasOwn(THEMES, preset ?? '')) Object.assign(theme, { ...THEMES[preset], ...theme });
+
+  // shared helpers for trailing {style}, layout, and groups
+  const parseStyle = (str, who, path) => {
+    let style = null;
+    const line = String(str).replace(/\s*\{([^{}]*)\}\s*$/, (_, body) => {
+      style = {};
+      for (const it of body.split(',').map((x) => x.trim()).filter(Boolean)) {
+        const [k, v] = it.split('=').map((x) => x.trim());
+        if (k === 'color' || k === 'colour') { if (okColour(v ?? '')) style.color = v; else err('bad-net-style', `${who}: color must be a colour like color=#c00 (no quotes or angle brackets), got ${JSON.stringify(v ?? '')}`, path); }
+        else if (v === undefined && ['dashed', 'bidir', 'thick'].includes(k)) style[k] = true;
+        else err('bad-net-style', `${who}: unknown style '${it}'`, path, { valid: NET_STYLES, suggestion: closest(k, ['dashed', 'bidir', 'thick', 'color']) });
+      }
+      return '';
+    });
+    return { line, style: style && Object.keys(style).length ? style : null };
+  };
+  const parseLayout = () => {
+    const lay = section('layout', isObj, 'a mapping like {direction: right, spacing: 56, density: normal}', {}), out = {};
+    for (const [k, v] of Object.entries(lay)) {
+      const kp = ['layout', k];
+      if (!LAYOUT_KEYS.includes(k)) warn('unknown-key', `unknown layout key '${k}'`, kp, { valid: LAYOUT_KEYS, suggestion: closest(k, LAYOUT_KEYS) });
+      else if (LAYOUT[k]) { if (LAYOUT[k].includes(v)) out[k] = v; else err('bad-layout', `layout.${k} must be one of ${LAYOUT[k].join(', ')}, got ${JSON.stringify(v)}`, kp, { valid: LAYOUT[k], suggestion: closest(v, LAYOUT[k]) }); }
+      else if (k === 'spacing') { if (typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 1000) out.spacing = v; else err('bad-layout', `layout.spacing must be a positive number (px between layers), got ${JSON.stringify(v)}`, kp); }
+      else if (!isObj(v)) err('bad-layout', 'layout.elk must be a mapping of ELK option -> string value', kp);
+      else {
+        out.elk = {};
+        for (const [ek, ev] of Object.entries(v)) {
+          if (typeof ev !== 'string' || !/^[\w.]+$/.test(ek)) err('bad-layout', `layout.elk.${ek}: ELK options are passed through as strings, e.g. 'elk.layered.spacing.nodeNodeBetweenLayers': '80'`, [...kp, ek]);
+          else out.elk[ek.startsWith('elk.') || ek.startsWith('org.eclipse.elk.') ? ek : `elk.${ek}`] = ev;
+        }
+      }
+    }
+    return out;
+  };
+  const parseGroups = (memberNames, rawNames, dupLabel, memberKind) => {
+    const gdefs = section('groups', isObj, 'a mapping of name: {label, members: [names]}', {}), groups = Object.create(null), parent = new Map();
+    const memberSet = new Set(memberNames);
+    for (const [gn, g] of Object.entries(gdefs)) {
+      const gp = ['groups', gn];
+      if (badName(gn)) err('bad-name', `'${gn}' is not a valid group name (no whitespace, '.', ',', ':', '[', ']' or '->')`, gp);
+      if (memberSet.has(gn) || Object.hasOwn(rawNames, gn)) err('duplicate', `group '${gn}' has the same name as a ${dupLabel}`, gp);
+      if (!isObj(g)) { err('bad-structure', `group '${gn}' must be a mapping like {label: Control, members: [a, b]}`, gp); continue; }
+      for (const k of Object.keys(g)) if (!GROUP_KEYS.includes(k)) warn('unknown-key', `group '${gn}': unknown key '${k}'`, [...gp, k], { valid: GROUP_KEYS, suggestion: closest(k, GROUP_KEYS) });
+      if (g.label !== undefined && typeof g.label !== 'string') err('bad-option', `group '${gn}': label must be a string`, [...gp, 'label']);
+      for (const k of ['fill', 'stroke']) if (g[k] !== undefined && !okColour(g[k])) err('bad-option', `group '${gn}': ${k} must be a colour string like '#eef'`, [...gp, k]);
+      if (g.dash !== undefined && !okDash(g.dash)) err('bad-option', `group '${gn}': dash must be a positive number or a list like '4 2'`, [...gp, 'dash']);
+      const members = [];
+      for (const k of ['members', 'groups']) {
+        if (g[k] === undefined) continue;
+        if (!Array.isArray(g[k])) { err('bad-structure', `group '${gn}': ${k} must be a list of names`, [...gp, k]); continue; }
+        g[k].forEach((m, j) => {
+          const mp = [...gp, k, j], names = [...memberNames, ...Object.keys(gdefs)];
+          const ok = typeof m === 'string' && (k === 'groups' ? Object.hasOwn(gdefs, m) : memberSet.has(m) || Object.hasOwn(gdefs, m));
+          if (!ok) { if (!(typeof m === 'string' && Object.hasOwn(rawNames, m))) err('unknown-member', `group '${gn}': ${JSON.stringify(m)} is not a ${k === 'groups' ? 'group' : memberKind} name`, mp, { valid: k === 'groups' ? Object.keys(gdefs) : names, suggestion: closest(m, k === 'groups' ? Object.keys(gdefs) : names) }); return; }
+          if (m === gn) { err('bad-group', `group '${gn}' cannot contain itself`, mp); return; }
+          if (parent.has(m)) { if (parent.get(m) !== gn) err('member-in-two-groups', `'${m}' is a member of both '${parent.get(m)}' and '${gn}'`, mp); return; }
+          parent.set(m, gn); members.push(m);
+        });
+      }
+      groups[gn] = { name: gn, label: typeof g.label === 'string' ? nl(g.label) : gn, members, ...Object.fromEntries(['fill', 'stroke', 'dash'].filter((k) => g[k] !== undefined).map((k) => [k, g[k]])) };
+    }
+    for (const gn of Object.keys(groups)) {   // nesting cycles: a -> b -> a
+      const seen = [gn];
+      for (let p = parent.get(gn); p; p = parent.get(p)) {
+        if (seen.includes(p)) { if (p === gn) err('bad-group', `group nesting cycle ${[...seen, p].join(' -> ')}`, ['groups', gn]); break; }
+        seen.push(p);
+      }
+    }
+    for (const gn of Object.keys(groups)) if (!groups[gn].members.length) warn('empty-group', `group '${gn}' has no members`, ['groups', gn]);
+    return { groups, parent };
+  };
+
+  if (mode === 'fsm') {
+    const sdefs = section('states', isObj, 'a mapping of name: {label, outputs, initial, accepting, ...}', {});
+    const trDefs = section('transitions', Array.isArray, 'a list of transition strings', []);
+    const states = Object.create(null);
+    for (const [name, s0] of Object.entries(sdefs)) {
+      const sp = ['states', name];
+      if (badName(name)) err('bad-name', `'${name}' is not a valid state name (no whitespace, '.', ',', ':', '[', ']' or '->')`, sp);
+      if (s0 === null || s0 === undefined) { states[name] = { name, label: name, shape: 'ellipse' }; continue; }
+      if (typeof s0 === 'string') { states[name] = { name, label: nl(s0), shape: 'ellipse' }; continue; }
+      if (!isObj(s0)) { err('bad-structure', `state '${name}' must be null, a label string, or a mapping`, sp); continue; }
+      for (const [k, v] of Object.entries(s0)) {
+        const kp = [...sp, k];
+        if (!STATE_KEYS.includes(k)) warn('unknown-key', `state '${name}': unknown key '${k}'`, kp, { valid: STATE_KEYS, suggestion: closest(k, STATE_KEYS) });
+        else if (k === 'label' || k === 'outputs') { if (typeof v !== 'string') err('bad-option', `state '${name}': ${k} must be a string`, kp); }
+        else if (k === 'initial' || k === 'accepting') { if (typeof v !== 'boolean') err('bad-option', `state '${name}': ${k} must be true or false`, kp); }
+        else if (k === 'shape') { if (!STATE_SHAPES.includes(v)) err('bad-option', `state '${name}': shape must be one of ${STATE_SHAPES.join(', ')}, got ${JSON.stringify(v)}`, kp, { valid: STATE_SHAPES, suggestion: closest(v, STATE_SHAPES) }); }
+        else if (k === 'fill' || k === 'stroke') { if (!okColour(v)) err('bad-option', `state '${name}': ${k} must be a colour string like '#eef' (no quotes or angle brackets)`, kp); }
+        else if (k === 'dash') { if (!okDash(v)) err('bad-option', `state '${name}': dash must be a positive number or a list like '4 2'`, kp); }
+        else if (k === 'layer') { if (!LAYOUT.layer.includes(v)) err('bad-layout', `state '${name}': layer must be first or last`, kp, { valid: LAYOUT.layer, suggestion: closest(v, LAYOUT.layer) }); }
+      }
+      states[name] = {
+        name,
+        label: typeof s0.label === 'string' ? nl(s0.label) : name,
+        ...(typeof s0.outputs === 'string' && { outputs: nl(s0.outputs) }),
+        ...(s0.initial === true && { initial: true }),
+        ...(s0.accepting === true && { accepting: true }),
+        shape: STATE_SHAPES.includes(s0.shape) ? s0.shape : 'ellipse',
+        ...(okColour(s0.fill) && { fill: s0.fill }),
+        ...(okColour(s0.stroke) && { stroke: s0.stroke }),
+        ...(s0.dash !== undefined && okDash(s0.dash) && { dash: s0.dash }),
+        ...(LAYOUT.layer.includes(s0.layer) && { layer: s0.layer }),
+      };
+    }
+    const transitions = [], connected = new Set(), stateNames = Object.keys(states);
+    trDefs.forEach((line, i) => {
+      const tp = ['transitions', i], bad = () => err('transition-syntax', `transition #${i + 1} ${JSON.stringify(line)}: expected 'from -> to [: label] [{style}]'`, tp);
+      if (isObj(line)) {
+        const e = Object.entries(line);
+        if (e.length !== 1 || (e[0][1] !== null && typeof e[0][1] === 'object')) return bad();
+        line = `${e[0][0]}: ${e[0][1] ?? ''}`;
+      }
+      const { line: stripped, style } = parseStyle(line, `transition #${i + 1}`, tp);
+      const m = /^\s*(\S+?)\s*->\s*([^:\s]+)\s*(?::\s*(.*))?$/s.exec(stripped);
+      if (!m) return bad();
+      const [, from, to, tail = ''] = m;
+      const okFrom = Object.hasOwn(states, from), okTo = Object.hasOwn(states, to);
+      if (!okFrom) err('unknown-state', `transition #${i + 1}: unknown state '${from}'`, tp, { valid: stateNames, suggestion: closest(from, stateNames) });
+      if (!okTo) err('unknown-state', `transition #${i + 1}: unknown state '${to}'`, tp, { valid: stateNames, suggestion: closest(to, stateNames) });
+      if (okFrom && okTo) { connected.add(from); connected.add(to); }
+      const label = tail.trim();
+      transitions.push({ from, to, label: label ? nl(label) : null, index: i + 1, ...(style && { style }) });
+    });
+    const layoutOut = parseLayout();
+    const { groups, parent } = parseGroups(stateNames, sdefs, 'state', 'state or group');
+    if (!stateNames.length && !Object.keys(sdefs).length) err('empty-spec', 'the spec declares no states', []);
+    if (stateNames.length > 1) for (const sn of stateNames) if (!connected.has(sn)) warn('unconnected-state', `state '${sn}' has no transitions`, ['states', sn]);
+    return {
+      model: { mode: 'fsm', title: root.title ?? null, states, transitions, ios: {}, blocks: {}, nets: [], theme, layout: layoutOut, groups, parent: Object.fromEntries(parent) },
+      errors: diags.filter((d) => d.severity === 'error'),
+      warnings: diags.filter((d) => d.severity === 'warning'),
+    };
+  }
+
+  const inputs = section('inputs', isObj, 'a mapping of name: width', {});
+  const outputs = section('outputs', isObj, 'a mapping of name: width', {});
+  const bdefs = section('blocks', isObj, 'a mapping of name: {type, ...}', {});
+  const netDefs = section('nets', Array.isArray, 'a list of net strings', []);
 
   // user types: {name: {extends: <type>, ...defaults}}, resolved to a built-in base + merged defaults
   const tdefs = { ...(isObj(defaults.types) ? defaults.types : {}), ...section('types', isObj, 'a mapping of name: {extends: box, shape, fill, ports, ...}', {}) };
@@ -218,19 +368,8 @@ export function parse(input, { defaults = {}, theme: forcePreset } = {}) {
       if (e.length !== 1 || (e[0][1] !== null && typeof e[0][1] === 'object')) return bad();
       line = `${e[0][0]}: ${e[0][1] ?? ''}`;
     }
-    // trailing style block: {dashed, color=#c00, bidir, thick}
-    let style = null;
-    line = String(line).replace(/\s*\{([^{}]*)\}\s*$/, (_, body) => {
-      style = {};
-      for (const it of body.split(',').map((x) => x.trim()).filter(Boolean)) {
-        const [k, v] = it.split('=').map((x) => x.trim());
-        if (k === 'color' || k === 'colour') { if (okColour(v ?? '')) style.color = v; else err('bad-net-style', `net #${i + 1}: color must be a colour like color=#c00 (no quotes or angle brackets), got ${JSON.stringify(v ?? '')}`, np); }
-        else if (v === undefined && ['dashed', 'bidir', 'thick'].includes(k)) style[k] = true;
-        else err('bad-net-style', `net #${i + 1}: unknown style '${it}'`, np, { valid: NET_STYLES, suggestion: closest(k, ['dashed', 'bidir', 'thick', 'color']) });
-      }
-      return '';
-    });
-    const m = /^\s*(\S*?)\s*->\s*((?:[^:[]|\[[^\]]*\])*?)\s*(?::\s*(.*))?$/s.exec(line);
+    const { line: stripped, style } = parseStyle(line, `net #${i + 1}`, np);
+    const m = /^\s*(\S*?)\s*->\s*((?:[^:[]|\[[^\]]*\])*?)\s*(?::\s*(.*))?$/s.exec(stripped);
     if (!m) return bad();
     const [, from, toList, tail = ''] = m;
     const tm = /^(?:([-+]?\d*\.?\d+)(?=\s|$))?\s*(.*)$/s.exec(tail.trim());
@@ -241,7 +380,7 @@ export function parse(input, { defaults = {}, theme: forcePreset } = {}) {
     }
     const tos = toList.split(',').map((s) => s.trim());
     if (tos.some((s) => !s)) err('bad-ref', `net #${i + 1}: empty target in '${toList}'`, np);
-    lines.push({ from, tos: tos.filter(Boolean), width, label: tm[2] ? nl(tm[2]) : null, index: i + 1, path: np, style: style && Object.keys(style).length ? style : null });
+    lines.push({ from, tos: tos.filter(Boolean), width, label: tm[2] ? nl(tm[2]) : null, index: i + 1, path: np, style });
   });
 
   // clocked blocks: clk: <name> or top-level clock: <name> wires the clk port unless a net already drives it
@@ -340,62 +479,13 @@ export function parse(input, { defaults = {}, theme: forcePreset } = {}) {
   for (const b of Object.values(blocks)) for (const [side, list] of Object.entries(b.ports)) for (const p of list) {
     if (!used.has(`${b.name}.${p}`)) warn('unconnected-port', `block '${b.name}': port '${p}' is not connected to any net`, ['blocks', b.name, 'ports', side]);
   }
-  // layout: {direction, spacing, density, elk: {raw ELK option: string}}
-  const lay = section('layout', isObj, 'a mapping like {direction: right, spacing: 56, density: normal}', {}), layoutOut = {};
-  for (const [k, v] of Object.entries(lay)) {
-    const kp = ['layout', k];
-    if (!LAYOUT_KEYS.includes(k)) warn('unknown-key', `unknown layout key '${k}'`, kp, { valid: LAYOUT_KEYS, suggestion: closest(k, LAYOUT_KEYS) });
-    else if (LAYOUT[k]) { if (LAYOUT[k].includes(v)) layoutOut[k] = v; else err('bad-layout', `layout.${k} must be one of ${LAYOUT[k].join(', ')}, got ${JSON.stringify(v)}`, kp, { valid: LAYOUT[k], suggestion: closest(v, LAYOUT[k]) }); }
-    else if (k === 'spacing') { if (typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 1000) layoutOut.spacing = v; else err('bad-layout', `layout.spacing must be a positive number (px between layers), got ${JSON.stringify(v)}`, kp); }
-    else if (!isObj(v)) err('bad-layout', 'layout.elk must be a mapping of ELK option -> string value', kp);
-    else {
-      layoutOut.elk = {};
-      for (const [ek, ev] of Object.entries(v)) {
-        if (typeof ev !== 'string' || !/^[\w.]+$/.test(ek)) err('bad-layout', `layout.elk.${ek}: ELK options are passed through as strings, e.g. 'elk.layered.spacing.nodeNodeBetweenLayers': '80'`, [...kp, ek]);
-        else layoutOut.elk[ek.startsWith('elk.') || ek.startsWith('org.eclipse.elk.') ? ek : `elk.${ek}`] = ev;
-      }
-    }
-  }
-
-  // groups: {name: {label, members: [block|io|group], groups: [group], fill, stroke, dash}}
-  const gdefs = section('groups', isObj, 'a mapping of name: {label, members: [names]}', {}), groups = Object.create(null), parent = new Map();
-  for (const [gn, g] of Object.entries(gdefs)) {
-    const gp = ['groups', gn];
-    if (badName(gn)) err('bad-name', `'${gn}' is not a valid group name (no whitespace, '.', ',', ':', '[', ']' or '->')`, gp);
-    if (ios[gn] || blocks[gn] || Object.hasOwn(bdefs, gn)) err('duplicate', `group '${gn}' has the same name as a block or input/output`, gp);
-    if (!isObj(g)) { err('bad-structure', `group '${gn}' must be a mapping like {label: Control, members: [a, b]}`, gp); continue; }
-    for (const k of Object.keys(g)) if (!GROUP_KEYS.includes(k)) warn('unknown-key', `group '${gn}': unknown key '${k}'`, [...gp, k], { valid: GROUP_KEYS, suggestion: closest(k, GROUP_KEYS) });
-    if (g.label !== undefined && typeof g.label !== 'string') err('bad-option', `group '${gn}': label must be a string`, [...gp, 'label']);
-    for (const k of ['fill', 'stroke']) if (g[k] !== undefined && !okColour(g[k])) err('bad-option', `group '${gn}': ${k} must be a colour string like '#eef'`, [...gp, k]);
-    if (g.dash !== undefined && !okDash(g.dash)) err('bad-option', `group '${gn}': dash must be a positive number or a list like '4 2'`, [...gp, 'dash']);
-    const members = [];
-    for (const k of ['members', 'groups']) {
-      if (g[k] === undefined) continue;
-      if (!Array.isArray(g[k])) { err('bad-structure', `group '${gn}': ${k} must be a list of names`, [...gp, k]); continue; }
-      g[k].forEach((m, j) => {
-        const mp = [...gp, k, j], names = [...Object.keys(blocks), ...Object.keys(ios), ...Object.keys(gdefs)];
-        const ok = typeof m === 'string' && (k === 'groups' ? Object.hasOwn(gdefs, m) : Object.hasOwn(blocks, m) || Object.hasOwn(ios, m) || Object.hasOwn(gdefs, m));
-        if (!ok) { if (!(typeof m === 'string' && Object.hasOwn(bdefs, m))) err('unknown-member', `group '${gn}': ${JSON.stringify(m)} is not a ${k === 'groups' ? 'group' : 'block, input/output or group'} name`, mp, { valid: k === 'groups' ? Object.keys(gdefs) : names, suggestion: closest(m, k === 'groups' ? Object.keys(gdefs) : names) }); return; }
-        if (m === gn) { err('bad-group', `group '${gn}' cannot contain itself`, mp); return; }
-        if (parent.has(m)) { if (parent.get(m) !== gn) err('member-in-two-groups', `'${m}' is a member of both '${parent.get(m)}' and '${gn}'`, mp); return; }
-        parent.set(m, gn); members.push(m);
-      });
-    }
-    groups[gn] = { name: gn, label: typeof g.label === 'string' ? nl(g.label) : gn, members, ...Object.fromEntries(['fill', 'stroke', 'dash'].filter((k) => g[k] !== undefined).map((k) => [k, g[k]])) };
-  }
-  for (const gn of Object.keys(groups)) {   // nesting cycles: a -> b -> a
-    const seen = [gn];
-    for (let p = parent.get(gn); p; p = parent.get(p)) {
-      if (seen.includes(p)) { if (p === gn) err('bad-group', `group nesting cycle ${[...seen, p].join(' -> ')}`, ['groups', gn]); break; }
-      seen.push(p);
-    }
-  }
-  for (const gn of Object.keys(groups)) if (!groups[gn].members.length) warn('empty-group', `group '${gn}' has no members`, ['groups', gn]);
+  const layoutOut = parseLayout();
+  const { groups, parent } = parseGroups([...Object.keys(blocks), ...Object.keys(ios)], bdefs, 'block or input/output', 'block, input/output or group');
 
   if (!Object.keys(ios).length && !Object.keys(blocks).length && !Object.keys(bdefs).length) err('empty-spec', 'the spec declares no inputs, outputs or blocks', []);
 
   return {
-    model: { title: root.title ?? null, ios, blocks, nets, theme, layout: layoutOut, groups, parent: Object.fromEntries(parent) },
+    model: { mode: 'datapath', title: root.title ?? null, ios, blocks, nets, theme, layout: layoutOut, groups, parent: Object.fromEntries(parent) },
     errors: diags.filter((d) => d.severity === 'error'),
     warnings: diags.filter((d) => d.severity === 'warning'),
   };

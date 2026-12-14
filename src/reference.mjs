@@ -21,16 +21,16 @@ export function describe() {
     return `- ${x.name} [${side(x.ports)}]${o ? ` opts ${o}` : ''}: ${x.doc}`;
   });
   return [
-    'hwdraw: YAML spec -> block diagram SVG. Ports sit on fixed sides (W in, E out by default); wires auto-route.',
-    'top keys: title, inputs {name: width}, outputs {name: width}, blocks {name: {type, label?, ports?, fill?, stroke?, dash?, size?, layer?: first|last, <options>}}, nets [..], layout, groups, theme, types, clock.',
-    'net: "from -> to[, to2] [: width [label]] [{dashed, bidir, thick, color=<colour>}]"; endpoint = input/output name or block.port; fan-out with commas; one driver per target; width >1 draws a bus; omitted widths are inferred. Slices: a[7:0], blk.q[3]. Labels support \\n.',
-    'layout: {direction?: right|down|left|up, density?: compact|normal|wide, spacing?: px, elk?: {opt: str}}. groups: {name: {label?, members?: [names], groups?: [names], fill?, stroke?, dash?}}.',
-    'ports: {W: [names], E: [...], N: [...], S: [...]} overrides default ports on any block; a port may carry a width: a:8 or {name: a, width: 8}.',
-    "clock: implicit (hide reg clk ports) | <name> (1-bit input wired to every reg clk); clk/rst wires draw dashed.",
+    'hwdraw: YAML -> SVG (datapath or FSM). Datapath ports sit on fixed sides (W in, E out); wires auto-route.',
+    'keys: title, mode? (datapath|fsm), inputs, outputs, blocks, nets, states, transitions, layout, groups, theme, types, clock.',
+    'net: "from -> to[, to2] [: width [label]] [{dashed, bidir, thick, color=<c>}]"; slices: a[7:0], blk.q[3]; \\n breaks lines.',
+    'fsm (auto on states/transitions): states {name: null|"lbl"|{label?, outputs?, initial?, accepting?, shape?: ellipse|circle|rounded|rect, fill?, stroke?, dash?, layer?}}, transitions ["from -> to [: lbl] [{style}]"]; self-loops & groups supported.',
+    'layout: {direction?: right|down|left|up, density?: compact|normal|wide, spacing?: px, elk?: {opt: str}}. groups: {name: {label?, members?, groups?, fill?, stroke?, dash?}}.',
+    'ports: {W/E/N/S: [names]} overrides block ports (width: a:8 or {name, width}). clock: implicit | <name> (wires reg clk; clk/rst dashed).',
     'block types [default ports]:', ...rows,
-    `shapes (box shape:): ${t.shapes.join(', ')}`,
-    `theme: preset name (${t.theme.presets.join(', ')}) or {preset?, ${Object.keys(t.theme.keys).join(', ')}}`,
-    'types: {name: {extends: <type>, shape, fill, ports, label, ...}} defines reusable user types.',
-    'example: {inputs: {a: 8}, outputs: {y: 8}, blocks: {r: {type: reg, label: acc}}, nets: ["a -> r.d : 8", "r.q -> y : 8"]}',
+    `shapes (box): ${t.shapes.join(', ')}`,
+    `theme: preset (${t.theme.presets.join(', ')}) or {preset?, ${Object.keys(t.theme.keys).join(', ')}}`,
+    'types: {name: {extends: <type>, ...}} defines user types.',
+    'ex: {inputs: {a: 8}, outputs: {y: 8}, blocks: {r: {type: reg, label: acc}}, nets: ["a -> r.d : 8", "r.q -> y : 8"]}',
   ].join('\n');
 }

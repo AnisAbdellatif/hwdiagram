@@ -1,0 +1,40 @@
+title: UART RX Controller FSM
+mode: fsm
+
+states:
+  IDLE:
+    initial: true
+    outputs: "rx_busy=0\nrx_valid=0"
+    fill: "#d9f0d9"
+  START:
+    outputs: "rx_busy=1"
+  DATA:
+    outputs: "shift_en=1"
+  PARITY:
+    outputs: "chk_par=1"
+  STOP:
+    accepting: true
+    outputs: "rx_valid=1"
+    fill: "#fde9c9"
+  ERR:
+    shape: rounded
+    outputs: "frame_err=1"
+    fill: "#f9d6d5"
+
+transitions:
+  - "IDLE -> IDLE : rx == 1"
+  - "IDLE -> START : rx == 0"
+  - "START -> DATA : half_bit && !rx"
+  - "START -> IDLE : half_bit && rx {dashed, color=#888}"
+  - "DATA -> DATA : bit_cnt < 7"
+  - "DATA -> PARITY : bit_cnt == 7"
+  - "PARITY -> STOP : par_ok"
+  - "PARITY -> ERR : !par_ok {color=#c0392b, thick}"
+  - "STOP -> IDLE : rx == 1"
+  - "STOP -> ERR : rx == 0 {color=#c0392b}"
+  - "ERR -> IDLE : rst {dashed, color=#c0392b}"
+
+groups:
+  rx_frame:
+    label: Frame Receive
+    members: [START, DATA, PARITY]

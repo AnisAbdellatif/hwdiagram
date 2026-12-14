@@ -26,6 +26,21 @@ export async function render(spec, opts) {
 export async function inspect(spec, opts) {
   const { model, errors, warnings } = parse(spec, opts);
   if (errors.length) return { ok: false, errors, warnings };
+  const groupList = Object.values(model.groups ?? {}).map((g) => ({ name: g.name, label: g.label, members: g.members }));
+  if (model.mode === 'fsm') {
+    const states = Object.values(model.states).map((s) => ({
+      name: s.name, label: s.label, shape: s.shape,
+      ...(s.outputs && { outputs: s.outputs }),
+      ...(s.initial && { initial: true }),
+      ...(s.accepting && { accepting: true }),
+    }));
+    const transitions = model.transitions.map((tr) => ({
+      from: tr.from, to: tr.to, label: tr.label,
+      ...(tr.style && { style: tr.style }),
+    }));
+    const { metrics } = await renderModel(model);
+    return { ok: true, mode: 'fsm', errors, warnings, title: model.title, states, transitions, ...(groupList.length && { groups: groupList }), metrics };
+  }
   const from = new Set(model.nets.map((n) => n.from)), to = new Set(model.nets.map((n) => n.to));
   const dir = (b, p) => b.portDirs?.[p] ?? (from.has(`${b.name}.${p}`) ? 'out' : to.has(`${b.name}.${p}`) ? 'in' : null);
   const blocks = Object.values(model.blocks).map((b) => ({
@@ -41,7 +56,6 @@ export async function inspect(spec, opts) {
   const unconnected = Object.values(model.blocks).flatMap((b) => Object.values(b.ports).flat().map((p) => `${b.name}.${p}`))
     .concat(Object.keys(model.ios)).filter((r) => !from.has(r) && !to.has(r));
   const ios = Object.entries(model.ios).map(([name, io]) => ({ name, ...io }));
-  const groupList = Object.values(model.groups ?? {}).map((g) => ({ name: g.name, label: g.label, members: g.members }));
   const { metrics } = await renderModel(model);
   return { ok: true, errors, warnings, title: model.title, ios, blocks, nets, ...(groupList.length && { groups: groupList }), unconnected, metrics };
 }
