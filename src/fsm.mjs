@@ -125,6 +125,13 @@ export function renderFsmSvg(g, model, info = {}, opts = {}) {
   for (const e of g.edges ?? []) {
     const tr = e.transition, segs = [];
     let d = '';
+    if (e.curve) {   // dot: cubic Bezier control points (3n+1), then a straight run to the arrow tip
+      const [p0, ...rest] = e.curve;
+      for (const p of [...e.curve, ...(e.tip ? [e.tip] : [])]) ext(p.x, p.y);
+      d = S`M${p0.x} ${p0.y}`;
+      for (let i = 0; i + 2 < rest.length; i += 3) d += S`C${rest[i].x} ${rest[i].y} ${rest[i + 1].x} ${rest[i + 1].y} ${rest[i + 2].x} ${rest[i + 2].y}`;
+      if (e.tip) d += S`L${e.tip.x} ${e.tip.y}`;
+    }
     for (const s of e.sections ?? []) {
       const pts = [s.startPoint, ...(s.bendPoints ?? []), s.endPoint];
       for (const p of pts) ext(p.x, p.y);
