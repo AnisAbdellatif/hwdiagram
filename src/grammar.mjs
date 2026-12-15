@@ -24,14 +24,16 @@ export const NET_STYLES = ['dashed', 'bidir', 'thick', 'color=<colour>'];
 export const SIDES = ['W', 'E', 'N', 'S'];
 // lower-cased spelling -> canonical side; in/out follow the default datapath flow (inputs west, outputs east)
 export const SIDE_ALIAS = { w: 'W', west: 'W', left: 'W', in: 'W', e: 'E', east: 'E', right: 'E', out: 'E', n: 'N', north: 'N', top: 'N', s: 'S', south: 'S', bottom: 'S' };
-export const sideOf = (s) => (typeof s === 'string' ? SIDE_ALIAS[s.trim().toLowerCase()] : undefined);
+export const sideOf = (s) => { const k = typeof s === 'string' ? s.trim().toLowerCase() : ''; return Object.hasOwn(SIDE_ALIAS, k) ? SIDE_ALIAS[k] : undefined; };
 
 // block types drawn with a clock triangle and auto-wired by `clock:`
 export const CLOCKED = new Set(['reg', 'dff', 'counter']);
 
 export const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 export const okWidth = (w) => Number.isSafeInteger(w) && w > 0;
-export const badName = (s) => !s || /[\s.,:[\]\\]|->/.test(s) || Object.hasOwn(Object.prototype, s);
+// characters XML 1.0 forbids (an SVG containing them does not load)
+export const XML_BAD = /[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/;
+export const badName = (s) => !s || /[\s\x00-\x1F.,:[\]\\]|->/.test(s) || XML_BAD.test(s) || Object.hasOwn(Object.prototype, s);
 export const BAD_NAME_HINT = "no whitespace, '.', ',', ':', '[', ']', '\\', '->' or Object.prototype names like 'constructor'";
 
 export const lev = (a, b) => {
