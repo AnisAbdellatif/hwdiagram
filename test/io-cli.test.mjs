@@ -42,8 +42,8 @@ test('import protects input, linked aliases and previous output on failure', asy
   writeFileSync(p('prev.yaml'), 'old');
   const r = await cli(['import', '-', '-o', p('prev.yaml')], { stdin: async () => netlist([]) });
   assert.equal(r.exit, 1);
-  assert.match(r.err, /bad-width/);
-  assert.match(r.out, /inputs:/);
+  assert.match(r.err, /empty-spec/);
+  assert.match(r.out, /title: m/);
   assert.equal(readFileSync(p('prev.yaml'), 'utf8'), 'old');
 });
 

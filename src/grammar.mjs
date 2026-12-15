@@ -32,7 +32,7 @@ export const SIDE_ALIAS = { w: 'W', west: 'W', left: 'W', in: 'W', e: 'E', east:
 export const sideOf = (s) => { const k = typeof s === 'string' ? s.trim().toLowerCase() : ''; return Object.hasOwn(SIDE_ALIAS, k) ? SIDE_ALIAS[k] : undefined; };
 
 // block types drawn with a clock triangle and auto-wired by `clock:`
-export const CLOCKED = new Set(['reg', 'dff', 'counter']);
+export const CLOCKED = new Set(['reg', 'dff', 'counter', 'pipereg', 'dcfifo']);
 
 export const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 export const okWidth = (w) => Number.isSafeInteger(w) && w > 0;

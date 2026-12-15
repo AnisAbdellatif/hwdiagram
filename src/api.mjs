@@ -72,7 +72,7 @@ export async function inspect(spec, opts) {
   const dir = (b, p) => b.portDirs?.[p] ?? (from.has(`${b.name}.${p}`) ? 'out' : to.has(`${b.name}.${p}`) ? 'in' : null);
   const blocks = Object.values(model.blocks).map((b) => ({
     name: b.name, type: b.type, ...(b.utype && { userType: b.utype }), label: b.label,
-    ports: Object.fromEntries(Object.entries(b.ports).filter(([, l]) => l.length).map(([s, l]) => [s, l.map((name) => ({ name, dir: dir(b, name), width: b.widths[name] ?? null }))])),
+    ports: Object.fromEntries(Object.entries(b.ports).filter(([, l]) => l.length).map(([s, l]) => [s, l.map((name) => ({ name, dir: dir(b, name), width: Object.hasOwn(b.widths, name) ? b.widths[name] : null }))])),
   }));
   const groups = new Map();
   for (const n of model.nets) {
