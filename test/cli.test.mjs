@@ -59,7 +59,7 @@ test('-o x.png writes no svg, uses temp', async () => {
   const { deps, o, w } = harness({ 'a.yaml': GOOD });
   assert.equal(await run(['render', 'a.yaml', '-o', 'x.png'], deps), 0);
   assert.equal(o.out, 'x.png\n');
-  assert.deepEqual(Object.keys(w).filter((k) => k.endsWith('.svg') && !k.includes('hwdraw-')), []);
+  assert.deepEqual(Object.keys(w).filter((k) => k.endsWith('.svg') && !k.includes('rtldraw-')), []);
 });
 
 test('missing file -> 2', async () => {
@@ -93,5 +93,5 @@ test('convert failure -> 3, not listed', async () => {
 });
 
 test('bin --version', () => {
-  assert.match(execFileSync('node', ['bin/hwdraw.mjs', '--version'], { encoding: 'utf8' }), /^\d+\.\d+\.\d+/);
+  assert.match(execFileSync('node', ['bin/rtldraw.mjs', '--version'], { encoding: 'utf8' }), /^\d+\.\d+\.\d+/);
 });

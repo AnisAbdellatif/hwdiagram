@@ -12,23 +12,23 @@ const { version } = JSON.parse(readFileSync(new URL('../package.json', import.me
 
 export const TOOLS = [
   {
-    name: 'hwdraw_describe',
-    description: 'Return compact hwdraw YAML specification language reference text.',
+    name: 'rtldraw_describe',
+    description: 'Return compact rtldraw YAML specification language reference text.',
     inputSchema: { type: 'object', properties: {} },
   },
   {
-    name: 'hwdraw_types',
+    name: 'rtldraw_types',
     description: 'Return built-in block types, default ports, options, and examples as JSON.',
     inputSchema: { type: 'object', properties: {} },
   },
   {
-    name: 'hwdraw_schema',
-    description: 'Return the JSON Schema for hwdraw YAML specifications.',
+    name: 'rtldraw_schema',
+    description: 'Return the JSON Schema for rtldraw YAML specifications.',
     inputSchema: { type: 'object', properties: {} },
   },
   {
-    name: 'hwdraw_validate',
-    description: 'Validate a hwdraw YAML spec, optionally applying unambiguous auto-fixes first.',
+    name: 'rtldraw_validate',
+    description: 'Validate a rtldraw YAML spec, optionally applying unambiguous auto-fixes first.',
     inputSchema: {
       type: 'object',
       required: ['spec'],
@@ -40,8 +40,8 @@ export const TOOLS = [
     },
   },
   {
-    name: 'hwdraw_inspect',
-    description: 'Inspect a hwdraw YAML spec and return the resolved model, unconnected ports, and layout metrics as JSON.',
+    name: 'rtldraw_inspect',
+    description: 'Inspect a rtldraw YAML spec and return the resolved model, unconnected ports, and layout metrics as JSON.',
     inputSchema: {
       type: 'object',
       required: ['spec'],
@@ -52,8 +52,8 @@ export const TOOLS = [
     },
   },
   {
-    name: 'hwdraw_render',
-    description: 'Render a hwdraw YAML spec to SVG and return SVG, metrics, errors, and warnings as JSON.',
+    name: 'rtldraw_render',
+    description: 'Render a rtldraw YAML spec to SVG and return SVG, metrics, errors, and warnings as JSON.',
     inputSchema: {
       type: 'object',
       required: ['spec'],
@@ -75,13 +75,13 @@ const err = (id, code, message) => ({ jsonrpc: '2.0', id, error: { code, message
 
 async function callTool(name, args, spawn = spawnSync) {
   switch (name) {
-    case 'hwdraw_describe':
+    case 'rtldraw_describe':
       return { text: describe(), isError: false };
-    case 'hwdraw_types':
+    case 'rtldraw_types':
       return { text: JSON.stringify(types()), isError: false };
-    case 'hwdraw_schema':
+    case 'rtldraw_schema':
       return { text: JSON.stringify(schema()), isError: false };
-    case 'hwdraw_validate': {
+    case 'rtldraw_validate': {
       let text = args.spec;
       let fixRes = null;
       if (args.fix) {
@@ -97,11 +97,11 @@ async function callTool(name, args, spawn = spawnSync) {
       };
       return { text: JSON.stringify(payload), isError: false };
     }
-    case 'hwdraw_inspect': {
+    case 'rtldraw_inspect': {
       const r = await inspect(args.spec, { theme: args.theme });
       return { text: JSON.stringify(r), isError: false };
     }
-    case 'hwdraw_render': {
+    case 'rtldraw_render': {
       const { svg, metrics, errors, warnings } = await render(args.spec, { theme: args.theme, debug: !!args.debug, scale: args.scale });
       const isError = errors.length > 0;
       let image;
@@ -131,7 +131,7 @@ export async function handleRequest(msg, { spawn } = {}) {
     return ok(id, {
       protocolVersion: '2024-11-05',
       capabilities: { tools: {} },
-      serverInfo: { name: 'hwdraw', version },
+      serverInfo: { name: 'rtldraw', version },
     });
   }
   if (method === 'ping') {
@@ -149,10 +149,10 @@ export async function handleRequest(msg, { spawn } = {}) {
     if (!args || typeof args !== 'object' || Array.isArray(args)) {
       return err(id, -32602, 'arguments must be an object');
     }
-    if (['hwdraw_validate', 'hwdraw_inspect', 'hwdraw_render'].includes(name) && typeof args.spec !== 'string') {
+    if (['rtldraw_validate', 'rtldraw_inspect', 'rtldraw_render'].includes(name) && typeof args.spec !== 'string') {
       return err(id, -32602, `'spec' must be a string`);
     }
-    if (name === 'hwdraw_render' && args.scale !== undefined && !validScale(args.scale)) {
+    if (name === 'rtldraw_render' && args.scale !== undefined && !validScale(args.scale)) {
       return err(id, -32602, "'scale' must be a number > 0 and <= 20");
     }
     const { text, isError, image } = await callTool(name, args, spawn);

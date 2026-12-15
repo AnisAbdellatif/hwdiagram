@@ -1,4 +1,4 @@
-// Canonical YAML formatter and unambiguous auto-fixer for hwdraw specs.
+// Canonical YAML formatter and unambiguous auto-fixer for rtldraw specs.
 // Mutates the yaml Document AST in place so comments and quoting are preserved.
 import YAML from 'yaml';
 import { REGISTRY } from './registry.mjs';

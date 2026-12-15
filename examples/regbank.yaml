@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=../schema/hwdraw.schema.json
+# yaml-language-server: $schema=../schema/rtldraw.schema.json
 # Register bank: clock wired implicitly from `clock: clk`, widths inferred (no ': width' needed).
 title: regbank
 clock: clk

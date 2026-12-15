@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=../schema/hwdraw.schema.json
+# yaml-language-server: $schema=../schema/rtldraw.schema.json
 # A full-adder module instantiated twice: fa0 drawn collapsed, fa1 expanded in place.
 title: 2-bit ripple adder
 modules:

@@ -53,9 +53,9 @@ test('--debug overlay in datapath mode', async () => {
 
   assert.equal(plain.errors.length, 0);
   assert.equal(plain.svg, off.svg);
-  assert.doesNotMatch(plain.svg, /class="hwdraw-debug"/);
+  assert.doesNotMatch(plain.svg, /class="rtldraw-debug"/);
 
-  assert.match(dbg.svg, /<g class="hwdraw-debug"[^>]*>/);
+  assert.match(dbg.svg, /<g class="rtldraw-debug"[^>]*>/);
   assert.match(dbg.svg, /stroke="#d946ef"/);   // node bounding boxes
   assert.match(dbg.svg, /stroke="#6366f1"/);   // group bounding boxes
   assert.match(dbg.svg, /fill="#0284c7"/);     // port anchor dots
@@ -69,9 +69,9 @@ test('--debug overlay in FSM mode', async () => {
   const dbg = await render(FSM, { debug: true });
 
   assert.equal(plain.errors.length, 0);
-  assert.doesNotMatch(plain.svg, /class="hwdraw-debug"/);
+  assert.doesNotMatch(plain.svg, /class="rtldraw-debug"/);
 
-  assert.match(dbg.svg, /<g class="hwdraw-debug"[^>]*>/);
+  assert.match(dbg.svg, /<g class="rtldraw-debug"[^>]*>/);
   assert.match(dbg.svg, /stroke="#d946ef"/);   // state bounding boxes
   assert.match(dbg.svg, /<text[^>]*fill="#d946ef">idle \(\d/);
   assert.match(dbg.svg, /stroke="#(?:f59e0b|ef4444)"/); // transition label boxes
@@ -87,7 +87,7 @@ test('CLI render --debug writes debug overlay to SVG', async () => {
     writeFile: (p, d) => { w[p] = d; },
   };
   assert.equal(await run(['render', 'a.yaml', '--debug'], deps), 0);
-  assert.match(w['a.svg'], /class="hwdraw-debug"/);
+  assert.match(w['a.svg'], /class="rtldraw-debug"/);
   assert.match(w['a.svg'], /stroke="#d946ef"/);
 });
 
@@ -131,7 +131,7 @@ test('CLI watch validation errors', async () => {
 });
 
 test('CLI watch live loop: initial render, edit, error recovery, clean abort', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'hwdraw-watch-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'rtldraw-watch-'));
   const specFile = path.join(dir, 'design.yaml');
   const svgFile = path.join(dir, 'design.svg');
   writeFileSync(specFile, SIMPLE_V1, 'utf8');
@@ -163,7 +163,7 @@ test('CLI watch live loop: initial render, edit, error recovery, clean abort', a
     assert.equal(events[0].outputs.svg, svgFile);
     const svg1 = readFileSync(svgFile, 'utf8');
     assert.match(svg1, /ALPHA/);
-    assert.match(svg1, /class="hwdraw-debug"/);
+    assert.match(svg1, /class="rtldraw-debug"/);
 
     // 2. Editing the .yaml triggers automatic re-render with updated content
     const n1 = events.length;

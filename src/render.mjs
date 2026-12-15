@@ -8,7 +8,7 @@ export { DEFAULT_THEME };
 const ENT = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' };
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ENT[c]);
 const num = (v) => {
-  if (!Number.isFinite(v)) throw new Error(`hwdraw render: non-finite coordinate (${v}); the layout produced invalid geometry`);
+  if (!Number.isFinite(v)) throw new Error(`rtldraw render: non-finite coordinate (${v}); the layout produced invalid geometry`);
   return String(Math.round(v * 10) / 10);
 };
 // tagged template: every number is checked finite and rounded to 0.1 (diff-stable output); strings pass through
@@ -205,8 +205,8 @@ export function renderSvg(g, model, info = {}, opts = {}) {
   info.canvas = { width: W, height: H };
   const mkMarker = (id, fill, rev = false) => S`<marker id="${id}" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="${rev ? 'auto-start-reverse' : 'auto'}"><path d="M0,1 L8,4.5 L0,8" fill="${fill}"/></marker>`;
   const defs = mkMarker('arr', t.stroke) + mkMarker('arrm', t.muted) + [...extraMarkers].map(([id, m]) => mkMarker(id, m.fill, m.rev)).join('');
-  return S`<svg xmlns="http://www.w3.org/2000/svg" width="${W * sc}" height="${H * sc}" viewBox="${minX} ${minY} ${W} ${H}" font-family="${t.font}" role="img" aria-labelledby="hwdraw-title">`
-    + `<title id="hwdraw-title">${esc(model.title || "hwdraw diagram")}</title>`
+  return S`<svg xmlns="http://www.w3.org/2000/svg" width="${W * sc}" height="${H * sc}" viewBox="${minX} ${minY} ${W} ${H}" font-family="${t.font}" role="img" aria-labelledby="rtldraw-title">`
+    + `<title id="rtldraw-title">${esc(model.title || "rtldraw diagram")}</title>`
     + `<defs>${defs}</defs>`
     + S`<rect x="${minX}" y="${minY}" width="${W}" height="${H}" fill="${t.bg}"/>${title}${body}${debugOverlay(g, info, opts, S, esc)}</svg>`;
 }

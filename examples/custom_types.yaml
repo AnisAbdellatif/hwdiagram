@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=../schema/hwdraw.schema.json
+# yaml-language-server: $schema=../schema/rtldraw.schema.json
 # Every generic shape, type inheritance and per-block overrides on a small datapath.
 title: custom types
 theme: {preset: print}

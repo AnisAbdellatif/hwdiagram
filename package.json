@@ -1,5 +1,5 @@
 {
-  "name": "hwdraw",
+  "name": "rtldraw",
   "version": "0.1.0",
   "description": "Textbook-style hardware block diagrams from a small text spec (YAML -> elkjs layout -> SVG/PDF). Made to be written by LLM agents.",
   "type": "module",
@@ -12,11 +12,11 @@
     }
   },
   "bin": {
-    "hwdraw": "bin/hwdraw.mjs"
+    "rtldraw": "bin/rtldraw.mjs"
   },
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "schema": "node bin/hwdraw.mjs schema > schema/hwdraw.schema.json"
+    "schema": "node bin/rtldraw.mjs schema > schema/rtldraw.schema.json"
   },
   "license": "MIT",
   "engines": {
