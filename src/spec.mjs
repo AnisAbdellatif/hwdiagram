@@ -20,6 +20,13 @@ const MAX_SIZE = 4000;
 const MAX_VALID = 40;   // longer `valid` name lists are left out of diagnostics (the suggestion stays)
 const BUS = { split: 'a', concat: 'y' };   // the whole-bus port of split/concat
 const noop = () => {};
+const IFACES = new WeakMap();
+// a collapsed module instance: W = module inputs, E = module outputs, with known directions
+const iface = (m) => {
+  const side = (defs) => Object.entries(isObj(defs) ? defs : {}).map(([k, v]) => { const w = isObj(v) ? v.width : v; return okWidth(w) ? `${k}:${w}` : k; });
+  const W = side(m.inputs), E = side(m.outputs), name = (p) => p.split(':')[0];
+  return { ports: { W, E }, dirs: Object.fromEntries([...W.map((p) => [name(p), 'in']), ...E.map((p) => [name(p), 'out'])]) };
+};
 const LAYER_MSG = `layer must be first, last or a stage index 0..${MAX_LAYER}`;
 
 
@@ -76,7 +83,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
     seen.add(v);
     for (const [k, x] of Object.entries(v)) scan(x, [...path, Array.isArray(v) ? Number(k) : k], seen);
   };
-  scan(root, [], new Set());
+  if (!_skip) scan(root, [], new Set());   // a nested module validation sees text the top-level parse already scanned
   if (!isObj(root)) { err('bad-structure', 'the spec must be a mapping with inputs/outputs/blocks/nets or states/transitions', []); return fail(); }
   for (const k of Object.keys(root)) if (!TOP_KEYS.includes(k)) warn('unknown-key', `unknown top-level key '${k}'`, [k], { valid: TOP_KEYS, suggestion: closest(k, TOP_KEYS) });
   const section = (name, isType, what, dflt) => {
@@ -326,36 +333,47 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
   };
   const utypes = Object.create(null);   // name -> { base, def }
   const err0 = err, warn0 = warn;
+  const names = [...TYPES, ...Object.keys(tdefs)], typeSet = new Set(names);
+  const res = new Map();   // type name -> { base, def }, filled for a whole extends chain at once
   for (const [tn, d] of Object.entries(tdefs)) {
-    const tp = ['types', tn], names = [...TYPES, ...Object.keys(tdefs)];
+    const tp = ['types', tn];
     const [err, warn] = Object.hasOwn(specTypes, tn) ? [err0, warn0] : [cfgErr, cfgWarn];
     if (Object.hasOwn(REGISTRY, tn)) { err('bad-type-def', `types.${tn}: '${tn}' is a built-in type and cannot be redefined`, tp); continue; }
     if (badName(tn)) err('bad-name', `'${tn}' is not a valid type name (${BAD_NAME_HINT})`, tp);
     if (!isObj(d)) { err('bad-type-def', `types.${tn} must be a mapping like {extends: box, shape: rounded}`, tp); continue; }
     const ext = d.extends ?? 'box';
-    if (typeof ext !== 'string' || !names.includes(ext)) { err('bad-type-def', `types.${tn}: unknown extends ${JSON.stringify(ext)}`, [...tp, 'extends'], { valid: names, suggestion: closest(ext, names) }); continue; }
-    const chain = [tn];
-    for (let cur = ext; !Object.hasOwn(REGISTRY, cur); cur = tdefs[cur].extends ?? 'box') {
-      if (chain.includes(cur)) { err('bad-type-def', `types.${tn}: extends cycle ${[...chain, cur].join(' -> ')}`, [...tp, 'extends']); chain.length = 0; break; }
-      if (!isObj(tdefs[cur]) || !names.includes(tdefs[cur].extends ?? 'box')) { chain.length = 0; break; }   // reported on that type
-      chain.push(cur);
+    if (typeof ext !== 'string' || !typeSet.has(ext)) { err('bad-type-def', `types.${tn}: unknown extends ${JSON.stringify(ext)}`, [...tp, 'extends'], hint(ext, names)); continue; }
+    if (!res.has(tn)) {
+      const chain = [tn];
+      let cur = ext;
+      for (; !Object.hasOwn(REGISTRY, cur) && !res.has(cur); cur = tdefs[cur].extends ?? 'box') {
+        if (chain.includes(cur)) { err('bad-type-def', `types.${tn}: extends cycle ${[...chain, cur].join(' -> ')}`, [...tp, 'extends']); chain.length = 0; break; }
+        if (!isObj(tdefs[cur]) || !typeSet.has(tdefs[cur].extends ?? 'box')) { chain.length = 0; break; }   // reported on that type
+        chain.push(cur);
+      }
+      if (!chain.length) continue;
+      const up = res.get(cur) ?? { base: cur, def: {} };
+      let def = up.def;
+      for (const n of chain.reverse()) { const { extends: _, ...own } = tdefs[n]; def = { ...def, ...own }; res.set(n, { base: up.base, def }); }
     }
-    if (!chain.length) continue;
-    let base = tdefs[chain.at(-1)].extends ?? 'box';
-    const { extends: _, ...def } = Object.assign({}, ...chain.reverse().map((n) => tdefs[n]));
+    const { base, def } = res.get(tn);
     checkFields(d, base, tp, `type '${tn}'`, ['extends'], err, warn);
     if (d.ports !== undefined) parsePorts(d.ports, [...tp, 'ports'], `type '${tn}'`, err);
     utypes[tn] = { base, def };
   }
+  // module interface summaries are shared by the nested per-module validations of one top-level parse (they share _skip)
+  const ifaces = _skip ? IFACES.get(_skip) ?? IFACES.set(_skip, new Map()).get(_skip) : new Map();
   // modules: a collapsed instance is a box with W = module inputs, E = module outputs (known directions)
+  const usedTypes = _skip && new Set(Object.values(bdefs).map((b) => b?.type));
   for (const [mn, m] of Object.entries(isObj(root.modules) ? root.modules : {})) {
+    if (usedTypes && !usedTypes.has(mn)) continue;   // a nested module validation needs only the modules it instantiates
     const mp = ['modules', mn];
     if (Object.hasOwn(REGISTRY, mn)) { if (!_skip) err('bad-type-def', `modules.${mn}: '${mn}' is a built-in type and cannot be redefined`, mp); continue; }
     if (Object.hasOwn(tdefs, mn)) { if (!_skip) err('duplicate', `module '${mn}' has the same name as a user type`, mp); continue; }
     if (!isObj(m)) continue;
-    const side = (defs) => Object.entries(isObj(defs) ? defs : {}).map(([k, v]) => { const w = isObj(v) ? v.width : v; return okWidth(w) ? `${k}:${w}` : k; });
-    const W = side(m.inputs), E = side(m.outputs), name = (p) => p.split(':')[0];
-    utypes[mn] = { base: 'box', def: { label: mn, ports: { W, E } }, module: true, dirs: Object.fromEntries([...W.map((p) => [name(p), 'in']), ...E.map((p) => [name(p), 'out'])]) };
+    if (!ifaces.has(m)) ifaces.set(m, iface(m));
+    const { ports, dirs } = ifaces.get(m);
+    utypes[mn] = { base: 'box', def: { label: mn, ports }, module: true, dirs };
   }
   const allTypes = [...TYPES, ...Object.keys(utypes)];
 
@@ -503,20 +521,26 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
   const pw = new Map(Object.entries(ios).map(([k, io]) => [k, io.width]));
   for (const b of Object.values(blocks)) for (const [p, w] of Object.entries(b.widths)) pw.set(`${b.name}.${p}`, w);
   const ok = nets.filter((n) => n.ok), sw = (n, r) => { const sl = n[r === 'from' ? 'fs' : 'ts']; return sl ? sl.hi - sl.lo + 1 : pw.get(n[r]); };
-  const fill = (ref, w) => (w == null || pw.has(ref) ? false : (pw.set(ref, w), true));
-  for (let more = true; more;) {
-    more = false;
-    for (let ch = true; ch;) {
-      ch = false;
-      for (const n of ok) {
-        const k = n.width ?? sw(n, 'from') ?? sw(n, 'to');
-        if (!n.fs) ch = fill(n.from, k) || ch;
-        if (!n.ts) ch = fill(n.to, k) || ch;
-      }
-    }
-    for (const b of Object.values(blocks)) for (const g of REGISTRY[b.type].widthGroups?.(b) ?? []) {
-      const refs = g.filter((p) => pset.get(b.name).has(p)).map((p) => `${b.name}.${p}`), k = refs.map((r) => pw.get(r)).find((w) => w != null);
-      for (const r of refs) more = fill(r, k) || more;
+  // worklist: a ref that gets a width re-queues only the nets and width groups touching it; nets settle before groups
+  const wgroups = [], netsAt = new Map(), groupsAt = new Map(), at = (m, r, x) => { const l = m.get(r); if (l) l.push(x); else m.set(r, [x]); };
+  for (const b of Object.values(blocks)) for (const g of REGISTRY[b.type].widthGroups?.(b) ?? []) wgroups.push(g.filter((p) => pset.get(b.name).has(p)).map((p) => `${b.name}.${p}`));
+  for (const n of ok) { at(netsAt, n.from, n); at(netsAt, n.to, n); }
+  for (const g of wgroups) for (const r of g) at(groupsAt, r, g);
+  const nq = [...ok], gq = [...wgroups];
+  const fill = (ref, w) => {
+    if (w == null || pw.has(ref)) return;
+    pw.set(ref, w);
+    for (const n of netsAt.get(ref) ?? []) nq.push(n);
+    for (const g of groupsAt.get(ref) ?? []) gq.push(g);
+  };
+  for (let ni = 0, gi = 0; ni < nq.length || gi < gq.length;) {
+    if (ni < nq.length) {
+      const n = nq[ni++], k = n.width ?? sw(n, 'from') ?? sw(n, 'to');
+      if (!n.fs) fill(n.from, k);
+      if (!n.ts) fill(n.to, k);
+    } else {
+      const g = gq[gi++], k = g.map((r) => pw.get(r)).find((w) => w != null);
+      for (const r of g) fill(r, k);
     }
   }
   const reported = new Set();
