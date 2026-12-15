@@ -61,6 +61,7 @@ export function renderSvg(g, model, info = {}, opts = {}) {
     }
     sliceBoxes.push(box); info.labels.push(box); slices += text(x, y, str, { a, sz: f.mux, halo: true });
   };
+  const wires = [];   // every wire segment with its style, for opts.hops
   for (const e of g.edges) {
     const bus = e.net.width > 1, segs = [], muted = !!e.net.role, st = e.net.style;
     const stKey = st ? `${st.color ?? ''}|${st.dashed ? 1 : 0}|${st.thick ? 1 : 0}|${st.bidir ? 1 : 0}` : '';
@@ -88,6 +89,7 @@ export function renderSvg(g, model, info = {}, opts = {}) {
     const dash = st?.dashed || muted ? ' stroke-dasharray="4 3"' : '';
     const style = S`stroke="${col}" stroke-width="${Number(wd)}"${dash} stroke-linejoin="round"`;
     const mStart = st?.bidir ? ` marker-start="url(#${marker(col, true)})"` : '';
+    if (opts.hops) for (const [a, b] of segs) wires.push({ a, b, col, wd: Number(wd), dash, src: e.net.from });
     const nn = `${e.net.from}${e.net.fromSlice ?? ''} -> ${e.net.to}${e.net.toSlice ?? ''}`;
     if (d) body += `<path d="${d}" fill="none" ${style}${mStart} marker-end="url(#${marker(col)})" id="${idOf('net', e.id)}" class="rtldraw-net" data-name="${esc(nn)}"><title>${esc(nn)}</title></path>`;
     for (const j of e.junctionPoints ?? []) if (!dots.has(pk(j))) { dots.add(pk(j)); body += S`<circle cx="${j.x}" cy="${j.y}" r="3.2" fill="${col}"/>`; }
@@ -105,6 +107,23 @@ export function renderSvg(g, model, info = {}, opts = {}) {
     if (bus || e.net.label) {
       const key = `${e.net.from}${e.net.fromSlice ?? ''}|${e.net.width}|${e.net.label ?? ''}`;
       (groups.get(key) ?? groups.set(key, { net: e.net, segs: [] }).get(key)).segs.push(...segs);
+    }
+  }
+
+  // opt-in hop-overs: where wires of different sources cross away from a junction, the horizontal one jumps over the
+  // vertical one (erase a gap, redraw the vertical piece, draw the arc).
+  // shortcut: pairwise over all segments, fine for hand-sized diagrams; reuse metrics' sweep if big specs turn it on
+  if (opts.hops) {
+    const r = 4, hops = new Set(), hz = wires.filter((w) => Math.abs(w.a.y - w.b.y) < 0.5);
+    const vt = wires.filter((w) => Math.abs(w.a.x - w.b.x) < 0.5 && Math.abs(w.a.y - w.b.y) >= 0.5);
+    const inside = (v, p, q) => v > Math.min(p, q) + r + 1 && v < Math.max(p, q) - r - 1;
+    for (const h of hz) for (const v of vt) {
+      const x = v.a.x, y = h.a.y, key = pk({ x, y });
+      if (h.src === v.src || !inside(x, h.a.x, h.b.x) || !inside(y, v.a.y, v.b.y) || hops.has(key) || dots.has(key)) continue;
+      hops.add(key);
+      body += S`<line x1="${x - r}" y1="${y}" x2="${x + r}" y2="${y}" stroke="${t.bg}" stroke-width="${h.wd + 2}"/>`
+        + S`<line x1="${x}" y1="${y - r - 1}" x2="${x}" y2="${y + r + 1}" stroke="${v.col}" stroke-width="${v.wd}"${v.dash}/>`
+        + S`<path class="rtldraw-hop" d="M${x - r} ${y}A${r} ${r} 0 0 1 ${x + r} ${y}" fill="none" stroke="${h.col}" stroke-width="${h.wd}"${h.dash}/>`;
     }
   }
 

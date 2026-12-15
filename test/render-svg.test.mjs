@@ -97,3 +97,12 @@ test('measure: per-glyph ASCII widths, average for other glyphs, double for wide
   assert.equal(measure('漢', 10), 11.6);
   assert.equal(measure('ab\nW', 10), measure('W', 10) > measure('ab', 10) ? measure('W', 10) : measure('ab', 10));
 });
+
+test('opts.hops draws one hop per crossing of different sources; off by default (CI-30)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const ex = readFileSync(new URL('../examples/gain_control.yaml', import.meta.url), 'utf8');
+  const off = await render(ex), on = await render(ex, { hops: true });
+  assert.doesNotMatch(off.svg, /rtldraw-hop/);
+  assert.equal((on.svg.match(/class="rtldraw-hop"/g) ?? []).length, on.metrics.edgeCrossings);
+  assert.ok(on.metrics.edgeCrossings > 0);
+});
