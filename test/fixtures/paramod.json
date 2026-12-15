@@ -1,0 +1,178 @@
+{
+  "creator": "Yosys 0.66 (git sha1 86f2ddebce7e98ce7cacc27e8a5c14cb53b51b51)",
+  "modules": {
+    "$paramod\\param_leaf\\P=s32'00000000000000000000000000000000": {
+      "attributes": {
+        "hdlname": "param_leaf",
+        "src": "test/fixtures/paramod.v:1.1-6.10"
+      },
+      "parameter_default_values": {
+        "P": "00000000000000000000000000000000"
+      },
+      "ports": {
+        "A": {
+          "direction": "input",
+          "bits": [ 2 ]
+        },
+        "Y": {
+          "direction": "output",
+          "bits": [ 2 ]
+        }
+      },
+      "cells": {
+      },
+      "netnames": {
+        "A": {
+          "hide_name": 0,
+          "bits": [ 2 ],
+          "attributes": {
+            "src": "test/fixtures/paramod.v:2.9-2.10"
+          }
+        },
+        "Y": {
+          "hide_name": 0,
+          "bits": [ 2 ],
+          "attributes": {
+            "src": "test/fixtures/paramod.v:3.10-3.11"
+          }
+        }
+      }
+    },
+    "$paramod\\param_leaf\\P=s32'00000000000000000000000000000001": {
+      "attributes": {
+        "hdlname": "param_leaf",
+        "src": "test/fixtures/paramod.v:1.1-6.10"
+      },
+      "parameter_default_values": {
+        "P": "00000000000000000000000000000001"
+      },
+      "ports": {
+        "A": {
+          "direction": "input",
+          "bits": [ 2 ]
+        },
+        "Y": {
+          "direction": "output",
+          "bits": [ 3 ]
+        }
+      },
+      "cells": {
+        "$not$test/fixtures/paramod.v:5$1": {
+          "hide_name": 1,
+          "type": "$not",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000001",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "test/fixtures/paramod.v:5.18-5.20"
+          },
+          "port_directions": {
+            "A": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 2 ],
+            "Y": [ 3 ]
+          }
+        }
+      },
+      "netnames": {
+        "A": {
+          "hide_name": 0,
+          "bits": [ 2 ],
+          "attributes": {
+            "src": "test/fixtures/paramod.v:2.9-2.10"
+          }
+        },
+        "Y": {
+          "hide_name": 0,
+          "bits": [ 3 ],
+          "attributes": {
+            "src": "test/fixtures/paramod.v:3.10-3.11"
+          }
+        }
+      }
+    },
+    "param_top": {
+      "attributes": {
+        "top": "00000000000000000000000000000001",
+        "src": "test/fixtures/paramod.v:8.1-15.10"
+      },
+      "ports": {
+        "a": {
+          "direction": "input",
+          "bits": [ 2 ]
+        },
+        "y_inv": {
+          "direction": "output",
+          "bits": [ 3 ]
+        },
+        "y_pass": {
+          "direction": "output",
+          "bits": [ 4 ]
+        }
+      },
+      "cells": {
+        "u_inv": {
+          "hide_name": 0,
+          "type": "$paramod\\param_leaf\\P=s32'00000000000000000000000000000001",
+          "parameters": {
+          },
+          "attributes": {
+            "src": "test/fixtures/paramod.v:13.23-13.47"
+          },
+          "port_directions": {
+            "A": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 2 ],
+            "Y": [ 3 ]
+          }
+        },
+        "u_pass": {
+          "hide_name": 0,
+          "type": "$paramod\\param_leaf\\P=s32'00000000000000000000000000000000",
+          "parameters": {
+          },
+          "attributes": {
+            "src": "test/fixtures/paramod.v:14.23-14.49"
+          },
+          "port_directions": {
+            "A": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 2 ],
+            "Y": [ 4 ]
+          }
+        }
+      },
+      "netnames": {
+        "a": {
+          "hide_name": 0,
+          "bits": [ 2 ],
+          "attributes": {
+            "src": "test/fixtures/paramod.v:9.9-9.10"
+          }
+        },
+        "y_inv": {
+          "hide_name": 0,
+          "bits": [ 3 ],
+          "attributes": {
+            "src": "test/fixtures/paramod.v:10.10-10.15"
+          }
+        },
+        "y_pass": {
+          "hide_name": 0,
+          "bits": [ 4 ],
+          "attributes": {
+            "src": "test/fixtures/paramod.v:11.10-11.16"
+          }
+        }
+      }
+    }
+  }
+}
