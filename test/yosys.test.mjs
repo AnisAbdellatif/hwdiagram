@@ -233,3 +233,170 @@ test('C-78: clock input named implicit stays wired instead of emitting clock: im
   assert.deepEqual(r.errors, []);
   assert.deepEqual(r.warnings, []);
 });
+
+test('C-69: $pmux slicing (< 16) and large $pmux fallback (>= 16)', async () => {
+  const json = {
+    modules: {
+      pmux_mod: {
+        ports: {
+          a: { direction: 'input', bits: [2, 3, 4, 5] },
+          b: { direction: 'input', bits: [6, 7, 8, 9] },
+          c: { direction: 'input', bits: [10, 11, 12, 13] },
+          s: { direction: 'input', bits: [14, 15] },
+          y: { direction: 'output', bits: [16, 17, 18, 19] },
+        },
+        cells: {
+          '$pmux$1': {
+            type: '$pmux',
+            port_directions: { A: 'input', B: 'input', S: 'input', Y: 'output' },
+            connections: {
+              A: [2, 3, 4, 5],
+              B: [6, 7, 8, 9, 10, 11, 12, 13],
+              S: [14, 15],
+              Y: [16, 17, 18, 19],
+            },
+          },
+        },
+      },
+    },
+  };
+  const { spec, warnings } = fromYosys(json);
+  assert.deepEqual(warnings, []);
+  assert.deepEqual(parse(spec).errors, []);
+  const m = Object.values(spec.blocks)[0];
+  assert.equal(m.type, 'mux');
+  assert.equal(m.n, 3);
+  assert.ok(spec.nets.some((n) => n.endsWith('-> pmux.in1 : 4')));
+  assert.ok(spec.nets.some((n) => n.endsWith('-> pmux.in2 : 4')));
+  assert.ok(spec.nets.some((n) => n.endsWith('-> pmux.sel : 2')));
+  const rendered = await render(spec);
+  assert.deepEqual(rendered.errors, []);
+
+  // S.length === 16 exceeds mux n max (16) -> generic box fallback
+  const s16 = Array.from({ length: 16 }, (_, i) => 100 + i);
+  const b16 = Array.from({ length: 16 }, (_, i) => 200 + i);
+  const big = {
+    modules: {
+      big_pmux: {
+        ports: {
+          a: { direction: 'input', bits: [2] },
+          b: { direction: 'input', bits: b16 },
+          s: { direction: 'input', bits: s16 },
+          y: { direction: 'output', bits: [3] },
+        },
+        cells: {
+          '$pmux$big': {
+            type: '$pmux',
+            port_directions: { A: 'input', B: 'input', S: 'input', Y: 'output' },
+            connections: { A: [2], B: b16, S: s16, Y: [3] },
+          },
+        },
+      },
+    },
+  };
+  const { spec: bigSpec } = fromYosys(big);
+  assert.deepEqual(parse(bigSpec).errors, []);
+  assert.equal(Object.values(bigSpec.blocks)[0].type, 'box');
+});
+
+test('C-69: generic $ op fallback, width-group mismatch downgrade, and $mem -> ram', async () => {
+  const json = {
+    modules: {
+      ops: {
+        ports: {
+          a: { direction: 'input', bits: [2, 3, 4, 5, 6, 7, 8, 9] },
+          sh: { direction: 'input', bits: [10, 11, 12] },
+          clk: { direction: 'input', bits: [13] },
+          we: { direction: 'input', bits: [14] },
+          y_neg: { direction: 'output', bits: [20, 21, 22, 23, 24, 25, 26, 27] },
+          y_shl: { direction: 'output', bits: [28, 29, 30, 31, 32, 33, 34, 35] },
+          y_mem: { direction: 'output', bits: [36, 37, 38, 39, 40, 41, 42, 43] },
+        },
+        cells: {
+          u_neg: {
+            type: '$neg',
+            port_directions: { A: 'input', Y: 'output' },
+            connections: { A: [2, 3, 4, 5, 6, 7, 8, 9], Y: [20, 21, 22, 23, 24, 25, 26, 27] },
+          },
+          u_shl: {
+            type: '$shl',
+            port_directions: { A: 'input', B: 'input', Y: 'output' },
+            connections: { A: [2, 3, 4, 5, 6, 7, 8, 9], B: [10, 11, 12], Y: [28, 29, 30, 31, 32, 33, 34, 35] },
+          },
+          u_mem: {
+            type: '$mem_v2',
+            port_directions: { RD_ADDR: 'input', RD_CLK: 'input', WR_EN: 'input', RD_DATA: 'output' },
+            connections: {
+              RD_ADDR: [10, 11, 12],
+              RD_CLK: [13],
+              WR_EN: [14],
+              RD_DATA: [36, 37, 38, 39, 40, 41, 42, 43],
+            },
+          },
+        },
+      },
+    },
+  };
+  const { spec, warnings } = fromYosys(json);
+  assert.deepEqual(warnings, []);
+  assert.deepEqual(parse(spec).errors, []);
+  assert.equal(spec.blocks.u_neg.type, 'op');
+  assert.equal(spec.blocks.u_neg.label, 'neg');
+  assert.equal(spec.blocks.u_neg.ports, undefined);
+  // $shl has 8-bit A, 3-bit B -> widthGroups mismatch downgrades to op with explicit ports
+  assert.equal(spec.blocks.u_shl.type, 'op');
+  assert.deepEqual(spec.blocks.u_shl.ports, { W: ['A:8', 'B:3'], E: ['Y:8'] });
+  assert.equal(spec.blocks.u_mem.type, 'ram');
+  const rendered = await render(spec);
+  assert.deepEqual(rendered.errors, []);
+});
+
+test('C-69: multi-clock registers, internally-clocked register, inout warning, and undriven bits warning', () => {
+  const json = {
+    modules: {
+      mixed: {
+        ports: {
+          clk_a: { direction: 'input', bits: [2] },
+          clk_b: { direction: 'input', bits: [3] },
+          d: { direction: 'input', bits: [4, 5] },
+          io: { direction: 'inout', bits: [6, 7] },
+          q_a: { direction: 'output', bits: [8, 9] },
+          q_b: { direction: 'output', bits: [10, 11] },
+          q_int: { direction: 'output', bits: [12, 13] },
+          floating: { direction: 'output', bits: [99, 100] },
+        },
+        cells: {
+          inv_clk: {
+            type: '$not',
+            port_directions: { A: 'input', Y: 'output' },
+            connections: { A: [2], Y: [14] },
+          },
+          r_a: {
+            type: '$dff',
+            port_directions: { CLK: 'input', D: 'input', Q: 'output' },
+            connections: { CLK: [2], D: [4, 5], Q: [8, 9] },
+          },
+          r_b: {
+            type: '$dff',
+            port_directions: { CLK: 'input', D: 'input', Q: 'output' },
+            connections: { CLK: [3], D: [6, 7], Q: [10, 11] },
+          },
+          r_int: {
+            type: '$dff',
+            port_directions: { CLK: 'input', D: 'input', Q: 'output' },
+            connections: { CLK: [14], D: [4, 5], Q: [12, 13] },
+          },
+        },
+      },
+    },
+  };
+  const { spec, warnings } = fromYosys(json);
+  assert.deepEqual(parse(spec).errors, []);
+  assert.equal(spec.clock, undefined);
+  assert.equal(spec.blocks.r_a.clk, 'clk_a');
+  assert.equal(spec.blocks.r_b.clk, 'clk_b');
+  assert.equal(spec.blocks.r_int.clk, true);
+  assert.ok(spec.nets.includes('inv_clk.y -> r_int.clk : 1'));
+  assert.ok(warnings.some((w) => /port 'io' is inout/.test(w)));
+  assert.ok(warnings.some((w) => /floating: 2 undriven bit\(s\)/.test(w)));
+});
