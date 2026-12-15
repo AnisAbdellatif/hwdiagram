@@ -104,6 +104,7 @@ export function schema() {
           placement: { enum: LAYOUT.placement },
           spacing: { type: 'number', exclusiveMinimum: 0, maximum: 1000 },
           elk: { type: 'object', additionalProperties: { type: 'string' } },
+          hops: { type: 'boolean', description: 'datapath only: draw a hop where wires of different nets cross (API option hops overrides)' },
         },
       },
       groups: {

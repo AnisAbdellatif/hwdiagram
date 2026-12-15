@@ -105,3 +105,10 @@ test('opts.hops draws one hop per crossing of different sources; off by default 
   assert.equal((on.svg.match(/class="rtldraw-hop"/g) ?? []).length, on.metrics.edgeCrossings);
   assert.ok(on.metrics.edgeCrossings > 0);
 });
+
+test('layout.hops: true turns hops on from the spec; opts.hops still overrides (CI-30)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const ex = readFileSync(new URL('../examples/gain_control.yaml', import.meta.url), 'utf8').replace(/^layout:.*$/m, '') + '\nlayout: {hops: true}\n';
+  assert.match((await render(ex)).svg, /rtldraw-hop/);
+  assert.doesNotMatch((await render(ex, { hops: false })).svg, /rtldraw-hop/);
+});

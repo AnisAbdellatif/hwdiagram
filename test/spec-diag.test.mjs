@@ -86,3 +86,59 @@ test("config theme colours do not override the spec's own preset (C-47)", () => 
   const both = parse(`theme: {text: '#111'}\n${IO}nets: [a -> z, b -> w]`, { defaults: { theme: { preset: 'dark', box: '#eef' } } }).model.theme;
   assert.deepEqual([both.box, both.text, both.bg], ['#eef', '#111', THEMES.dark.bg]);
 });
+
+test('width conflicts through width groups are reported in any block order (review 1)', () => {
+  for (const order of [['p', 'q'], ['q', 'p']]) {
+    const blocks = Object.fromEntries(order.map((b) => [b, { type: 'not' }]));
+    const r = parse({ inputs: { a: 8 }, outputs: { z: 4 }, blocks, nets: ['a -> p.a', 'p.y -> q.a', 'q.y -> z'] });
+    assert.deepEqual(r.errors.map((e) => [e.code, e.path]), [['width-mismatch', 'nets[1]']], order.join());
+  }
+});
+
+test('a rejected n keeps its made-up ports out of inference and warnings (review 10)', () => {
+  const r = parse('inputs: {a: 8}\nblocks:\n  m: {type: mux, n: 100000000}\nnets: [a -> m.in0]');
+  assert.deepEqual(codes(r), ['bad-option']);
+  assert.deepEqual(r.model.blocks.m.widths, { in0: 8 });
+});
+
+test('a slice wider than a safe integer is rejected (review 11)', () => {
+  const r = parse('blocks:\n  a: {type: box, ports: {E: [x]}}\n  b: {type: box, ports: {W: [y]}}\nnets: ["a.x[9007199254740991:0] -> b.y"]');
+  assert.ok(codes(r).includes('bad-slice'));
+  assert.ok(!codes(parse('blocks:\n  a: {type: box, ports: {E: [x]}}\n  b: {type: box, ports: {W: [y]}}\nnets: ["a.x[9007199254740990:0] -> b.y"]')).includes('bad-slice'));
+});
+
+test('a non-string block type is an error and only reported blocks silence their nets (review 2)', () => {
+  const r = parse({ types: { t: { extends: 'box' } }, inputs: { a: 1 }, outputs: { z: 1 }, blocks: { b: { type: ['t'] } }, nets: ['a -> b.a', 'b.y -> z'] });
+  assert.deepEqual(r.errors.map((e) => [e.code, e.path]), [['block-type', 'blocks.b.type']]);
+});
+
+test('type port lists are checked on the type, with the config file; instances only for what they change (review 4)', () => {
+  const r = parse('types:\n  t: {extends: box, ports: {W: [a]}, clocks: [b], nc: [a]}\ninputs: {i: 1}\nnets: []');
+  assert.deepEqual(r.errors.map((e) => [e.code, e.path]), [['unknown-port', 'types.t.clocks[0]']]);
+  const c = parse('blocks:\n  b: {type: t}', { defaults: { types: { t: { extends: 'box', ports: { W: ['a'] }, invert: ['x'] } } }, defaultsFile: 'cfg.yaml' });
+  assert.deepEqual(c.errors.map((e) => [e.code, e.path, e.file]), [['unknown-port', 'types.t.invert[0]', 'cfg.yaml']]);
+  const o = parse('types:\n  t: {extends: box, ports: {W: [a, rst_n]}, invert: [rst_n]}\nblocks:\n  b: {type: t, ports: {W: [a]}}');
+  assert.deepEqual(o.errors.map((e) => [e.code, e.path]), [['unknown-port', 'blocks.b.ports']]);
+  const m = parse('types:\n  t: {extends: mux, invert: [in3]}\nblocks:\n  b: {type: t, n: 2}');
+  assert.deepEqual(m.errors.map((e) => [e.code, e.path]), [['unknown-port', 'types.t.invert[0]']]);   // default mux has 2 inputs
+});
+
+test('config type errors are reported once, not again per module (review 5)', () => {
+  const mod = { inputs: { a: 1 }, outputs: { y: 1 }, nets: ['a -> y'] };
+  const r = parse({ modules: { A: mod, B: mod }, inputs: { a: 1 }, outputs: { z: 1 }, blocks: { u: { type: 'A' } }, nets: ['a -> u.a', 'u.y -> z'] },
+    { defaults: { types: { Broken: { extends: 'missing' } } }, defaultsFile: 'cfg.yaml' });
+  assert.deepEqual(r.errors.map((e) => [e.code, e.path, e.file]), [['bad-type-def', 'types.Broken.extends', 'cfg.yaml']]);
+});
+
+test('a config theme key the spec overrides is not validated; an inherited one is (review 8)', () => {
+  const spec = "theme: {box: red}\ninputs: {a: 8, b: 8}\noutputs: {z: 8, w: 8}\nnets: [a -> z, b -> w]";
+  assert.deepEqual(parse(spec, { defaults: { theme: { box: 'bad<' } } }).errors, []);
+  assert.deepEqual(parse(spec, { defaults: { theme: { reg: 'bad<' } } }).errors.map((e) => [e.code, e.path, e.line]), [['bad-theme', 'theme.reg', null]]);
+});
+
+test('multi-driver: gaps around existing slices still count; three-way overlap names the first driver (review 6)', () => {
+  const m = (nets) => parse(`${IO}nets: [${nets}]`).errors.filter((e) => e.code === 'multi-driver').map((e) => e.driver);
+  assert.deepEqual(m('"a[2] -> z[2]", "a[5] -> z[5]", "b[7:0] -> z[7:0]", "b[3] -> z[3]"'), ['a[2]', 'b[7:0]']);
+  assert.deepEqual(m('"a[2] -> z[2]", "b[1:0] -> z[1:0]", "b[3] -> z[3]"'), []);
+  assert.deepEqual(m('"a[3:0] -> z[3:0]", "b[5:4] -> z[5:4]", "b[4:3] -> z[4:3]"'), ['a[3:0]']);
+});

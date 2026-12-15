@@ -12,8 +12,24 @@ export { MODES, STATE_SHAPES, LAYOUT } from './grammar.mjs';
 export const COMPACT_MAX_NODES = 60;
 const nl = (s) => s.replace(/\\n/g, '\n');   // a literal backslash-n in a label is a line break too
 const okDash = (v) => (typeof v === 'number' ? v > 0 && Number.isFinite(v) : /^\d+(\.\d+)?([ ,]+\d+(\.\d+)?)*$/.test(String(v)));
-// CSS colour syntax only: hex, a named colour, or a colour function (no url() paints, quotes or markup)
-const okColour = (v) => typeof v === 'string' && /^\s*(?:#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})|[a-z]+|(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\([\w\s.,%/+-]*\))\s*$/i.test(v);
+// CSS colour syntax only: hex, a CSS named colour, or a colour function of 3-4 numeric arguments (no url() paints or markup)
+const NAMED = new Set(('aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue '
+  + 'chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki '
+  + 'darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise '
+  + 'darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod '
+  + 'gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral '
+  + 'lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey '
+  + 'lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen '
+  + 'mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive '
+  + 'olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple '
+  + 'rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow '
+  + 'springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen transparent currentcolor none').split(' '));
+const CSS_ARG = /^(?:[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:%|deg|grad|rad|turn)?|none)$/;
+const okColour = (v) => {
+  if (typeof v !== 'string') return false;
+  const s = v.trim().toLowerCase(), fn = /^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(([^()]*)\)$/.exec(s), args = fn?.[1].split(/[\s,/]+/).filter(Boolean);
+  return /^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/.test(s) || NAMED.has(s) || (!!args && args.length >= 3 && args.length <= 4 && args.every((a) => CSS_ARG.test(a)));
+};
 const COLOUR = "a CSS colour like '#dbe9f7', 'red' or 'rgb(20, 40, 60)'";
 const THEME_RANGE = { fontSize: [6, 72], wire: [0, 20], bus: [0, 20] };   // [min, max]; 0 means 'positive'
 const MAX_SIZE = 4000;
@@ -28,6 +44,7 @@ const iface = (m) => {
   const W = side(m.inputs), E = side(m.outputs), name = (p) => p.split(':')[0];
   return { ports: { W, E }, dirs: Object.fromEntries([...W.map((p) => [name(p), 'in']), ...E.map((p) => [name(p), 'out'])]) };
 };
+const okParts = (v) => { const ws = Array.isArray(v) ? v : isObj(v) ? Object.values(v) : []; return ws.length > 0 && ws.length <= 64 && ws.every(okWidth) && !(isObj(v) && Object.keys(v).some(badName)); };
 const LAYER_MSG = `layer must be first, last or a stage index 0..${MAX_LAYER}`;
 
 
@@ -40,7 +57,8 @@ export function parse(input, opts) {
   catch (e) { return { model: null, errors: [diag('internal', `rtldraw could not process this spec: ${e?.message ?? e}`)], warnings: [] }; }
 }
 
-function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _skip } = {}) {
+function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _skip, _nested } = {}) {
+  const nested = !!(_nested || _skip);   // a per-module validation inside an outer parse (internal)
   const diags = [];
   let doc = null, lc, root = input;
   if (typeof input === 'string') {
@@ -78,13 +96,16 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
   };
   const fail = () => ({ model: null, errors: diags.filter((d) => d.severity === 'error'), warnings: [] });
 
-  const scan = (v, path, seen) => {   // every user string may reach the SVG
-    if (typeof v === 'string') { if (XML_BAD.test(v)) err('bad-char', `${fmt(path) || 'spec'}: control characters are not allowed (the SVG would not load)`, path); return; }
+  const scan = (v, path, seen, E) => {   // every user string may reach the SVG
+    if (typeof v === 'string') { if (XML_BAD.test(v)) E('bad-char', `${fmt(path) || 'spec'}: control characters are not allowed (the SVG would not load)`, path); return; }
     if (v === null || typeof v !== 'object' || seen.has(v)) return;
     seen.add(v);
-    for (const [k, x] of Object.entries(v)) scan(x, [...path, Array.isArray(v) ? Number(k) : k], seen);
+    for (const [k, x] of Object.entries(v)) scan(x, [...path, Array.isArray(v) ? Number(k) : k], seen, E);
   };
-  if (!_skip) scan(root, [], new Set());   // a nested module validation sees text the top-level parse already scanned
+  if (!nested) {   // a nested module validation sees text the top-level parse already scanned
+    scan(root, [], new Set(), err);
+    scan({ types: defaults.types, theme: defaults.theme }, [], new Set(), cfgErr);
+  }
   if (!isObj(root)) { err('bad-structure', 'the spec must be a mapping with inputs/outputs/blocks/nets or states/transitions', []); return fail(); }
   for (const k of Object.keys(root)) if (!TOP_KEYS.includes(k)) warn('unknown-key', `unknown top-level key '${k}'`, [k], { valid: TOP_KEYS, suggestion: closest(k, TOP_KEYS) });
   const section = (name, isType, what, dflt) => {
@@ -119,7 +140,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
   }
   let theme = {};
   for (const [T, E, W] of own !== undefined ? [[specT, err, warn]] : [[cfgT, cfgErr, cfgWarn], [specT, err, warn]]) for (const [k, v] of Object.entries(T)) {
-    if (k === 'preset') continue;
+    if (k === 'preset' || (T === cfgT && Object.hasOwn(specT, k))) continue;   // a config key the spec overrides is never used
     const tp = ['theme', k], d = Object.hasOwn(DEFAULT_THEME, k) ? DEFAULT_THEME[k] : undefined;
     if (d === undefined) { W('unknown-key', `unknown theme key '${k}'`, tp, { valid: ['preset', ...THEME_KEYS], suggestion: closest(k, ['preset', ...THEME_KEYS]) }); continue; }
     theme[k] = v;
@@ -136,7 +157,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
   const parseStyle = (str, who, path) => {
     let style = null;
     const line = String(str).replace(/\s*\{([^{}]*)\}\s*$/, (all, body, off, whole) => {
-      const items = body.split(',').map((x) => x.trim()).filter(Boolean);
+      const items = body.split(/,(?![^()]*\))/).map((x) => x.trim()).filter(Boolean);   // commas inside rgb(...) stay
       // after a ': label', braces without any style word are label text (a Verilog concatenation like {hdr, data})
       if (whole.slice(0, off).replace(/\[[^\]]*\]/g, '').includes(':') && !items.some((it) => STYLE_WORDS.includes(it) || /^colou?r\s*=/.test(it))) return all;
       style = {};
@@ -167,6 +188,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
         }
       }
     }
+    if (mode === 'fsm' && (lay.engine ?? 'dot') === 'dot') for (const k of ['placement', 'elk']) if (lay[k] !== undefined) warn('ignored-option', `layout.${k} only applies to the elk engine; this state machine is laid out by dot (set layout.engine: elk to use it)`, ['layout', k]);
     if (out.placement === 'compact' && nodeCount > COMPACT_MAX_NODES) {
       warn('slow-layout', `layout.placement 'compact' is slow above ${COMPACT_MAX_NODES} nodes (this diagram has ${nodeCount}); using 'straight'`, ['layout', 'placement'], { suggestion: 'straight' });
       out.placement = 'straight';
@@ -297,8 +319,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
       else if (kind === 'reset') { if (!(typeof v === 'boolean' || v === 'async' || v === 'sync')) err('bad-option', `${who}: ${k} must be true, false, async or sync`, kp, { valid: [true, false, 'async', 'sync'] }); }
       else if (kind === 'value') { if (!(typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v)))) err('bad-option', `${who}: ${k} must be a number or a string`, kp); }
       else if (kind === 'parts') {
-        const ws = Array.isArray(v) ? v : isObj(v) ? Object.values(v) : [];
-        if (!ws.length || ws.length > 64 || !ws.every(okWidth) || (isObj(v) && Object.keys(v).some(badName))) err('bad-option', `${who}: ${k} must be a list of widths like [8, 8] or a mapping like {hi: 8, lo: 8}`, kp);
+        if (!okParts(v)) err('bad-option', `${who}: ${k} must be a list of widths like [8, 8] or a mapping like {hi: 8, lo: 8}`, kp);
         else if (isObj(v) && Object.hasOwn(v, BUS[base])) err('bad-option', `${who}: part name '${BUS[base]}' clashes with the ${base} bus port '${BUS[base]}'; rename that part`, [...kp, BUS[base]]);
       }
       else if (kind === 'list') { if (!Array.isArray(v)) err('bad-option', `${who}: ${k} must be a list`, kp); }
@@ -335,25 +356,38 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
     }
     return { ports, seen, widths };
   };
-  const utypes = Object.create(null);   // name -> { base, def }
+  const typePorts = (base, def) => {   // a type's port names; clocked bases count their clk port
+    const ent = REGISTRY[base], n = Number.isInteger(def.n) && def.n >= 1 && def.n <= 16 ? def.n : undefined;
+    if ((def.n !== undefined && n === undefined) || (def.parts !== undefined && !okParts(def.parts))) return null;
+    return parsePorts(def.ports !== undefined ? def.ports : ent.ports({ ...def, n, clk: 'clk' in ent.options }), [], '', noop).seen;
+  };
+  const utypes = Object.create(null);   // name -> { base, def, ports }
   const err0 = err, warn0 = warn;
   const names = [...TYPES, ...Object.keys(tdefs)], typeSet = new Set(names);
   const res = new Map();   // type name -> { base, def }, filled for a whole extends chain at once
+  const failed = new Map();   // type name -> cycle text (a member of a reported cycle) or '' (broken further up)
   for (const [tn, d] of Object.entries(tdefs)) {
     const tp = ['types', tn];
-    const [err, warn] = Object.hasOwn(specTypes, tn) ? [err0, warn0] : [cfgErr, cfgWarn];
+    // inherited defaults are reported by the outer parse (config) or the top-level spec, never again per module
+    const [err, warn] = Object.hasOwn(specTypes, tn) ? [err0, warn0] : nested ? [noop, noop] : [cfgErr, cfgWarn];
     if (Object.hasOwn(REGISTRY, tn)) { err('bad-type-def', `types.${tn}: '${tn}' is a built-in type and cannot be redefined`, tp); continue; }
     if (badName(tn)) err('bad-name', `'${tn}' is not a valid type name (${BAD_NAME_HINT})`, tp);
     if (!isObj(d)) { err('bad-type-def', `types.${tn} must be a mapping like {extends: box, shape: rounded}`, tp); continue; }
     const ext = d.extends ?? 'box';
     if (typeof ext !== 'string' || !typeSet.has(ext)) { err('bad-type-def', `types.${tn}: unknown extends ${JSON.stringify(ext)}`, [...tp, 'extends'], hint(ext, names)); continue; }
+    if (failed.has(tn)) { if (failed.get(tn)) err('bad-type-def', `types.${tn}: extends cycle ${failed.get(tn)}`, [...tp, 'extends']); continue; }
     if (!res.has(tn)) {
-      const chain = [tn];
+      const chain = [tn], pos = new Map([[tn, 0]]);
       let cur = ext;
       for (; !Object.hasOwn(REGISTRY, cur) && !res.has(cur); cur = tdefs[cur].extends ?? 'box') {
-        if (chain.includes(cur)) { err('bad-type-def', `types.${tn}: extends cycle ${[...chain, cur].join(' -> ')}`, [...tp, 'extends']); chain.length = 0; break; }
-        if (!isObj(tdefs[cur]) || !typeSet.has(tdefs[cur].extends ?? 'box')) { chain.length = 0; break; }   // reported on that type
-        chain.push(cur);
+        if (pos.has(cur)) {   // every cycle member reports it once; types leading into the cycle stay quiet
+          const cyc = chain.slice(pos.get(cur)), txt = cyc.length > 6 ? `${cyc.slice(0, 6).join(' -> ')} -> ... (${cyc.length} types)` : [...cyc, cur].join(' -> ');
+          for (const c of chain) failed.set(c, cyc.includes(c) ? txt : '');
+          if (cur === tn) err('bad-type-def', `types.${tn}: extends cycle ${txt}`, [...tp, 'extends']);
+          chain.length = 0; break;
+        }
+        if (failed.has(cur) || !isObj(tdefs[cur]) || !typeSet.has(tdefs[cur].extends ?? 'box')) { for (const c of chain) failed.set(c, ''); chain.length = 0; break; }   // reported on that type
+        pos.set(cur, chain.length); chain.push(cur);
       }
       if (!chain.length) continue;
       const up = res.get(cur) ?? { base: cur, def: {} };
@@ -363,7 +397,13 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
     const { base, def } = res.get(tn);
     checkFields(d, base, tp, `type '${tn}'`, ['extends'], err, warn);
     if (d.ports !== undefined) parsePorts(d.ports, [...tp, 'ports'], `type '${tn}'`, err);
-    utypes[tn] = { base, def };
+    const tports = typePorts(base, def);   // null when the type's own shape options are invalid
+    if (tports) for (const k of PORT_LIST_KEYS) (Array.isArray(def[k]) ? def[k] : []).forEach((p, j) => {
+      if (typeof p !== 'string' || tports.has(p)) return;
+      if (Object.hasOwn(d, k)) err('unknown-port', `type '${tn}': ${k} names no port '${p}'`, [...tp, k, j], hint(p, [...tports]));
+      else if (Object.hasOwn(d, 'ports')) err('unknown-port', `type '${tn}': inherited ${k} names port '${p}', which these ports no longer have`, [...tp, 'ports']);
+    });
+    utypes[tn] = { base, def, ports: tports };
   }
   // module interface summaries are shared by the nested per-module validations of one top-level parse (they share _skip)
   const ifaces = _skip ? IFACES.get(_skip) ?? IFACES.set(_skip, new Map()).get(_skip) : new Map();
@@ -406,22 +446,26 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
     else if (ios[clockName].dir !== 'in' || ios[clockName].width !== 1) err('bad-clock', `clock '${clockName}' must be a 1-bit input`, ['clock']);
   }
 
-  const blocks = Object.create(null), dirs = new Map();   // dirs: block -> Map(port -> 'in'|'out'), only for built-in default ports
+  const blocks = Object.create(null), dirs = new Map(), badShape = new Set(), failedBlocks = new Set();   // failedBlocks: reported, so nets to them stay quiet   // dirs: block -> Map(port -> 'in'|'out'), only for built-in default ports
   for (const [name, b0] of Object.entries(bdefs)) {
     const bp = ['blocks', name];
     if (badName(name)) err('bad-name', `'${name}' is not a valid block name (${BAD_NAME_HINT})`, bp);
     if (ios[name]) err('duplicate', `block '${name}' has the same name as an input/output`, bp);
-    if (!isObj(b0)) { err('bad-structure', `block '${name}' must be a mapping with at least 'type'`, bp); continue; }
-    const ut = typeof b0.type === 'string' ? utypes[b0.type] : undefined, base = ut ? ut.base : b0.type;
-    if (!Object.hasOwn(REGISTRY, base ?? '')) {
-      if (!Object.hasOwn(tdefs, b0.type ?? '')) err('block-type', `block '${name}': unknown type '${b0.type}'`, [...bp, 'type'], hint(b0.type, allTypes));
-      continue;   // a broken user type is reported on its definition
+    if (!isObj(b0)) { err('bad-structure', `block '${name}' must be a mapping with at least 'type'`, bp); failedBlocks.add(name); continue; }
+    if (typeof b0.type !== 'string') { err('block-type', `block '${name}': type must be a type name like reg or mux, got ${JSON.stringify(b0.type ?? null)}`, [...bp, 'type'], { valid: allTypes.length <= MAX_VALID ? allTypes : undefined }); failedBlocks.add(name); continue; }
+    const ut = utypes[b0.type], base = ut ? ut.base : b0.type;
+    if (!Object.hasOwn(REGISTRY, base)) {
+      if (!Object.hasOwn(tdefs, b0.type)) err('block-type', `block '${name}': unknown type '${b0.type}'`, [...bp, 'type'], hint(b0.type, allTypes));
+      failedBlocks.add(name);   // a broken user type is reported on its definition
+      continue;
     }
     checkFields(b0, base, bp, `block '${name}'`, ut?.module ? ['expand'] : []);
     if (ut?.module && b0.expand !== undefined && typeof b0.expand !== 'boolean') err('bad-option', `block '${name}': expand must be true or false`, [...bp, 'expand']);
     const ent = REGISTRY[base], b = { ...ut?.def, ...b0, type: base, ...(ut && { utype: b0.type }) };
     const n = Number.isInteger(b.n) && b.n >= 1 && b.n <= 16 ? b.n : undefined;
-    if (n === undefined) delete b.n;   // a rejected n never reaches the registry callbacks (it sizes port lists)
+    // a rejected n or parts never sizes port lists, and the made-up ports stay out of width inference and port warnings
+    if ((b.n !== undefined && n === undefined) || (b.parts !== undefined && !okParts(b.parts))) badShape.add(name);
+    if (n === undefined) delete b.n;
     const clk = 'clk' in ent.options && (clock === 'implicit' ? false : clockName ? b.clk !== false : !!b.clk);
     const custom = b.ports !== undefined, args = { ...b, n, clk };
     let raw = custom ? b.ports : ent.ports(args);
@@ -434,7 +478,11 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
     const plist0 = [...seen];
     for (const k of PORT_LIST_KEYS) {   // lists of this block's port names; registry clocks (e.g. dcfifo wclk/rclk) count as clocks
       const user = Array.isArray(b[k]) ? b[k].filter((x) => typeof x === 'string') : [];
-      user.forEach((p, j) => { if (!seen.has(p)) err('unknown-port', `block '${name}': ${k} names no port '${p}'${Object.hasOwn(b0, k) ? '' : ` (from type '${b0.type}')`}`, Object.hasOwn(b0, k) ? [...bp, k, j] : [...bp, 'type'], hint(p, plist0)); });
+      user.forEach((p, j) => {   // a type's own list was checked on the type; here only what this block changes
+        if (seen.has(p)) return;
+        if (Object.hasOwn(b0, k)) err('unknown-port', `block '${name}': ${k} names no port '${p}'`, [...bp, k, j], hint(p, plist0));
+        else if (ut?.ports?.has(p)) err('unknown-port', `block '${name}': ${k} from type '${b0.type}' names port '${p}', which this block's ports or options remove`, [...bp, Object.hasOwn(b0, 'ports') ? 'ports' : 'type']);
+      });
       const list = [...new Set([...(k === 'clocks' ? ent.clocks ?? [] : []), ...user])].filter((p) => seen.has(p));
       if (list.length) b[k] = list; else delete b[k];
     }
@@ -486,6 +534,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
       const hi = Number(sm[2]), lo = Number(sm[3] ?? sm[2]);
       if (!Number.isSafeInteger(hi)) { e('bad-slice', `${n.who}: slice index in '${ref}' is too large`, n.path); return false; }
       if (lo > hi) { e('bad-slice', `${n.who}: slice '${ref}' must be [hi:lo] with hi >= lo`, n.path); return false; }
+      if (!okWidth(hi - lo + 1)) { e('bad-slice', `${n.who}: slice '${ref}' is too wide`, n.path); return false; }
       ref = sm[1];
       n[role === 'from' ? 'fs' : 'ts'] = { hi, lo, text: sm[3] === undefined ? `[${hi}]` : `[${hi}:${lo}]` };
     } else if (/[[\]]/.test(ref)) { e('bad-slice', `${n.who}: '${ref}' has a malformed slice; use name[7:0] or name[3]`, n.path); return false; }
@@ -501,7 +550,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
       return true;
     }
     if (!blocks[bn]) {   // a block whose definition failed was already reported there
-      if (report && !Object.hasOwn(bdefs, bn)) err('unknown-block', `${n.who}: no block '${bn}'`, n.path, hint(bn, blockNames));
+      if (report && !failedBlocks.has(bn)) err('unknown-block', `${n.who}: no block '${bn}'`, n.path, hint(bn, blockNames));
       return false;
     }
     if (!pset.get(bn).has(pn)) { if (report) err('unknown-port', `${n.who}: block '${bn}' has no port '${pn}'`, n.path, hint(pn, plist.get(bn))); return false; }
@@ -515,10 +564,16 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
     l.tos.forEach((to, k) => {
       const n = { from: l.from, to, width: l.width, label: l.label, index: l.index, who: l.who, path: l.path, line: l };
       const a = resolve(l.from, 'from', n, k === 0), b = resolve(to, 'to', n, true);
-      if (b) {   // driven bit ranges per target; a whole-bus target covers every bit
-        const lo = n.ts?.lo ?? 0, hi = n.ts?.hi ?? Infinity, prev = driven.get(n.to) ?? [], hit = prev.find((d) => d.lo <= hi && lo <= d.hi);
-        if (hit) err('multi-driver', `${n.who}: '${to}' is already driven by '${hit.by}' (${hit.who})`, n.path, { driver: hit.by });
-        driven.set(n.to, [...prev, { lo, hi, by: l.from, who: l.who }]);
+      if (b) {   // driven bit ranges per target, kept sorted and disjoint; a whole-bus target covers every bit
+        const lo = n.ts?.lo ?? 0, hi = n.ts?.hi ?? Infinity, segs = driven.get(n.to) ?? driven.set(n.to, []).get(n.to);
+        let i = 0, j = segs.length;
+        while (i < j) { const m = (i + j) >> 1; if (segs[m].hi < lo) i = m + 1; else j = m; }   // first segment ending at or after lo
+        const gaps = [], me = { by: l.from, who: l.who };
+        let cur = lo, k = i;
+        for (; k < segs.length && segs[k].lo <= hi; k++) { if (segs[k].lo > cur) gaps.push({ ...me, lo: cur, hi: segs[k].lo - 1 }); cur = segs[k].hi + 1; }
+        if (k > i) err('multi-driver', `${n.who}: '${to}' is already driven by '${segs[i].by}' (${segs[i].who})`, n.path, { driver: segs[i].by });
+        if (cur <= hi) gaps.push({ ...me, lo: cur, hi });
+        segs.splice(i, k - i, ...[...gaps, ...segs.slice(i, k)].sort((p, q) => p.lo - q.lo));
       }
       n.ok = a && b;
       nets.push(n);
@@ -532,7 +587,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
   const ok = nets.filter((n) => n.ok), sw = (n, r) => { const sl = n[r === 'from' ? 'fs' : 'ts']; return sl ? sl.hi - sl.lo + 1 : pw.get(n[r]); };
   // worklist: a ref that gets a width re-queues only the nets and width groups touching it; nets settle before groups
   const wgroups = [], netsAt = new Map(), groupsAt = new Map(), at = (m, r, x) => { const l = m.get(r); if (l) l.push(x); else m.set(r, [x]); };
-  for (const b of Object.values(blocks)) for (const g of REGISTRY[b.type].widthGroups?.(b) ?? []) wgroups.push(g.filter((p) => pset.get(b.name).has(p)).map((p) => `${b.name}.${p}`));
+  for (const b of Object.values(blocks)) if (!badShape.has(b.name)) for (const g of REGISTRY[b.type].widthGroups?.(b) ?? []) wgroups.push(g.filter((p) => pset.get(b.name).has(p)).map((p) => `${b.name}.${p}`));
   for (const n of ok) { at(netsAt, n.from, n); at(netsAt, n.to, n); }
   for (const g of wgroups) for (const r of g) at(groupsAt, r, g);
   const nq = [...ok], gq = [...wgroups];
@@ -547,7 +602,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
       const n = nq[ni++], k = n.width ?? sw(n, 'from') ?? sw(n, 'to');
       if (!n.fs) fill(n.from, k);
       if (!n.ts) fill(n.to, k);
-    } else {
+    } else for (const end = gq.length; gi < end;) {   // one batch: groups see each other's fills only through nets, next round
       const g = gq[gi++], k = g.map((r) => pw.get(r)).find((w) => w != null);
       for (const r of g) fill(r, k);
     }
@@ -555,6 +610,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
   const reported = new Set();
   // plain boxes without declared widths are architecture sketches: an unknown width there is not worth a warning
   const boxy = (r) => { const i = r.indexOf('.'); return i > 0 && blocks[r.slice(0, i)]?.type === 'box'; };
+  const shapeless = (r) => { const i = r.indexOf('.'); return i > 0 && badShape.has(r.slice(0, i)); };
   for (const n of nets) {
     const f = n.ok ? sw(n, 'from') : null, t = n.ok ? sw(n, 'to') : null, x = n.width, ft = n.line.from, tt = n.to + (n.ts?.text ?? '');
     for (const [r, sl, txt] of [[n.from, n.fs, ft], [n.to, n.ts, tt]]) {
@@ -567,7 +623,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
     n.width = x ?? f ?? t;
     if (n.width == null) {
       n.width = 1;
-      if (n.ok && !reported.has(n.line) && !(boxy(n.from) && boxy(n.to))) { reported.add(n.line); warn('width-unknown', `${n.who}: no width is known for '${ft}' -> '${tt}'; assuming 1 (add ': width' or a port width like 'name:8')`, n.path); }
+      if (n.ok && !reported.has(n.line) && !(boxy(n.from) && boxy(n.to)) && !shapeless(n.from) && !shapeless(n.to)) { reported.add(n.line); warn('width-unknown', `${n.who}: no width is known for '${ft}' -> '${tt}'; assuming 1 (add ': width' or a port width like 'name:8')`, n.path); }
     }
   }
   const pn = (r) => r.split('.').at(-1);
@@ -579,7 +635,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
   });
   for (const b of Object.values(blocks)) b.widths = Object.fromEntries(Object.values(b.ports).flat().filter((p) => pw.has(`${b.name}.${p}`)).map((p) => [p, pw.get(`${b.name}.${p}`)]));
   for (const [name, io] of Object.entries(ios)) if (!used.has(name)) warn('unused-io', `${io.dir}put '${name}' is not connected to any net`, [io.dir === 'in' ? 'inputs' : 'outputs', name]);
-  for (const b of Object.values(blocks)) for (const [side, list] of Object.entries(b.ports)) for (const p of list) {
+  for (const b of Object.values(blocks)) if (!badShape.has(b.name)) for (const [side, list] of Object.entries(b.ports)) for (const p of list) {
     if (!used.has(`${b.name}.${p}`) && !b.nc?.includes(p)) warn('unconnected-port', `block '${b.name}': port '${p}' is not connected to any net`, ['blocks', b.name, 'ports', side]);
   }
   const layoutOut = parseLayout(Object.keys(ios).length + Object.keys(blocks).length);
