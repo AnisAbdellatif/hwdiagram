@@ -434,3 +434,11 @@ test('H6: a free node between a later and an earlier stage joins the later one i
     assert.equal(g.edges.find((e) => e.sources[0].startsWith('c')).targets[0][0], 'd', 'c -> d keeps its direction');
   }
 });
+
+test('M2/#5: stages ELK folds back inside a group and mixed first/last groups are reported, not silent', async () => {
+  const g = await lay({ blocks: { a: reg(4), b: reg(3), c: reg(2), d: reg(1), e: reg(0) }, groups: { g: { members: ['a', 'b', 'c', 'd', 'e'] } }, nets: ['a.q -> b.d', 'b.q -> c.d', 'c.q -> d.d', 'd.q -> e.d'] });
+  assert.match(g.warnings.map((w) => w.message).join(), /layer \d is not laid out after the earlier stages/);
+  const m = await lay({ blocks: { a: reg('first'), b: reg(), c: reg('last'), d: reg() }, groups: { g: { members: ['a', 'b', 'c'] } }, nets: ['a.q -> b.d', 'b.q -> c.d', 'c.q -> d.d'] });
+  assert.match(m.warnings[0].message, /group 'g' holds first and last members/);
+  for (const spec of [CHAIN, { ...CHAIN, blocks: { r1: reg(0), r2: reg(1) } }]) assert.deepEqual((await lay(spec)).warnings, []);
+});

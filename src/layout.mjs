@@ -112,6 +112,18 @@ export async function layout(model) {
   }
   const place = (node) => (groupNodes.get(parent[node.id])?.children ?? rootChildren).push(node);
   const want = new Map();   // node id -> explicit layer (own or a group's), settled against the edges by graphOpts
+  const warnings = [], warn = (message) => warnings.push(relaxed(message));
+  // stages ELK didn't keep in order (middle stages inside a group, see graphOpts) are reported, not silently lost
+  const checkStages = (out) => {
+    const at = (n) => ({ RIGHT: 1, DOWN: 1, LEFT: -1, UP: -1 })[dir] * (dir === 'RIGHT' || dir === 'LEFT' ? n.x + n.width / 2 : n.y + n.height / 2);
+    const by = new Map();
+    for (const n of out.children) { const l = want.get(n.id); if (typeof l === 'number') (by.get(l) ?? by.set(l, []).get(l)).push(at(n)); }
+    let before = -Infinity;
+    for (const l of [...by.keys()].sort((a, b) => a - b)) {
+      if (Math.min(...by.get(l)) <= before + 0.5) return warn(`layer ${l} is not laid out after the earlier stages: ELK could not keep them all in order here`);
+      before = Math.max(before, ...by.get(l));
+    }
+  };
   const constrain = (node, l) => { if (l != null) want.set(node.id, l); };
   // ELK scopes layer constraints to the enclosing graph: each node and group is constrained among its siblings
   const graphOpts = (edges, nodeOf) => {
@@ -122,10 +134,13 @@ export async function layout(model) {
     const lifts = new Map();
     for (const [id, l] of want) for (let p = parent[id]; p; p = parent[p]) (lifts.get(p) ?? lifts.set(p, []).get(p)).push(l);
     for (const [g, ls] of lifts) {
-      if (groupNodes.has(g)) cons.set(g, ls.includes('first') ? 'first' : ls.includes('last') ? 'last' : ls.reduce((a, b) => Math.min(a, b)));
+      if (!groupNodes.has(g)) continue;
+      cons.set(g, ls.includes('first') ? 'first' : ls.includes('last') ? 'last' : ls.reduce((a, b) => Math.min(a, b)));
+      if (ls.includes('first') && ls.includes('last')) warn(`group '${g}' holds first and last members: it is pinned first, its last members are last only inside it`);
     }
     // under INCLUDE_CHILDREN ELK ignores partitions inside groups: there the earliest stage is pinned first, the latest last.
-    // shortcut: stages in between are ordered only by reversing edges, which blocks undo (port sides fix wire direction)
+    // shortcut: stages in between are ordered only by reversing edges, which blocks undo (port sides fix wire direction),
+    // so a long stage chain inside a group can fold back (checkStages warns); needs ranking leaves before boxing groups
     const ints = new Map([...cons].filter(([, l]) => typeof l === 'number')), span = new Map();
     for (const [id, l] of ints) {
       const s = parent[id] && (span.get(parent[id]) ?? span.set(parent[id], [l, l]).get(parent[id]));
@@ -214,8 +229,9 @@ export async function layout(model) {
         ...partOpts, ...lay.elk,
       },
     };
-    const warnings = [], out = flatten(await elkLayout(graph, byId, warnings), byId, trMap, 'transition');
+    const out = flatten(await elkLayout(graph, byId, warnings), byId, trMap, 'transition');
     unreverse(out.edges, src);
+    checkStages(out);
     out.warnings = warnings;
     const byState = new Map(out.children.map((c) => [c.id, c]));
     const loopCount = new Map();
@@ -303,8 +319,9 @@ export async function layout(model) {
       ...partOpts, ...lay.elk,
     },
   };
-  const warnings = [], out = flatten(await elkLayout(graph, byId, warnings), byId, nets, 'net', info);
+  const out = flatten(await elkLayout(graph, byId, warnings), byId, nets, 'net', info);
   unreverse(out.edges, src);
+  checkStages(out);
   out.warnings = warnings;
   if (halves.size) {
     const byEdge = new Map(out.edges.map((e) => [e.id, e]));
@@ -354,9 +371,10 @@ function unreverse(edges, src) {
 // partitioned graph...). Relax one thing per retry, most specific first, and say what was dropped: a valid spec always
 // lays out, in at most 5 ELK calls.
 const PIN = 'elk.layered.layering.layerConstraint', PART = 'elk.partitioning.partition', ORDER = 'elk.layered.considerModelOrder.strategy';
+const relaxed = (message) => ({ code: 'layout-relaxed', severity: 'warning', message, path: 'layout', line: null, col: null });
 export async function elkLayout(graph, byId, warnings = []) {
   const nodes = () => [...byId.values(), graph];
-  const warn = (message) => warnings.push({ code: 'layout-relaxed', severity: 'warning', message, path: 'layout', line: null, col: null });
+  const warn = (message) => warnings.push(relaxed(message));
   for (let named = true; ;) {
     try { return await elk.layout(graph); } catch (err) {
       const msg = String(err?.message ?? err);
