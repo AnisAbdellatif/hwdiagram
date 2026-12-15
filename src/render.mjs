@@ -148,11 +148,19 @@ export function renderSvg(g, model, info = {}, opts = {}) {
       const { pt } = tap, nx = p[Math.min(tap.i + 1, p.length - 1)], hz = Math.abs(nx.y - pt.y) < 0.5;
       const sx = Math.sign(nx.x - pt.x) || 1, down = nx.y > pt.y, off = role === 'to' && !tap.d ? 10 : 4;   // clear the arrowhead
       // a vertical branch is labelled beside it, clear of the junction and on the side the shared trunk doesn't come from
-      const from = tap.i > 0 && pk(p[tap.i]) === pk(pt) ? p[tap.i - 1] : p[tap.i], left = !hz && from.x > pt.x + 0.5;
-      const a = (hz && sx < 0) || left ? 'end' : 'start', w = measure(sl, f.mux);
-      const x = hz ? pt.x + sx * off : pt.x + (left ? -5 : 5);
+      const from = tap.i > 0 && pk(p[tap.i]) === pk(pt) ? p[tap.i - 1] : p[tap.i], w = measure(sl, f.mux);
       const dist = Math.max(off + f.mux * 0.65, Math.min(len1(pt, nx) / 2, 2 * f.mux + 8));
-      let y = hz ? pt.y - 5 : pt.y + (down ? dist : -dist) + f.mux * 0.35;
+      let y = hz ? pt.y - 5 : pt.y + (down ? dist : -dist) + f.mux * 0.35, left = !hz && from.x > pt.x + 0.5;
+      // ...unless an unrelated wire runs through it: a branch label takes the other side, a run label slides along its run
+      const hits = (x0) => allSegs.filter((o) => overlaps(o, { x0, x1: x0 + w, y0: y - f.mux, y1: y + f.mux * 0.3 }));
+      if (!hz && hits(left ? pt.x - 5 - w : pt.x + 5).length && !hits(left ? pt.x + 5 : pt.x - 5 - w).length) left = !left;
+      const a = (hz && sx < 0) || left ? 'end' : 'start';
+      let x = hz ? pt.x + sx * off : pt.x + (left ? -5 : 5);
+      if (hz) {
+        const cross = (x0) => hits(x0).filter((o) => o.x1 - o.x0 < 7);   // wires crossing the run, not runs along it
+        const hit = cross(a === 'end' ? x - w : x), past = hit.length && (sx > 0 ? Math.max(...hit.map((o) => o.x1)) + 2 : Math.min(...hit.map((o) => o.x0)) - 2);
+        if (hit.length && Math.abs(past - pt.x) + w <= len1(pt, nx) && !cross(sx > 0 ? past : past - w).length) x = past;
+      }
       const l = a === 'end' ? x - w : x, step = (!hz && down ? 1 : -1) * (f.mux * 1.3 + 1), y0 = y;
       const at = `${l}|${w}|${y}|${step}`;
       // moves one way only, so it always ends on a free spot; boxes are never removed, so a label starting where an

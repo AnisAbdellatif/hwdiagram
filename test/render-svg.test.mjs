@@ -204,3 +204,17 @@ test('M3: 1000 coincident bits place their slice labels fast, without collisions
   const ys = new Set(sliceTexts(svg).map((m) => `${m.x},${m.y}`));
   assert.equal(ys.size, 2 * n);
 });
+
+test('slice labels keep off unrelated wires: the branch side or a slide along the run (modules example)', async () => {
+  const { readFileSync } = await import('node:fs'), { measure } = await import('../src/measure.mjs');
+  const r = await render(readFileSync(new URL('../examples/modules.yaml', import.meta.url), 'utf8'));
+  const wire = netPts(r.svg, 'a[0] -> fa0.a');
+  for (const m of r.svg.matchAll(/<text x="([\d.-]+)" y="([\d.-]+)"[^>]*text-anchor="(\w+)"[^>]*>(\[\d\])<\/text>/g)) {
+    const w = measure(m[4], 9), x0 = m[3] === 'end' ? +m[1] - w : +m[1], y0 = +m[2] - 9, y1 = +m[2] + 2.7;
+    for (let i = 1; i < wire.length; i++) {
+      const [a, b] = [wire[i - 1], wire[i]];
+      const cut = Math.max(a.x, b.x) > x0 && Math.min(a.x, b.x) < x0 + w && Math.max(a.y, b.y) > y0 && Math.min(a.y, b.y) < y1;
+      assert.ok(!cut, `${m[4]} at ${m[1]},${m[2]} sits on a[0]'s wire`);
+    }
+  }
+});
