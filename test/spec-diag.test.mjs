@@ -129,3 +129,9 @@ test('config type errors are reported once, not again per module (review 5)', ()
     { defaults: { types: { Broken: { extends: 'missing' } } }, defaultsFile: 'cfg.yaml' });
   assert.deepEqual(r.errors.map((e) => [e.code, e.path, e.file]), [['bad-type-def', 'types.Broken.extends', 'cfg.yaml']]);
 });
+
+test('a config theme key the spec overrides is not validated; an inherited one is (review 8)', () => {
+  const spec = "theme: {box: red}\ninputs: {a: 8, b: 8}\noutputs: {z: 8, w: 8}\nnets: [a -> z, b -> w]";
+  assert.deepEqual(parse(spec, { defaults: { theme: { box: 'bad<' } } }).errors, []);
+  assert.deepEqual(parse(spec, { defaults: { theme: { reg: 'bad<' } } }).errors.map((e) => [e.code, e.path, e.line]), [['bad-theme', 'theme.reg', null]]);
+});

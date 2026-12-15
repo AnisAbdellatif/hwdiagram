@@ -12,8 +12,24 @@ export { MODES, STATE_SHAPES, LAYOUT } from './grammar.mjs';
 export const COMPACT_MAX_NODES = 60;
 const nl = (s) => s.replace(/\\n/g, '\n');   // a literal backslash-n in a label is a line break too
 const okDash = (v) => (typeof v === 'number' ? v > 0 && Number.isFinite(v) : /^\d+(\.\d+)?([ ,]+\d+(\.\d+)?)*$/.test(String(v)));
-// CSS colour syntax only: hex, a named colour, or a colour function (no url() paints, quotes or markup)
-const okColour = (v) => typeof v === 'string' && /^\s*(?:#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})|[a-z]+|(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\([\w\s.,%/+-]*\))\s*$/i.test(v);
+// CSS colour syntax only: hex, a CSS named colour, or a colour function of 3-4 numeric arguments (no url() paints or markup)
+const NAMED = new Set(('aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue '
+  + 'chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki '
+  + 'darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise '
+  + 'darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod '
+  + 'gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral '
+  + 'lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey '
+  + 'lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen '
+  + 'mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive '
+  + 'olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple '
+  + 'rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow '
+  + 'springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen transparent currentcolor none').split(' '));
+const CSS_ARG = /^(?:[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:%|deg|grad|rad|turn)?|none)$/;
+const okColour = (v) => {
+  if (typeof v !== 'string') return false;
+  const s = v.trim().toLowerCase(), fn = /^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(([^()]*)\)$/.exec(s), args = fn?.[1].split(/[\s,/]+/).filter(Boolean);
+  return /^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/.test(s) || NAMED.has(s) || (!!args && args.length >= 3 && args.length <= 4 && args.every((a) => CSS_ARG.test(a)));
+};
 const COLOUR = "a CSS colour like '#dbe9f7', 'red' or 'rgb(20, 40, 60)'";
 const THEME_RANGE = { fontSize: [6, 72], wire: [0, 20], bus: [0, 20] };   // [min, max]; 0 means 'positive'
 const MAX_SIZE = 4000;
@@ -80,13 +96,16 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
   };
   const fail = () => ({ model: null, errors: diags.filter((d) => d.severity === 'error'), warnings: [] });
 
-  const scan = (v, path, seen) => {   // every user string may reach the SVG
-    if (typeof v === 'string') { if (XML_BAD.test(v)) err('bad-char', `${fmt(path) || 'spec'}: control characters are not allowed (the SVG would not load)`, path); return; }
+  const scan = (v, path, seen, E) => {   // every user string may reach the SVG
+    if (typeof v === 'string') { if (XML_BAD.test(v)) E('bad-char', `${fmt(path) || 'spec'}: control characters are not allowed (the SVG would not load)`, path); return; }
     if (v === null || typeof v !== 'object' || seen.has(v)) return;
     seen.add(v);
-    for (const [k, x] of Object.entries(v)) scan(x, [...path, Array.isArray(v) ? Number(k) : k], seen);
+    for (const [k, x] of Object.entries(v)) scan(x, [...path, Array.isArray(v) ? Number(k) : k], seen, E);
   };
-  if (!nested) scan(root, [], new Set());   // a nested module validation sees text the top-level parse already scanned
+  if (!nested) {   // a nested module validation sees text the top-level parse already scanned
+    scan(root, [], new Set(), err);
+    scan({ types: defaults.types, theme: defaults.theme }, [], new Set(), cfgErr);
+  }
   if (!isObj(root)) { err('bad-structure', 'the spec must be a mapping with inputs/outputs/blocks/nets or states/transitions', []); return fail(); }
   for (const k of Object.keys(root)) if (!TOP_KEYS.includes(k)) warn('unknown-key', `unknown top-level key '${k}'`, [k], { valid: TOP_KEYS, suggestion: closest(k, TOP_KEYS) });
   const section = (name, isType, what, dflt) => {
@@ -121,7 +140,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
   }
   let theme = {};
   for (const [T, E, W] of own !== undefined ? [[specT, err, warn]] : [[cfgT, cfgErr, cfgWarn], [specT, err, warn]]) for (const [k, v] of Object.entries(T)) {
-    if (k === 'preset') continue;
+    if (k === 'preset' || (T === cfgT && Object.hasOwn(specT, k))) continue;   // a config key the spec overrides is never used
     const tp = ['theme', k], d = Object.hasOwn(DEFAULT_THEME, k) ? DEFAULT_THEME[k] : undefined;
     if (d === undefined) { W('unknown-key', `unknown theme key '${k}'`, tp, { valid: ['preset', ...THEME_KEYS], suggestion: closest(k, ['preset', ...THEME_KEYS]) }); continue; }
     theme[k] = v;
@@ -138,7 +157,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
   const parseStyle = (str, who, path) => {
     let style = null;
     const line = String(str).replace(/\s*\{([^{}]*)\}\s*$/, (all, body, off, whole) => {
-      const items = body.split(',').map((x) => x.trim()).filter(Boolean);
+      const items = body.split(/,(?![^()]*\))/).map((x) => x.trim()).filter(Boolean);   // commas inside rgb(...) stay
       // after a ': label', braces without any style word are label text (a Verilog concatenation like {hdr, data})
       if (whole.slice(0, off).replace(/\[[^\]]*\]/g, '').includes(':') && !items.some((it) => STYLE_WORDS.includes(it) || /^colou?r\s*=/.test(it))) return all;
       style = {};
