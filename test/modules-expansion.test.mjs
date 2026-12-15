@@ -186,3 +186,133 @@ test('CI-42: many module definitions validate via scoped interface summaries and
   assert.ok(e, 'expected block-type error');
   assert.equal(e.suggestion, 'alpha');
 });
+
+test('C-13: module-local types survive expansion when enclosing spec has no root types', () => {
+  const spec = [
+    'modules:',
+    '  m:',
+    '    types:',
+    '      cell: {extends: box, fill: "#eef", ports: {W: [a], E: [y]}}',
+    '      fast: {extends: cell, stroke: "#c00"}',
+    '    inputs: {a: 8}',
+    '    outputs: {y: 8}',
+    '    blocks: {c: {type: fast}}',
+    '    nets: [a -> c.a, c.y -> y]',
+    'inputs: {x: 8}',
+    'outputs: {z: 8}',
+    'blocks: {u: {type: m, expand: true}}',
+    'nets: [x -> u.a, u.y -> z]',
+  ].join('\n');
+  const r = parse(spec);
+  assert.deepEqual(r.errors, []);
+  assert.equal(r.model.blocks['u/c'].fill, '#eef');
+  assert.equal(r.model.blocks['u/c'].stroke, '#c00');
+});
+
+test('CI-22: same-named local types in different modules and root stay scoped without hijacking', () => {
+  const spec = [
+    'types:',
+    '  cell: {extends: reg, fill: "#0f0"}',
+    'modules:',
+    '  m1:',
+    '    types: {cell: {extends: box, fill: "#f00", ports: {W: [a], E: [y]}}}',
+    '    inputs: {a: 8}',
+    '    outputs: {y: 8}',
+    '    blocks: {c: {type: cell}}',
+    '    nets: [a -> c.a, c.y -> y]',
+    '  m2:',
+    '    types: {cell: {extends: box, fill: "#00f", ports: {W: [a], E: [y]}}}',
+    '    inputs: {a: 8}',
+    '    outputs: {y: 8}',
+    '    blocks: {c: {type: cell}}',
+    '    nets: [a -> c.a, c.y -> y]',
+    'inputs: {x: 8}',
+    'outputs: {z: 8}',
+    'blocks:',
+    '  top_r: {type: cell}',
+    '  u1: {type: m1, expand: true}',
+    '  u2: {type: m2, expand: true}',
+    'nets: [x -> top_r.d, top_r.q -> u1.a, u1.y -> u2.a, u2.y -> z]',
+  ].join('\n');
+  const r = parse(spec);
+  assert.deepEqual(r.errors, []);
+  assert.equal(r.model.blocks.top_r.type, 'reg');
+  assert.equal(r.model.blocks.top_r.fill, '#0f0');
+  assert.equal(r.model.blocks['u1/c'].type, 'box');
+  assert.equal(r.model.blocks['u1/c'].fill, '#f00');
+  assert.equal(r.model.blocks['u2/c'].type, 'box');
+  assert.equal(r.model.blocks['u2/c'].fill, '#00f');
+});
+
+test('CI-21: groups inside module definitions are validated and preserved renamed on expansion', () => {
+  const spec = [
+    'modules:',
+    '  m:',
+    '    inputs: {a: 8}',
+    '    outputs: {y: 8}',
+    '    blocks:',
+    '      r1: {type: reg}',
+    '      r2: {type: reg}',
+    '      n: {type: not}',
+    '    groups:',
+    '      pipe: {label: Pipeline, fill: "#eef", members: [r1, r2]}',
+    '      io_only: {members: [a]}',
+    '    nets: [a -> r1.d, r1.q -> r2.d, r2.q -> n.a, n.y -> y]',
+    'inputs: {x: 8}',
+    'outputs: {z: 8}',
+    'blocks: {u: {type: m, expand: true}}',
+    'nets: [x -> u.a, u.y -> z]',
+  ].join('\n');
+  const r = parse(spec);
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(r.model.groups['u/pipe'], {
+    name: 'u/pipe',
+    label: 'Pipeline',
+    members: ['u/r1', 'u/r2'],
+    fill: '#eef',
+  });
+  assert.deepEqual(r.model.groups.u.members.sort(), ['u/n', 'u/pipe']);
+  assert.equal(r.model.groups['u/io_only'], undefined);
+
+  // Invalid group inside a module is reported at modules.<mn>.groups...
+  const bad = parse([
+    'modules:',
+    '  m:',
+    '    inputs: {a: 8}',
+    '    outputs: {y: 8}',
+    '    blocks: {r: {type: reg}}',
+    '    groups: {g: {members: [ghost]}}',
+    '    nets: [a -> r.d, r.q -> y]',
+    'inputs: {x: 8}',
+    'outputs: {z: 8}',
+    'blocks: {u: {type: m}}',
+    'nets: [x -> u.a, u.y -> z]',
+  ].join('\n'));
+  assert.ok(codes(bad).includes('unknown-member'));
+  assert.equal(bad.errors[0].path, 'modules.m.groups.g.members[0]');
+});
+
+test('C-53: expanded instance forwards label/fill/stroke/dash/layer and validates options', () => {
+  const mod = [
+    'modules:',
+    '  m:',
+    '    inputs: {a: 8}',
+    '    outputs: {y: 8}',
+    '    blocks: {r: {type: reg}}',
+    '    nets: [a -> r.d, r.q -> y]',
+    'inputs: {x: 8}',
+    'outputs: {z: 8}',
+  ].join('\n');
+
+  const ok = parse(`${mod}\nblocks:\n  u: {type: m, expand: true, label: "Stage 1", fill: "#eef", stroke: "#336", dash: "4 2", layer: 1, invert: [a], clocks: [], nc: []}\nnets: [x -> u.a, u.y -> z]\n`);
+  assert.deepEqual(ok.errors, []);
+  assert.equal(ok.model.groups.u.label, 'Stage 1');
+  assert.equal(ok.model.groups.u.fill, '#eef');
+  assert.equal(ok.model.groups.u.stroke, '#336');
+  assert.equal(ok.model.groups.u.dash, '4 2');
+
+  const bad = parse(`${mod}\nblocks:\n  u: {type: m, expand: true, fill: 123, lable: "typo"}\nnets: [x -> u.a, u.y -> z]\n`);
+  assert.deepEqual(codes(bad), ['bad-option']);
+  assert.equal(bad.errors[0].path, 'blocks.u.fill');
+  assert.ok(bad.warnings.some((w) => w.code === 'unknown-key' && w.path === 'blocks.u.lable' && w.suggestion === 'label'));
+});
