@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parse } from '../src/spec.mjs';
-import { expandModules } from '../src/modules.mjs';
+import { expandModules, EXPANSION } from '../src/modules.mjs';
 
 const codes = (r) => r.errors.map((e) => e.code);
 
@@ -336,7 +336,7 @@ test('review #8: global clock: implicit hides module clk port instead of breakin
   assert.deepEqual(netsOf(r), ['u/r.q -> z:8', 'x -> u/r.d:8']);
 });
 
-test('review #9: module-local types are private, report warnings at module path, and expose original name via _utypes', () => {
+test('review #9: module-local types are private, report warnings at module path, and expose original name via expansion metadata', () => {
   // Root block referencing M/T must fail with block-type (not resolve private type)
   const r1 = parse({
     modules: {
@@ -352,19 +352,24 @@ test('review #9: module-local types are private, report warnings at module path,
   });
   assert.deepEqual(codes(r1), ['block-type']);
   assert.equal(r1.errors[0].path, 'blocks.r.type');
-  assert.equal(r1.model.blocks['u/l'].label, 'private');
+  // an error in the authored root stops expansion; without it the private type reaches the expanded block
+  assert.equal(r1.model.blocks['u/l'], undefined);
+  const ok = parse({ modules: { M: { types: { T: { label: 'private' } }, blocks: { l: { type: 'T' } } } }, blocks: { u: { type: 'M', expand: true } } });
+  assert.deepEqual(ok.errors, []);
+  assert.equal(ok.model.blocks['u/l'].label, 'private');
   // Typo warning must be at modules.M.types.T.fil, NOT types.M/T.fil
   assert.ok(r1.warnings.some((w) => w.code === 'unknown-key' && w.path === 'modules.M.types.T.fil'));
   assert.ok(!r1.warnings.some((w) => w.path.startsWith('types.M/T')));
 
-  // expandModules exposes original local type name via _utypes without mutating root.types
+  // expandModules exposes original local type name via Symbol-keyed metadata without mutating root.types
   const errs = [];
   const expanded = expandModules({
     modules: { M: { types: { T: { label: 'private' } }, blocks: { l: { type: 'T' } } } },
     blocks: { u: { type: 'M', expand: true } },
   }, (...a) => errs.push(a));
   assert.equal(expanded.types, undefined);
-  assert.equal(expanded._utypes['u/l'], 'T');
+  assert.equal(expanded[EXPANSION].utypes.get('u/l'), 'T');
+  assert.deepEqual(Object.keys(expanded).filter((k) => k.startsWith('_')), []);
 });
 
 test('review #10: numeric-leading labels stay labels across sliced expansion and invalid {style} stays bad-net-style', () => {
@@ -440,7 +445,7 @@ test('review #16: pure pass-through expansion omits empty wrapper group and prun
     inputs: { x: 8 },
     outputs: { z: 8 },
     blocks: { u: { type: 'M', expand: true }, k: { type: 'reg' } },
-    groups: { top: { members: ['u', 'k'] }, pt_only: { members: ['u'] } },
+    groups: { top: { members: ['k'], groups: ['pt_only'] }, pt_only: { members: ['u'] } },
     nets: ['x -> u.a', 'u.y -> k.d', 'k.q -> z'],
   });
   assert.deepEqual(r2.errors, []);
