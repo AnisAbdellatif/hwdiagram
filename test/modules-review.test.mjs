@@ -57,3 +57,261 @@ test('review #14: module interface summaries are cached across all 150 referenci
   // NOT once per referencing module (was 154 before sharing _skip)
   assert.ok(enumerations < 20, `expected shared IFACES cache (<20 enumerations), got ${enumerations}`);
 });
+
+const P8 = { inputs: { a: 8 }, outputs: { y: 8 }, nets: ['a -> y'] };
+const P1 = { inputs: { a: 1 }, outputs: { y: 1 }, nets: ['a -> y'] };
+const netsOf = (r) => r.model.nets.map((n) => `${n.from}${n.fromSlice ?? ''} -> ${n.to}${n.toSlice ?? ''}:${n.width}`).sort();
+
+test('review #1: nested slice fan-out and doubling pass-through both abort at module-size budget', () => {
+  // Repro 1: 100 slice drivers x 100 nets = 10,000 nets inside nested module
+  const rows = (fn) => Array.from({ length: 100 }, (_, i) => fn(i));
+  const P = {
+    outputs: { y: 100 },
+    blocks: { d: { type: 'box', ports: { E: ['q:100'] } } },
+    nets: rows((i) => `d.q[${i}] -> y[${i}]`),
+  };
+  const M = {
+    blocks: {
+      p: { type: 'P', expand: true },
+      ...Object.fromEntries(rows((i) => [`b${i}`, { type: 'box', ports: { W: ['a:100'] } }])),
+    },
+    nets: rows((i) => `p.y -> b${i}.a`),
+  };
+  const r1 = parse({ modules: { M, P }, blocks: { u: { type: 'M', expand: true } } });
+  assert.deepEqual(codes(r1), ['module-size']);
+  assert.equal(r1.errors[0].path, 'blocks.u');
+
+  // Repro 2: 15-stage doubling pass-through (2^14 = 16,384 drivers if unbounded)
+  const inputs = {}, outputs = {}, modNets = [], rootNets = ['x -> u.a0'];
+  for (let i = 0; i <= 14; i++) {
+    const w = 1 << i;
+    inputs[`a${i}`] = w;
+    outputs[`y${i}`] = w;
+    modNets.push(`a${i} -> y${i}`);
+    if (i < 14) {
+      rootNets.push(`u.y${i} -> u.a${i + 1}[${w - 1}:0]`);
+      rootNets.push(`u.y${i} -> u.a${i + 1}[${2 * w - 1}:${w}]`);
+    }
+  }
+  rootNets.push('u.y14 -> z');
+  const t0 = performance.now();
+  const r2 = parse({
+    modules: { D: { inputs, outputs, nets: modNets } },
+    inputs: { x: 1 },
+    outputs: { z: 1 << 14 },
+    blocks: { u: { type: 'D', expand: true } },
+    nets: rootNets,
+  });
+  const dt = performance.now() - t0;
+  assert.deepEqual(codes(r2), ['module-size']);
+  assert.equal(r2.errors[0].path, 'blocks.u');
+  assert.ok(dt < 500, `doubling pass-through should abort fast, took ${dt.toFixed(1)} ms`);
+});
+
+test('review #2: sliced/unused consumers preserve original input width, slice, bad-width, and source checks', () => {
+  const M = {
+    inputs: { a: 8 },
+    blocks: { r: { type: 'box', ports: { W: ['p'] } } },
+    nets: ['a[3:0] -> r.p'],
+  };
+
+  // 4-bit block output into 8-bit module input with inner a[3:0]
+  const r1 = parse({
+    modules: { M },
+    blocks: { b: { type: 'box', ports: { E: ['q:4'] } }, u: { type: 'M', expand: true } },
+    nets: ['b.q -> u.a'],
+  });
+  assert.deepEqual(codes(r1), ['width-mismatch']);
+
+  // Out-of-range outer slice x[11:4] on 8-bit x
+  const r2 = parse({
+    modules: { M },
+    inputs: { x: 8 },
+    blocks: { u: { type: 'M', expand: true } },
+    nets: ['x[11:4] -> u.a'],
+  });
+  assert.deepEqual(codes(r2), ['bad-slice']);
+
+  // Negative explicit width : -3
+  const r3 = parse({
+    modules: { M },
+    inputs: { x: 8 },
+    blocks: { u: { type: 'M', expand: true } },
+    nets: ['x -> u.a : -3'],
+  });
+  assert.deepEqual(codes(r3), ['bad-width']);
+
+  // Unused module input must not erase unknown source endpoint
+  const U = { inputs: { a: 8 }, outputs: { y: 8 }, blocks: { c: { type: 'const' } }, nets: ['c.y -> y : 8'] };
+  const r4 = parse({
+    modules: { U },
+    outputs: { z: 8 },
+    blocks: { u: { type: 'U', expand: true } },
+    nets: ['ghost -> u.a', 'u.y -> z'],
+  });
+  assert.deepEqual(codes(r4), ['unknown-endpoint']);
+  assert.equal(r4.errors[0].path, 'nets[0]');
+});
+
+test('review #3: split or partially driven outputs validate full declared port width against destination', () => {
+  // Partially driven 8-bit output -> 4-bit z
+  const r1 = parse({
+    modules: { M: P8 },
+    inputs: { x: 4 },
+    outputs: { z: 4 },
+    blocks: { u: { type: 'M', expand: true } },
+    nets: ['x -> u.a[3:0]', 'u.y -> z'],
+  });
+  assert.deepEqual(codes(r1), ['width-mismatch']);
+  assert.equal(r1.errors[0].path, 'nets[1]');
+
+  // Fully driven split 8-bit output (y[3:0] + y[7:4]) -> 16-bit z
+  const S = {
+    inputs: { lo: 4, hi: 4 },
+    outputs: { y: 8 },
+    blocks: { n1: { type: 'not' }, n2: { type: 'not' } },
+    nets: ['lo -> n1.a', 'hi -> n2.a', 'n1.y -> y[3:0]', 'n2.y -> y[7:4]'],
+  };
+  const r2 = parse({
+    modules: { S },
+    inputs: { lo: 4, hi: 4 },
+    outputs: { z: 16 },
+    blocks: { u: { type: 'S', expand: true } },
+    nets: ['lo -> u.lo', 'hi -> u.hi', 'u.y -> z'],
+  });
+  assert.deepEqual(codes(r2), ['width-mismatch']);
+  assert.equal(r2.errors[0].path, 'nets[2]');
+});
+
+test('review #4: multi-driver detection is independent of expanded block declaration order', () => {
+  const mk = (blocks) => parse({
+    modules: { M: P1 },
+    inputs: { x: 1 },
+    outputs: { z: 1 },
+    blocks,
+    nets: ['d.y -> u.a', 'x -> u.a', 'u.y -> z'],
+  });
+  const du = mk({ d: { type: 'M', expand: true }, u: { type: 'M', expand: true } });
+  const ud = mk({ u: { type: 'M', expand: true }, d: { type: 'M', expand: true } });
+  assert.deepEqual(codes(du), ['multi-driver']);
+  assert.deepEqual(codes(ud), ['multi-driver']);
+});
+
+test('review #5: acyclic disjoint bit routing through the same pass-through port succeeds', () => {
+  const r = parse({
+    modules: { M: P8 },
+    inputs: { x: 4 },
+    outputs: { z: 4 },
+    blocks: { u: { type: 'M', expand: true } },
+    nets: ['x -> u.a[3:0]', 'u.y[3:0] -> u.a[7:4]', 'u.y[7:4] -> z'],
+  });
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(netsOf(r), ['x -> z:4']);
+});
+
+test('review #6: nested pass-through cycle reports module-cycle at module definition path', () => {
+  const M = {
+    outputs: { y: 1 },
+    blocks: { d: { type: 'P', expand: true } },
+    nets: ['d.y -> d.a', 'd.y -> y'],
+  };
+  const r = parse({
+    modules: { P: P1, M },
+    outputs: { z: 1 },
+    blocks: { u: { type: 'M', expand: true } },
+    nets: ['u.y -> z'],
+  });
+  assert.deepEqual(codes(r), ['module-cycle']);
+  assert.equal(r.errors[0].path, 'modules.M.nets[0]');
+});
+
+test('review #7: slash-containing block inside a module is not silently overwritten by nested expansion', () => {
+  const P = { blocks: { b: { type: 'box', label: 'win' } } };
+  const M = {
+    blocks: {
+      'n/b': { type: 'box', label: 'lost' },
+      n: { type: 'P', expand: true },
+    },
+  };
+  const r = parse({
+    modules: { P, M },
+    blocks: { u: { type: 'M', expand: true } },
+  });
+  assert.deepEqual(codes(r), ['duplicate']);
+  assert.equal(r.errors[0].path, 'modules.M.blocks.n/b');
+});
+
+test('review #11: pass-through source error points at the authored upstream net and line', () => {
+  const r = parse([
+    'modules:',
+    '  M: {inputs: {a: 8}, outputs: {y: 8}, nets: [a -> y]}',
+    'outputs: {z: 8}',
+    'blocks: {u: {type: M, expand: true}}',
+    'nets:',
+    '  - bad -> u.a',
+    '  - u.y -> z',
+  ].join('\n'));
+  assert.deepEqual(codes(r), ['unknown-endpoint']);
+  assert.equal(r.errors[0].path, 'nets[0]');
+  assert.equal(r.errors[0].line, 6);
+});
+
+test('review #12: expanded instance matches collapsed block validation, forwards nested warnings, no bogus groups.u errors', () => {
+  // Invalid size, notes, ports, stroke, layer on expanded instance
+  const r1 = parse({
+    modules: { M: P8 },
+    inputs: { x: 8 },
+    outputs: { z: 8 },
+    blocks: {
+      u: { type: 'M', expand: true, size: [5000, 10], notes: 22, ports: { S: 'abc' }, stroke: 'notacolor', layer: 5000 },
+    },
+    nets: ['x -> u.a', 'u.y -> z'],
+  });
+  assert.ok(r1.errors.some((e) => e.path === 'blocks.u.size' && e.code === 'bad-option'));
+  assert.ok(r1.errors.some((e) => e.path === 'blocks.u.notes' && e.code === 'bad-option'));
+  assert.ok(r1.errors.some((e) => e.path === 'blocks.u.ports.S' && e.code === 'bad-structure'));
+  assert.ok(r1.errors.some((e) => e.path === 'blocks.u.stroke' && e.code === 'bad-option'));
+  assert.ok(r1.errors.some((e) => e.path === 'blocks.u.layer' && e.code === 'bad-layout'));
+  assert.ok(!r1.errors.some((e) => e.path.startsWith('groups.u')), `must not leak errors to groups.u: ${JSON.stringify(r1.errors)}`);
+
+  // Expanded child with unknown key warning inside M forwards warning at modules.M.blocks.c.fil
+  const r2 = parse({
+    modules: {
+      P: P8,
+      M: {
+        inputs: { a: 8 },
+        outputs: { y: 8 },
+        blocks: { c: { type: 'P', expand: true, fil: 'blue' } },
+        nets: ['a -> c.a', 'c.y -> y'],
+      },
+    },
+    inputs: { x: 8 },
+    outputs: { z: 8 },
+    blocks: { u: { type: 'M', expand: true } },
+    nets: ['x -> u.a', 'u.y -> z'],
+  });
+  assert.deepEqual(r2.errors, []);
+  assert.ok(r2.warnings.some((w) => w.code === 'unknown-key' && w.path === 'modules.M.blocks.c.fil'));
+});
+
+test('review #15: shared fan-out to 1,500 expanded siblings runs linearly in a single pass', () => {
+  const N = 1500;
+  const blocks = {};
+  const targets = [];
+  for (let i = 0; i < N; i++) {
+    blocks[`u${i}`] = { type: 'M', expand: true };
+    targets.push(`u${i}.a`);
+  }
+  const spec = {
+    modules: { M: { inputs: { a: 8 }, blocks: { b: { type: 'box', ports: { W: ['p'] } } }, nets: ['a -> b.p'] } },
+    inputs: { x: 8 },
+    blocks,
+    nets: [`x -> ${targets.join(', ')}`],
+  };
+  const t0 = performance.now();
+  const r = parse(spec);
+  const dt = performance.now() - t0;
+  assert.deepEqual(r.errors, []);
+  assert.equal(r.model.nets.length, N);
+  assert.ok(dt < 500, `shared fan-out to ${N} siblings should be linear, took ${dt.toFixed(1)} ms`);
+});
