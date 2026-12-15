@@ -44,8 +44,9 @@ test('width-mismatch on contradictions; width-unknown warning when nothing is kn
   assert.ok(codes(parse('inputs: {a: 8}\noutputs: {z: 8}\nnets: ["a -> z : 4"]')).includes('width-mismatch'));
   const r = parse('blocks:\n  b: {type: box, ports: {E: [o]}}\n  c: {type: box, ports: {W: [i]}}\nnets: [b.o -> c.i]');
   assert.deepEqual(r.errors, []);
-  assert.deepEqual(codes(r, 'warnings'), ['width-unknown']);
+  assert.deepEqual(codes(r, 'warnings'), []);   // box-only sketch: no width-unknown (CI-37)
   assert.equal(r.model.nets[0].width, 1);
+  assert.deepEqual(codes(parse('blocks:\n  g: {type: not}\n  c: {type: box, ports: {W: [i]}}\nnets: [g.y -> c.i]'), 'warnings'), ['width-unknown', 'unconnected-port']);
   assert.deepEqual(codes(parse('blocks:\n  b: {type: box, ports: {E: [o]}}\n  c: {type: box, ports: {W: [i]}}\nnets: ["b.o -> c.i : 3"]'), 'warnings'), []);
 });
 

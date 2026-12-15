@@ -20,6 +20,7 @@ const MAX_SIZE = 4000;
 const MAX_VALID = 40;   // longer `valid` name lists are left out of diagnostics (the suggestion stays)
 const BUS = { split: 'a', concat: 'y' };   // the whole-bus port of split/concat
 const noop = () => {};
+const STYLE_WORDS = ['dashed', 'bidir', 'thick'];
 const IFACES = new WeakMap();
 // a collapsed module instance: W = module inputs, E = module outputs, with known directions
 const iface = (m) => {
@@ -134,13 +135,16 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
   // shared helpers for trailing {style}, layout, and groups
   const parseStyle = (str, who, path) => {
     let style = null;
-    const line = String(str).replace(/\s*\{([^{}]*)\}\s*$/, (_, body) => {
+    const line = String(str).replace(/\s*\{([^{}]*)\}\s*$/, (all, body, off, whole) => {
+      const items = body.split(',').map((x) => x.trim()).filter(Boolean);
+      // after a ': label', braces without any style word are label text (a Verilog concatenation like {hdr, data})
+      if (whole.slice(0, off).replace(/\[[^\]]*\]/g, '').includes(':') && !items.some((it) => STYLE_WORDS.includes(it) || /^colou?r\s*=/.test(it))) return all;
       style = {};
-      for (const it of body.split(',').map((x) => x.trim()).filter(Boolean)) {
+      for (const it of items) {
         const [k, v] = it.split('=').map((x) => x.trim());
         if (k === 'color' || k === 'colour') { if (okColour(v ?? '')) style.color = v; else err('bad-net-style', `${who}: color must be ${COLOUR}, e.g. color=#c00, got ${JSON.stringify(v ?? '')}`, path); }
-        else if (v === undefined && ['dashed', 'bidir', 'thick'].includes(k)) style[k] = true;
-        else err('bad-net-style', `${who}: unknown style '${it}'`, path, { valid: NET_STYLES, suggestion: closest(k, ['dashed', 'bidir', 'thick', 'color']) });
+        else if (v === undefined && STYLE_WORDS.includes(k)) style[k] = true;
+        else err('bad-net-style', `${who}: unknown style '${it}'`, path, { valid: NET_STYLES, suggestion: closest(k, [...STYLE_WORDS, 'color']) });
       }
       return '';
     });
@@ -544,6 +548,8 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
     }
   }
   const reported = new Set();
+  // plain boxes without declared widths are architecture sketches: an unknown width there is not worth a warning
+  const boxy = (r) => { const i = r.indexOf('.'); return i > 0 && blocks[r.slice(0, i)]?.type === 'box'; };
   for (const n of nets) {
     const f = n.ok ? sw(n, 'from') : null, t = n.ok ? sw(n, 'to') : null, x = n.width, ft = n.line.from, tt = n.to + (n.ts?.text ?? '');
     for (const [r, sl, txt] of [[n.from, n.fs, ft], [n.to, n.ts, tt]]) {
@@ -556,7 +562,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
     n.width = x ?? f ?? t;
     if (n.width == null) {
       n.width = 1;
-      if (n.ok && !reported.has(n.line)) { reported.add(n.line); warn('width-unknown', `${n.who}: no width is known for '${ft}' -> '${tt}'; assuming 1 (add ': width' or a port width like 'name:8')`, n.path); }
+      if (n.ok && !reported.has(n.line) && !(boxy(n.from) && boxy(n.to))) { reported.add(n.line); warn('width-unknown', `${n.who}: no width is known for '${ft}' -> '${tt}'; assuming 1 (add ': width' or a port width like 'name:8')`, n.path); }
     }
   }
   const pn = (r) => r.split('.').at(-1);

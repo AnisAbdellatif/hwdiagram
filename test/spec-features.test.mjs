@@ -57,3 +57,21 @@ test('notes: free text on the spec and on blocks (CI-36)', () => {
   assert.equal(r.model.blocks.b.notes, 'two-flop sync');
   assert.ok(codes(parse('notes: [1]\nblocks:\n  b: {type: box, notes: 3}')).filter((c) => c === 'bad-option').length === 2);
 });
+
+test('blueprint muted colour has at least 3:1 contrast on its background and fills (CI-17)', async () => {
+  const { THEMES } = await import('../src/themes.mjs');
+  const L = (h) => { const c = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+  const cr = (a, b) => (Math.max(L(a), L(b)) + 0.05) / (Math.min(L(a), L(b)) + 0.05);
+  const t = THEMES.blueprint;
+  for (const k of ['bg', 'box', 'reg', 'op']) assert.ok(cr(t.muted, t[k]) >= 3, k);
+});
+
+test('braces after a label are text unless they hold a style word (CI-34)', () => {
+  const f = parse("states: {IDLE: null, SEND: null}\ntransitions: ['IDLE -> SEND : out = {hdr, data}', 'SEND -> IDLE : done {dashed}']");
+  assert.deepEqual(codes(f), []);
+  assert.deepEqual(f.model.transitions.map((t) => [t.label, t.style ?? null]), [['out = {hdr, data}', null], ['done', { dashed: true }]]);
+  const n = parse('inputs: {a: 8}\noutputs: {z: 8}\nnets: ["a -> z : 8 {hi, lo}", ]');
+  assert.deepEqual([n.model.nets[0].label, n.model.nets[0].width], ['{hi, lo}', 8]);
+  assert.ok(codes(parse('inputs: {a: 8}\noutputs: {z: 8}\nnets: ["a -> z {dashd}"]')).includes('bad-net-style'));
+  assert.ok(codes(parse('inputs: {a: 8}\noutputs: {z: 8}\nnets: ["a[7:0] -> z {dashd}"]')).includes('bad-net-style'));
+});
