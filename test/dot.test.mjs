@@ -134,3 +134,19 @@ test('dot: a label box beyond the dot table limit is a clear layout error, not a
   assert.deepEqual(ok.errors, []);
   assert.equal(ok.metrics.labelCollisions, 0);
 });
+
+test('dot: a transition dot drops under the stages is laid out again without them, with a warning (review H3)', async () => {
+  const { parse } = await import('../src/spec.mjs'), { layout } = await import('../src/layout.mjs');
+  const g = await layout(parse({ states: { a: { layer: 0 }, b: {}, c: {}, d: { layer: 1 } }, groups: { g: { members: ['a', 'c'], layer: 1 }, h: { members: ['g', 'b'] } }, transitions: ['a -> b', 'd -> c', 'd -> c: more'] }).model);
+  assert.deepEqual(g.edges.map((e) => e.id), ['t0', 't1', 't2']);
+  assert.ok(g.edges.every((e) => e.curve.length >= 4));
+  assert.match(g.warnings[0].message, /stages dropped/);
+});
+
+test('dot: a free state between a later and an earlier stage does not flip the stages (review M1)', async () => {
+  const { parse } = await import('../src/spec.mjs'), { layout } = await import('../src/layout.mjs');
+  const g = await layout(parse({ states: { a: { layer: 1 }, b: {}, c: { layer: 0 } }, transitions: ['a -> b', 'b -> c'] }).model);
+  const x = Object.fromEntries(g.children.map((c) => [c.id, c.x]));
+  assert.ok(x.c < x.a && x.a < x.b, JSON.stringify(x));
+  assert.deepEqual(g.warnings, []);
+});

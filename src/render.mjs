@@ -100,8 +100,8 @@ export function renderSvg(g, model, info = {}, opts = {}) {
 
   // slice labels: one per bus endpoint, slice and end (source/sink), at the net's tap, where it leaves the wires it
   // shares with the endpoint's other slices. A label that still collides moves away from its tap and keeps a leader to it.
-  // shortcut: taps compare every slice pair of an endpoint and the collision search scans all slice labels, fine for
-  // hand-sized buses; index them if 1000-slice buses show up
+  // shortcut: taps compare each slice with every distinct route of its endpoint, and each collision step scans all slice
+  // labels: ~100 ms for 1000 coincident bits; index the boxes if wide buses with many distinct routes get slow
   const poly = (e) => (e.sections ?? []).flatMap((sc, i) => [...(i ? [] : [sc.startPoint]), ...(sc.bendPoints ?? []), sc.endPoint]);
   const ends = new Map();   // 'from|a' / 'to|r.d' -> [{ e, p (polyline from that endpoint), sl }]
   for (const e of g.edges) {
@@ -109,7 +109,7 @@ export function renderSvg(g, model, info = {}, opts = {}) {
     if (p.length < 2) continue;
     for (const [role, at, sl, pp] of [['from', e.net.from, e.net.fromSlice, p], ['to', e.net.to, e.net.toSlice, [...p].reverse()]]) {
       const k = `${role}|${at}`;
-      (ends.get(k) ?? ends.set(k, []).get(k)).push({ e, p: pp, sl, role });
+      (ends.get(k) ?? ends.set(k, []).get(k)).push({ e, p: pp, sl, role, key: pp.map(pk).join(';') });
     }
   }
   const len1 = (a, b) => Math.abs(b.x - a.x) + Math.abs(b.y - a.y);
@@ -130,26 +130,45 @@ export function renderSvg(g, model, info = {}, opts = {}) {
     }
     return { i, pt, d };
   };
-  const sliceBoxes = [], done = new Set();
+  const sliceBoxes = [], done = new Set(), resume = new Map();   // label start -> where the last label from there ended
   let slices = '';
   for (const list of ends.values()) {
-    for (const { e, p, sl, role } of list) {
+    const routes = new Map();   // distinct route -> { p, slices on it }
+    for (const o of list) (routes.get(o.key) ?? routes.set(o.key, { p: o.p, sls: new Set() }).get(o.key)).sls.add(o.sl);
+    for (const { e, p, sl, role, key } of list) {
       if (!sl || done.has(`${role}|${role === 'from' ? e.net.from : e.net.to}|${sl}`)) continue;
       done.add(`${role}|${role === 'from' ? e.net.from : e.net.to}|${sl}`);
       let tap = { i: 0, pt: p[0], d: 0 };
-      for (const o of list) if (o.sl !== sl) { const t = along(p, o.p); if (t.d > tap.d) tap = t; }
+      for (const [k, o] of routes) {
+        if (k === key || (o.sls.size === 1 && o.sls.has(sl))) continue;
+        // a route shared to the very end (bits wired in parallel) has no tap: the label stays at its own end
+        const t = along(p, o.p);
+        if (t.d > tap.d && t.i < p.length - 1) tap = t;
+      }
       const { pt } = tap, nx = p[Math.min(tap.i + 1, p.length - 1)], hz = Math.abs(nx.y - pt.y) < 0.5;
       const sx = Math.sign(nx.x - pt.x) || 1, down = nx.y > pt.y, off = role === 'to' && !tap.d ? 10 : 4;   // clear the arrowhead
       // a vertical branch is labelled beside it, clear of the junction and on the side the shared trunk doesn't come from
-      const from = tap.i > 0 && pk(p[tap.i]) === pk(pt) ? p[tap.i - 1] : p[tap.i], left = !hz && from.x > pt.x + 0.5;
-      const a = (hz && sx < 0) || left ? 'end' : 'start', w = measure(sl, f.mux);
-      const x = hz ? pt.x + sx * off : pt.x + (left ? -5 : 5);
+      const from = tap.i > 0 && pk(p[tap.i]) === pk(pt) ? p[tap.i - 1] : p[tap.i], w = measure(sl, f.mux);
       const dist = Math.max(off + f.mux * 0.65, Math.min(len1(pt, nx) / 2, 2 * f.mux + 8));
-      let y = hz ? pt.y - 5 : pt.y + (down ? dist : -dist) + f.mux * 0.35;
+      let y = hz ? pt.y - 5 : pt.y + (down ? dist : -dist) + f.mux * 0.35, left = !hz && from.x > pt.x + 0.5;
+      // ...unless an unrelated wire runs through it: a branch label takes the other side, a run label slides along its run
+      const hits = (x0) => allSegs.filter((o) => overlaps(o, { x0, x1: x0 + w, y0: y - f.mux, y1: y + f.mux * 0.3 }));
+      if (!hz && hits(left ? pt.x - 5 - w : pt.x + 5).length && !hits(left ? pt.x + 5 : pt.x - 5 - w).length) left = !left;
+      const a = (hz && sx < 0) || left ? 'end' : 'start';
+      let x = hz ? pt.x + sx * off : pt.x + (left ? -5 : 5);
+      if (hz) {
+        const cross = (x0) => hits(x0).filter((o) => o.x1 - o.x0 < 7);   // wires crossing the run, not runs along it
+        const hit = cross(a === 'end' ? x - w : x), past = hit.length && (sx > 0 ? Math.max(...hit.map((o) => o.x1)) + 2 : Math.min(...hit.map((o) => o.x0)) - 2);
+        if (hit.length && Math.abs(past - pt.x) + w <= len1(pt, nx) && !cross(sx > 0 ? past : past - w).length) x = past;
+      }
       const l = a === 'end' ? x - w : x, step = (!hz && down ? 1 : -1) * (f.mux * 1.3 + 1), y0 = y;
+      const at = `${l}|${w}|${y}|${step}`;
+      // moves one way only, so it always ends on a free spot; boxes are never removed, so a label starting where an
+      // earlier one did can resume where that one ended
+      y = resume.get(at) ?? y;
       let box = { x0: l, x1: l + w, y0: y - f.mux, y1: y + f.mux * 0.3 };
-      // moves one way only, so it always ends on a free spot
       while (sliceBoxes.some((o) => overlaps(o, box)) || nodeBoxes.some((o) => overlaps(o, box))) { y += step; box = { ...box, y0: box.y0 + step, y1: box.y1 + step }; }
+      resume.set(at, y);
       if (y !== y0) slices += line(pt.x, pt.y, a === 'end' ? box.x1 + 1 : box.x0 - 1, (box.y0 + box.y1) / 2, 0.6);
       sliceBoxes.push(box); info.labels.push(box); slices += text(x, y, sl, { a, sz: f.mux, halo: true });
     }

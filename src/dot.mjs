@@ -65,8 +65,20 @@ export async function layoutDot(model, size, f, dir) {
     (byLayer.get(l) ?? byLayer.set(l, []).get(l)).push(s.name);
   }
   const ord = (l) => (l === 'first' ? -Infinity : l === 'last' ? Infinity : l);   // undefined -> NaN: never ordered
+  // a free state fed by a later stage than it feeds (1 -> free -> 0) counts as the latest stage feeding it, so the
+  // transition on to the earlier stage runs against the stages instead of flipping them
+  const eff = new Map(layer), lo = new Map(), hi = new Map(), num = (n, m) => (typeof layer.get(n) === 'number' ? layer.get(n) : m.get(n));
+  for (let more = true; more;) {
+    more = false;
+    for (const { from: u, to: v } of model.transitions) {
+      const a = num(u, lo), b = num(v, hi);
+      if (!layer.has(v) && a > (lo.get(v) ?? -Infinity)) { lo.set(v, a); more = true; }
+      if (!layer.has(u) && b < (hi.get(u) ?? Infinity)) { hi.set(u, b); more = true; }
+    }
+  }
+  for (const [n, l] of lo) if (l > hi.get(n)) eff.set(n, l);
   const against = (tr) => {
-    const u = layer.get(tr.from), v = layer.get(tr.to);
+    const u = eff.get(tr.from), v = eff.get(tr.to);
     if (v === 'first' && u !== 'first') return grouped(tr.to);   // rank=min already holds an ungrouped first state
     if (u === 'last' && v !== 'last') return grouped(tr.from);
     return ord(u) > ord(v);
@@ -95,16 +107,25 @@ export async function layoutDot(model, size, f, dir) {
     const seen = reach(held, first ? fwd : back);
     for (const s of states) if (!seen.has(s.name) && layer.get(s.name) !== l) first ? invis(held[0], s.name) : invis(s.name, held[0]);
   }
-  const edges = model.transitions.map((tr, i) => {
+  const edges = (staged) => model.transitions.map((tr, i) => {
     const lbl = tr.label ? ` label=${box(measure(tr.label, f.bus) + 10, f.bus + extraH(tr.label, f.bus) + 6)}` : '';
-    return `${sid.get(tr.from)} -> ${sid.get(tr.to)} [id="t${i}"${lbl}${against(tr) ? ' constraint=false' : ''}];`;
+    return `${sid.get(tr.from)} -> ${sid.get(tr.to)} [id="t${i}"${lbl}${staged && against(tr) ? ' constraint=false' : ''}];`;
   });
   const [nodesep, ranksep] = SEP[lay.density] ?? SEP.normal;
-  const src = `digraph { ${[...layer.keys()].some(grouped) ? 'newrank=true ' : ''}rankdir=${RANKDIR[dir]} nodesep=${nodesep} ranksep=${lay.spacing != null ? pt(lay.spacing) : ranksep} edge [arrowhead=none]
+  const src = (staged) => `digraph { ${staged && [...layer.keys()].some(grouped) ? 'newrank=true ' : ''}rankdir=${RANKDIR[dir]} nodesep=${nodesep} ranksep=${lay.spacing != null ? pt(lay.spacing) : ranksep} edge [arrowhead=none]
     ${top.map(emit).join('\n')}
-    ${ranks.join(' ')}
-    ${edges.join('\n')} }`;
-  const out = JSON.parse(gv.layout(src, 'json', 'dot'));
+    ${staged ? ranks.join(' ') : ''}
+    ${edges(staged).join('\n')} }`;
+  // dot can silently drop a transition's route under the stage constraints (a labelled parallel edge between clusters):
+  // check every transition came back routed, else lay out again without the stages and say so
+  const routed = (o) => model.transitions.every((_, i) => o.edges?.some((e) => e.id === `t${i}` && (e.pos ?? '').split(' ').filter((t) => /^-?[\d.]/.test(t)).length >= 4));
+  let out = JSON.parse(gv.layout(src(true), 'json', 'dot'));
+  const warnings = [];
+  if (!routed(out) && ranks.length) {
+    out = JSON.parse(gv.layout(src(false), 'json', 'dot'));
+    warnings.push({ code: 'layout-relaxed', severity: 'warning', message: 'layer stages dropped: dot could not route every transition with them', path: 'layout', line: null, col: null });
+  }
+  if (!routed(out)) throw new Error('rtldraw layout: dot could not route every transition; use layout.engine: elk');
 
   const H = +out.bb.split(',')[3], P = (x, y) => ({ x: +x, y: H - +y });   // dot y points up
   const children = [], groups = [];
@@ -132,5 +153,5 @@ export async function layoutDot(model, size, f, dir) {
       ...(lp && { labels: [{ x: lp.x, y: lp.y, width: 0, height: 0 }] }),
     };
   });
-  return { id: 'root', mode: 'fsm', children, groups, edges: edgesOut, selfLoops: [] };
+  return { id: 'root', mode: 'fsm', children, groups, edges: edgesOut, selfLoops: [], warnings };
 }
