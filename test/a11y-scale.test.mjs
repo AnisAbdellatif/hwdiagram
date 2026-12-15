@@ -19,14 +19,14 @@ test('svg root has role/aria and a <title> child (datapath + fsm, with/without s
   }
 });
 
-test('opts.scale sets width/height; default stays 1.6; invalid throws', async () => {
+test('opts.scale sets width/height; default stays 1.6; invalid scale returns a diagnostic', async () => {
   for (const spec of [DP(), FSM()]) {
     const d = await render(spec), s = await render(spec, { scale: 2 });
     const vb = (svg) => svg.match(/viewBox="\S+ \S+ (\S+) (\S+)"/).slice(1).map(Number);
     const [w, h] = vb(s.svg);
     assert.ok(Math.abs(attr(s.svg, 'width') - w * 2) < 0.2 && Math.abs(attr(s.svg, 'height') - h * 2) < 0.2);
     assert.ok(Math.abs(attr(d.svg, 'width') - vb(d.svg)[0] * 1.6) < 0.2);
-    for (const bad of [0, -1, NaN, 21, '2']) await assert.rejects(render(spec, { scale: bad }), /scale must be/);
+    for (const bad of [0, -1, NaN, 21, '2']) assert.match((await render(spec, { scale: bad })).errors[0].message, /scale must be/);
   }
 });
 

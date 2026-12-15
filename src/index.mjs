@@ -1,5 +1,5 @@
 export { parse, TYPES } from './spec.mjs';
-export { layout } from './layout.mjs';
+export { layout } from './api.mjs';
 export { renderSvg, DEFAULT_THEME } from './render.mjs';
 export { render, validate, inspect, format, formatSpec } from './api.mjs';
 export { describe } from './reference.mjs';
