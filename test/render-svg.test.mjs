@@ -2,6 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { render } from '../src/index.mjs';
 import { esc, num } from '../src/svg.mjs';
+import { parse } from '../src/spec.mjs';
+import { layout } from '../src/layout.mjs';
+import { renderSvg } from '../src/render.mjs';
 
 const DP = 'inputs: {a: 8}\noutputs: {y: 8}\nblocks: {r: {type: reg}}\nnets: [a -> r.d, r.q -> y]\n';
 const FSM = 'states: {A: {initial: true}, B: {}}\ntransitions: [A -> B, B -> A]\n';
@@ -180,4 +183,22 @@ test('layout.hops: true turns hops on from the spec; opts.hops still overrides (
   const ex = readFileSync(new URL('../examples/gain_control.yaml', import.meta.url), 'utf8').replace(/^layout:.*$/m, '') + '\nlayout: {hops: true}\n';
   assert.match((await render(ex)).svg, /rtldraw-hop/);
   assert.doesNotMatch((await render(ex, { hops: false })).svg, /rtldraw-hop/);
+});
+
+test('H2: slices of bits wired fully in parallel stay at their own ends', async () => {
+  const r = await render({ inputs: { i: 4 }, outputs: { o: 8 }, nets: ['i[0] -> o[5]', 'i[1] -> o[6]'] });
+  const pts = netPts(r.svg, 'i[0] -> o[5]'), src = pts[0], dst = pts.at(-1);
+  const near = (t, p) => Math.abs(t.x - p.x) < 40;
+  for (const s of ['[0]', '[1]']) assert.ok(near(sliceTexts(r.svg, s)[0], src), `${s} at the source`);
+  for (const s of ['[5]', '[6]']) assert.ok(near(sliceTexts(r.svg, s)[0], dst), `${s} at the sink`);
+});
+
+test('M3: 1000 coincident bits place their slice labels fast, without collisions', async () => {
+  const n = 1000, spec = { inputs: { i: n }, outputs: { o: n }, nets: [...Array(n)].map((_, k) => `i[${k}] -> o[${k}]`) };
+  const { model } = parse(spec), g = await layout(model), info = {};
+  const t = performance.now(), svg = renderSvg(g, model, info, {});
+  assert.ok(performance.now() - t < 1000, 'well under the old ~3 s');
+  assert.equal(sliceTexts(svg).length, 2 * n);
+  const ys = new Set(sliceTexts(svg).map((m) => `${m.x},${m.y}`));
+  assert.equal(ys.size, 2 * n);
 });
