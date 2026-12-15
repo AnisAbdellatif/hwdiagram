@@ -13,8 +13,12 @@ const dn = (v) => {
   if (!Number.isFinite(v) || Math.abs(v) >= 1e6) throw new Error(`rtldraw layout: size ${v} is out of range for the dot engine`);
   return String(Math.round(v * 1000) / 1000);
 };
-// an empty HTML table of exactly w x h points: dot reserves the label box rtldraw measured instead of measuring text in its own font
-const box = (w, h) => `<<table border="0" cellborder="0" cellspacing="0" cellpadding="0" width="${dn(Math.ceil(w))}" height="${dn(Math.ceil(h))}"><tr><td></td></tr></table>>`;
+// an empty HTML table of exactly w x h points: dot reserves the label box rtldraw measured instead of measuring text in its own font.
+// dot silently drops a table dimension above 65535
+const box = (w, h) => {
+  if (Math.max(Math.ceil(w), Math.ceil(h)) > 65535) throw new Error(`rtldraw layout: a ${Math.ceil(w)} x ${Math.ceil(h)} pt label is larger than the dot engine supports (65535 pt); shorten it, lower theme.fontSize or use layout.engine: elk`);
+  return `<<table border="0" cellborder="0" cellspacing="0" cellpadding="0" width="${dn(Math.ceil(w))}" height="${dn(Math.ceil(h))}"><tr><td></td></tr></table>>`;
+};
 
 /** layer of a block/state: its own, else the nearest group's; undefined = free */
 export function layerOf(model, name, own) {

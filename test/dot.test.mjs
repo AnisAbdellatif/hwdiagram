@@ -94,7 +94,7 @@ test('dot: density and spacing change separation; labels reserve the measured bo
   const long = 'WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW';
   const m = fsmModel({ a: { initial: true }, b: {} }, [['a', 'b', long], ['b', 'a', long]], {}, { direction: 'down' });
   m.theme = { fontSize: 1e308 };   // would put an exponent in the dot source; now a clear error
-  await assert.rejects(layout(m), /out of range for the dot engine/);
+  await assert.rejects(layout(m), /out of range for the dot engine|larger than the dot engine supports/);
   m.theme = {};
   const g = await layout(m), info = {};
   renderFsmSvg(g, m, info);
@@ -123,4 +123,14 @@ test('dot: grouped initial/first/last states and integer stages hold against opp
   }
   const s = await at('states: {a: {layer: 0}, b: {layer: 0}, c: {layer: 1}}\ngroups: {g: {members: [a, b]}}\ntransitions: [a -> b, b -> c]\n');
   assert.ok(Math.abs(s.a - s.b) < 1 && s.c > s.a, `same stage, same rank inside a group: ${JSON.stringify(s)}`);
+});
+
+test('dot: a label box beyond the dot table limit is a clear layout error, not a collapsed label (review #13)', async () => {
+  const yaml = (n) => `theme: {fontSize: 72}\nstates: {a: {initial: true}, b: {}}\ntransitions: ["a -> b: ${'W'.repeat(n)}"]\n`;
+  const big = await render(yaml(940));
+  assert.equal(big.errors[0]?.code, 'layout-failed');
+  assert.match(big.errors[0].message, /larger than the dot engine supports/);
+  const ok = await render(yaml(900));
+  assert.deepEqual(ok.errors, []);
+  assert.equal(ok.metrics.labelCollisions, 0);
 });
