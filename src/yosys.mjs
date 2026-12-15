@@ -1,23 +1,44 @@
 // Yosys JSON netlist (write_json, word-level cells after `proc; opt`) -> rtldraw spec object.
 import { REGISTRY } from './registry.mjs';
+import { badName, isObj } from './grammar.mjs';
 
 const CMP = { $eq: '==', $ne: '!=', $lt: '<', $le: '<=', $gt: '>', $ge: '>=' };
 const AB = { A: 'a', B: 'b', Y: 'y' };
 const GATE = { A: 'in0', B: 'in1', Y: 'y' };
 const FF = { D: 'd', Q: 'q', CLK: 'clk', EN: 'en', ARST: 'rst', SRST: 'rst' };
-const clean = (s) => s.replace(/^[\\$]/, '').replace(/[^\w-]/g, '_') || '_';
+const has = (o, k) => o != null && Object.hasOwn(o, k);
+const cleanLabel = (s) => String(s).replace(/^[\\$]/, '').replace(/[\x00-\x1f]/g, '') || '_';
+const clean = (s) => {
+  const n = String(s).replace(/^[\\$]/, '').replace(/[^\w-]/g, '_') || '_';
+  return badName(n) ? `${n}_` : n;
+};
+const makeUniq = (seed = []) => {
+  const used = new Set(seed), next = new Map();
+  return (s) => {
+    const base = clean(s);
+    if (!used.has(base)) { used.add(base); return base; }
+    let i = next.get(base) ?? 2;
+    while (used.has(`${base}_${i}`)) i++;
+    next.set(base, i + 1);
+    const k = `${base}_${i}`;
+    used.add(k);
+    return k;
+  };
+};
 const sl = (ref, lo, len, w) => (len === w ? ref : len === 1 ? `${ref}[${lo}]` : `${ref}[${lo + len - 1}:${lo}]`);
+const ioWidth = (v) => (isObj(v) ? v.width : v);
 
 /** fromYosys(json, {top}) -> { spec, warnings }; throws if no top module can be picked */
 export function fromYosys(json, { top } = {}) {
-  const mods = json?.modules ?? {}, names = Object.keys(mods);
+  const mods = isObj(json?.modules) ? json.modules : {}, names = Object.keys(mods);
   const name = top ?? names.find((n) => +mods[n]?.attributes?.top) ?? (names.length === 1 ? names[0] : null);
-  if (!name || !Object.hasOwn(mods, name)) throw new Error(`${top ? `no module '${top}'` : 'cannot pick the top module (pass --top)'}; modules: ${names.join(', ') || '(none)'}`);
-  const m = mods[name], warnings = [], used = new Set(), drv = new Map(), sinks = [];
-  const uniq = (s) => { const n = clean(s); let k = n; for (let i = 2; used.has(k); i++) k = `${n}_${i}`; used.add(k); return k; };
-  const spec = { title: name, inputs: {}, outputs: {}, blocks: {}, nets: [] };
+  if (!name || !has(mods, name)) throw new Error(`${top ? `no module '${top}'` : 'cannot pick the top module (pass --top)'}; modules: ${names.join(', ') || '(none)'}`);
+  const m = mods[name], warnings = [], uniq = makeUniq(), drv = new Map(), sinks = [];
+  const spec = { title: cleanLabel(name), inputs: {}, outputs: {}, blocks: {}, nets: [] };
 
-  for (const [p, { direction, bits }] of Object.entries(m.ports ?? {})) {
+  for (const [p, portDef] of Object.entries(isObj(m.ports) ? m.ports : {})) {
+    const { direction, bits } = portDef ?? {};
+    if (!Array.isArray(bits) || !bits.length) { warnings.push(`port '${p}' has no bits; omitted`); continue; }
     const n = uniq(p);
     if (direction === 'output') { spec.outputs[n] = bits.length; sinks.push({ ref: n, bits }); continue; }
     if (direction !== 'input') warnings.push(`port '${p}' is ${direction}; treated as an input`);
@@ -25,35 +46,56 @@ export function fromYosys(json, { top } = {}) {
     bits.forEach((b, i) => drv.set(b, { ref: n, i, w: bits.length }));
   }
 
-  const cells = Object.entries(m.cells ?? {}).map(([cn, c]) => {
-    const t = c.type, conn = c.connections ?? {}, pd = c.port_directions ?? {}, label = clean(t);
-    const out = (p) => (pd[p] ?? (/^[YQ]$/.test(p) ? 'output' : 'input')) === 'output';
+  const cells = Object.entries(isObj(m.cells) ? m.cells : {}).map(([cn, c]) => {
+    const t = String(c?.type ?? ''), conn = isObj(c?.connections) ? c.connections : {}, pd = isObj(c?.port_directions) ? c.port_directions : {};
+    const label = cleanLabel(t);
+    const out = (p) => (has(pd, p) ? pd[p] : (/^[YQ]$/.test(p) ? 'output' : 'input')) === 'output';
     let block, pm, ports;
-    if (['$add', '$sub', '$mul'].includes(t)) [block, pm] = [{ type: label }, AB];
-    else if (CMP[t]) [block, pm] = [{ type: 'cmp', label: CMP[t] }, AB];
-    else if (['$and', '$or', '$xor', '$xnor'].includes(t)) [block, pm] = [{ type: label }, GATE];
+    if (['$add', '$sub', '$mul'].includes(t)) [block, pm] = [{ type: clean(t) }, AB];
+    else if (has(CMP, t)) [block, pm] = [{ type: 'cmp', label: CMP[t] }, AB];
+    else if (['$and', '$or', '$xor', '$xnor'].includes(t)) [block, pm] = [{ type: clean(t) }, GATE];
     else if (t === '$not') [block, pm] = [{ type: 'not' }, AB];
     else if (t === '$mux') [block, pm] = [{ type: 'mux' }, { A: 'in0', B: 'in1', S: 'sel', Y: 'y' }];
-    else if (t === '$pmux' && conn.S?.length < 16) {
+    else if (t === '$pmux' && conn.S?.length >= 1 && conn.S.length < 16 && conn.A?.length > 0 && conn.Y?.length > 0 && conn.B?.length === conn.S.length * conn.A.length && Object.keys(conn).every((p) => p === 'A' || p === 'B' || p === 'S' || p === 'Y')) {
       const w = conn.A.length;
       block = { type: 'mux', n: conn.S.length + 1 };
       ports = [['in0', conn.A, 'in'], ...conn.S.map((_, k) => [`in${k + 1}`, conn.B.slice(k * w, (k + 1) * w), 'in']), ['sel', conn.S, 'in'], ['y', conn.Y, 'out']];
-    } else if (/^\$(a|s)?dffc?e?$/.test(t) && conn.CLK) {
+    } else if (/^\$(a|s)?dffc?e?$/.test(t) && conn.CLK?.length) {
       // shortcut: CLK/EN/RST polarity and reset values are dropped; draw from the Verilog if they matter
-      [block, pm] = [{ type: 'reg', ...(conn.EN && { en: true }), ...(conn.ARST && { rst: 'async' }), ...(conn.SRST && { rst: 'sync' }) }, FF];
-    } else if (Object.keys(conn).every((p) => 'ABY'.includes(p) && p.length === 1) && conn.Y && t.startsWith('$') && !/^\$mem/.test(t)) {
-      [block, pm] = [{ type: 'op', label, ...(conn.B && { binary: true }) }, AB];
+      [block, pm] = [{ type: 'reg', ...(conn.EN?.length && { en: true }), ...(conn.ARST?.length && { rst: 'async' }), ...(conn.SRST?.length && { rst: 'sync' }) }, FF];
+    } else if (Object.keys(conn).every((p) => 'ABY'.includes(p) && p.length === 1) && conn.A?.length && conn.Y?.length && (!conn.B || conn.B.length) && t.startsWith('$') && !/^\$mem/.test(t)) {
+      [block, pm] = [{ type: 'op', label, ...(conn.B?.length && { binary: true }) }, AB];
     }
-    if (pm && Object.keys(conn).every((p) => pm[p])) ports = Object.entries(conn).map(([p, bits]) => [pm[p], bits, out(p) ? 'out' : 'in']);
+    if (pm && Object.keys(conn).every((p) => has(pm, p) && Array.isArray(conn[p]) && conn[p].length > 0)) {
+      ports = Object.entries(conn).map(([p, bits]) => [pm[p], bits, out(p) ? 'out' : 'in']);
+    }
+    const formalPorts = has(mods, t) && isObj(mods[t]?.ports) ? mods[t].ports : null;
     const generic = (type) => {
-      ports = Object.entries(conn).map(([p, bits]) => [clean(p), bits, out(p) ? 'out' : 'in']);
-      const side = (d) => ports.filter((p) => p[2] === d).map(([p, bits]) => `${p}:${bits.length}`);
-      block = { type, label, ports: { W: side('in'), E: side('out') } };
+      const uniqPort = makeUniq(), declW = [], declE = [], nc = [];
+      ports = [];
+      for (const [p, bits] of Object.entries(conn)) {
+        const dir = out(p) ? 'out' : 'in';
+        const len = Array.isArray(bits) ? bits.length : 0;
+        if (!len) {
+          const fw = formalPorts && has(formalPorts, p) && Array.isArray(formalPorts[p]?.bits) ? formalPorts[p].bits.length : 0;
+          if (fw > 0) {
+            const cp = uniqPort(p);
+            (dir === 'out' ? declE : declW).push(`${cp}:${fw}`);
+            nc.push(cp);
+          }
+          continue;
+        }
+        const cp = uniqPort(p);
+        ports.push([cp, bits, dir]);
+        (dir === 'out' ? declE : declW).push(`${cp}:${len}`);
+      }
+      block = { type, label, ports: { W: declW, E: declE }, ...(nc.length && { nc }) };
     };
     if (!ports) generic(/^\$mem/.test(t) ? 'ram' : 'box');
     // a type whose width groups would force unequal Yosys widths together becomes an op box with declared widths
-    const w = Object.fromEntries(ports.map(([p, bits]) => [p, bits.length]));
-    if ((REGISTRY[block.type].widthGroups?.(block) ?? []).some((g) => new Set(g.filter((p) => p in w).map((p) => w[p])).size > 1)) generic('op');
+    const w = new Map(ports.map(([p, bits]) => [p, bits.length]));
+    const regEnt = has(REGISTRY, block.type) ? REGISTRY[block.type] : null;
+    if ((regEnt?.widthGroups?.(block) ?? []).some((g) => new Set(g.filter((p) => w.has(p)).map((p) => w.get(p))).size > 1)) generic('op');
     return { name: uniq(cn.startsWith('$') ? t : cn), block, ports };
   });
 
@@ -61,7 +103,11 @@ export function fromYosys(json, { top } = {}) {
 
   // clock: one top input driving every reg clock -> `clock:`; else per-reg `clk: <input>`, or a wired clk port
   const regs = cells.filter((c) => c.block.type === 'reg');
-  const clkOf = (c) => { const d = drv.get(c.ports.find((p) => p[0] === 'clk')[1][0]); return d && spec.inputs[d.ref] === 1 ? d.ref : null; };
+  const clkOf = (c) => {
+    const p = c.ports.find((x) => x[0] === 'clk');
+    const d = p && drv.get(p[1][0]);
+    return d && has(spec.inputs, d.ref) && ioWidth(spec.inputs[d.ref]) === 1 && d.ref !== 'implicit' ? d.ref : null;
+  };
   const clks = new Set(regs.map(clkOf));
   if (regs.length && clks.size === 1 && !clks.has(null)) spec.clock = [...clks][0];
   for (const c of regs) {
