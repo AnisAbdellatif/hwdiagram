@@ -1,9 +1,12 @@
 // Single source of truth for block types: options, default ports + directions, size, drawing, docs.
 // widths(b): fixed port widths; widthGroups(b): lists of ports that share one width (used by width inference).
 // draw(c, n, b): c = render context { S, sw, paint, text, line, t, f, fs }, n = { x, y, w, h, ports[{side,name,px,py}] }.
-import { measure, bands, extraH } from './measure.mjs';
+import { measure, bands, extraH, fonts } from './measure.mjs';
 
-const idx = (p, k) => Array.from({ length: k }, (_, i) => `${p}${i}`);
+import { CLOCKED, isObj, okWidth } from './grammar.mjs';
+
+// Invalid options can still reach registry callbacks while collecting parse diagnostics.
+const idx = (p, k, fallback = 2) => Array.from({ length: Number.isInteger(k) && k >= 1 && k <= 16 ? k : fallback }, (_, i) => `${p}${i}`);
 const maxW = (list, sz) => Math.max(0, ...list.map((p) => measure(p, sz)));
 // dirs(ports) -> { port: 'in'|'out' } for default ports, or null (unknown): E is output, the rest inputs
 const sideDirs = (ports) => Object.fromEntries(Object.entries(ports).flatMap(([s, l]) => l.map((p) => [p, s === 'E' ? 'out' : 'in'])));
@@ -34,16 +37,38 @@ export const SHAPES = {
   },
 };
 
-import { CLOCKED } from './grammar.mjs';
 const OP_BOX = new Set(['adder', 'decoder']);
 
+const isClock = (b, p) => (CLOCKED.has(b.type) && p.name === 'clk')
+  || REGISTRY[b.type]?.clocks?.includes(p.name) || b.clocks?.includes(p.name);
+const inverted = (b, p) => (b.type === 'dff' && p.name === 'qn') || b.invert?.includes(p.name);
+const invertedGates = new Set(['nand', 'nor', 'xnor', 'not']);
+
+function triangle(c, b, side, x, y) {
+  const [dx, dy] = { W: [1, 0], E: [-1, 0], N: [0, 1], S: [0, -1] }[side];
+  return c.S`<path d="M${x + 7 * dy} ${y - 7 * dx} L${x + 9 * dx} ${y + 9 * dy} L${x - 7 * dy} ${y + 7 * dx}" fill="none" ${c.sw(1.2, { stroke: b.stroke })}/>`;
+}
+
+// Mark the actual outline where a stub ends, not the layout bounding box.
+function portMark(c, b, p, x = p.px, y = p.py) {
+  let s = isClock(b, p) ? triangle(c, b, p.side, x, y) : '';
+  if (inverted(b, p) && !(invertedGates.has(b.type) && p.name === 'y' && p.side === 'E')) {
+    s += c.S`<circle cx="${x}" cy="${y}" r="3.2" fill="${c.t.bubble}" ${c.sw(1.3, { stroke: b.stroke })}/>`;
+  }
+  return s;
+}
+
+const marked = (draw) => (c, n, b) => draw(c, n, b) + n.ports.map(p => portMark(c, b, p)).join('');
+const stub = (c, b, p, x, y, width) => c.line(p.px, p.py, x, y, width) + portMark(c, b, p, x, y);
+
 function boxSize(b, { fs, f }) {
-  const { W, E, N, S } = b.ports, { top, bottom } = bands(b, fs);
+  const { W, E, N, S } = b.ports, { top, bottom } = boxMargins(b, fs);
   const lw = maxW(W, f.port) + maxW(E, f.port) + 28;
   const narrow = b.type === 'reg' || b.type === 'dff';
   const gap = narrow ? 30 : 46;
   const nsw = Math.max((N.length + 1) * Math.max(gap, maxW(N, f.port) + 12), (S.length + 1) * Math.max(gap, maxW(S, f.port) + 12));
-  const w = Math.max(measure(b.label, f.title) * 1.1 + 24, lw, nsw, narrow ? 60 : 90);
+  const init = CLOCKED.has(b.type) && b.init != null ? measure(`init ${b.init}`, f.mux) + 24 : 0;
+  const w = Math.max(measure(b.label, f.title) * 1.1 + 24, init, lw, nsw, narrow ? 60 : 90);
   const h = Math.max(Math.max(W.length, E.length) * 26 + top + bottom - 10, 64);
   const sh = SHAPES[b.shape];
   // ELK spreads fixed-size ports evenly over the height, so a header pad must be added once per port gap
@@ -51,18 +76,16 @@ function boxSize(b, { fs, f }) {
 }
 
 function boxDraw(c, n, b) {
-  const { x, y, w, h } = n, { S, text, line, fs, f } = c, bd = bands(b, fs);
+  const { x, y, w, h } = n, { S, text, line, fs, f } = c, bd = boxMargins(b, fs);
   const sh = SHAPES[b.shape] ?? SHAPES.rounded, mx = x + w / 2, my = y + h / 2;
   const clocked = CLOCKED.has(b.type), fill = clocked ? c.t.reg : OP_BOX.has(b.type) ? c.t.op : c.t.box;
   let s = sh.draw(c, n, c.paint(b, fill), b);
   s += text(mx, sh.center ? my + f.title * 0.35 : y + bd.titleY + (sh.pad ?? 0), b.label, { bold: true, sz: f.title });
-  const clk = clocked && n.ports.find((p) => p.side === 'S' && p.name === 'clk');
-  if (clocked && b.init != null) s += text(mx, y + bd.titleY + bd.hL / 2 + f.mux + 3, `init ${b.init}`, { sz: f.mux });
-  // clock triangle: on the clk port, else bottom centre, or bottom-left when S ports would land on it
-  const cx = clk ? clk.px : b.ports.S.length ? x + 14 : x + w / 2;
-  if (clocked) s += S`<path d="M${cx - 7} ${y + h} L${cx} ${y + h - 9} L${cx + 7} ${y + h}" fill="none" ${c.sw(1.2)}/>`;
+  if (clocked && b.init != null) s += text(mx, y + bd.titleY + bd.hL / 2 + f.mux + 3 + extraH(b.init, f.mux) / 2, `init ${b.init}`, { sz: f.mux });
+  if (clocked && !n.ports.some(p => isClock(b, p))) {
+    s += triangle(c, b, 'S', b.ports.S.length ? x + 14 : mx, y + h);
+  }
   for (const p of n.ports) {
-    if (p === clk) continue;   // the triangle is its label
     let { px, py } = p;
     if (sh.edge) {   // non-rectangular outline: stub from the bounding-box port to the outline, label at the outline
       const hz = p.side === 'W' || p.side === 'E', sg = p.side === 'W' || p.side === 'N' ? -1 : 1;
@@ -71,10 +94,11 @@ function boxDraw(c, n, b) {
       s += line(px, py, qx, qy);
       [px, py] = [qx, qy];
     }
-    const qnBubble = b.type === 'dff' && p.side === 'E' && p.name === 'qn';
-    if (qnBubble) s += S`<circle cx="${px}" cy="${py}" r="3.2" fill="${c.t.bubble}" ${c.sw(1.3)}/>`;
-    if (p.side === 'W') s += text(px + 5, py + fs * 0.35, p.name, { a: 'start' });
-    else if (p.side === 'E') s += text(px - (qnBubble ? 8 : 5), py + fs * 0.35, p.name, { a: 'end' });
+    s += portMark(c, b, p, px, py);
+    if (isClock(b, p)) continue;
+    const inset = inverted(b, p) ? 8 : 5;
+    if (p.side === 'W') s += text(px + inset, py + fs * 0.35, p.name, { a: 'start' });
+    else if (p.side === 'E') s += text(px - inset, py + fs * 0.35, p.name, { a: 'end' });
     else if (p.side === 'S') s += text(px, py - 6, p.name);
     else s += text(px, py + fs + 3, p.name);
   }
@@ -82,54 +106,70 @@ function boxDraw(c, n, b) {
 }
 
 function circleDraw(c, { x, y, w, h, ports }, b) {
-  const { S, text, line, f } = c, cx = x + w / 2, cy = y + h / 2, r = w / 2, off = (d) => Math.sqrt(Math.max(0, r * r - d * d));
+  const { S, text, f } = c, cx = x + w / 2, cy = y + h / 2, r = w / 2, off = (d) => Math.sqrt(Math.max(0, r * r - d * d));
   let s = S`<circle cx="${cx}" cy="${cy}" r="${r}" ${c.paint(b, c.t.op)}/>`;
   s += text(cx, cy + f.sym * 0.32, b.label, { sz: f.sym });
   for (const p of ports) {
-    if (p.side === 'W') s += line(p.px, p.py, cx - off(p.py - cy), p.py);
-    else if (p.side === 'E') s += line(p.px, p.py, cx + off(p.py - cy), p.py);
-    else if (p.side === 'N') s += line(p.px, p.py, p.px, cy - off(p.px - cx));
-    else s += line(p.px, p.py, p.px, cy + off(p.px - cx));
+    if (p.side === 'W') s += stub(c, b, p, cx - off(p.py - cy), p.py);
+    else if (p.side === 'E') s += stub(c, b, p, cx + off(p.py - cy), p.py);
+    else if (p.side === 'N') s += stub(c, b, p, p.px, cy - off(p.px - cx));
+    else s += stub(c, b, p, p.px, cy + off(p.px - cx));
   }
   return s;
 }
 const circleOp = (sym, what) => ({
   options: {}, ports: () => ({ W: ['a', 'b'], E: ['y'] }), dirs: sideDirs, label: () => sym,
   size: (b, { f }) => { const d = Math.max(46, f.sym * 2.1); return [d, d]; }, draw: circleDraw,
-  example: `blocks: {u: {type: ${what}}}`, doc: `circled '${sym}' operator, inputs a, b -> output y`,
+  example: `blocks: {u: {type: ${what}}}`, doc: `circled '${sym}'${what === 'cmp' ? ', equal-width inputs, 1-bit y' : ''}`,
 });
 
 function andDraw(c, { x, y, w, h }, b) {
   const inv = b.type === 'nand', bw = inv ? w - 7 : w;
   const r = Math.min(h / 2, bw * 0.55), bx = x + bw - r;   // quarter arcs + straight right edge keep tall gates inside the box
   let s = c.S`<path d="M${x} ${y} H${bx} A${r} ${r} 0 0 1 ${x + bw} ${y + r} V${y + h - r} A${r} ${r} 0 0 1 ${bx} ${y + h} H${x} Z" ${c.paint(b, c.t.gate)}/>`;
-  if (inv) s += c.S`<circle cx="${x + w - 4}" cy="${y + h / 2}" r="3.5" fill="${c.t.bubble}" ${c.sw(1.4)}/>`;
+  if (inv) s += c.S`<circle cx="${x + w - 4}" cy="${y + h / 2}" r="3.5" fill="${c.t.bubble}" ${c.sw(1.4, { stroke: b.stroke })}/>`;
   return s;
 }
 
 function orDraw(c, { x, y, w, h, ports }, b) {
-  const { S, line } = c, xorg = b.type === 'xor' || b.type === 'xnor', inv = b.type === 'nor' || b.type === 'xnor';
+  const { S } = c, xorg = b.type === 'xor' || b.type === 'xnor', inv = b.type === 'nor' || b.type === 'xnor';
   const bw = inv ? w - 7 : w, gx = xorg ? x + 6 : x, gw = bw - (gx - x);
   let s = S`<path d="M${gx} ${y} Q${gx + gw * 0.62} ${y} ${x + bw} ${y + h / 2} Q${gx + gw * 0.62} ${y + h} ${gx} ${y + h} Q${gx + gw * 0.22} ${y + h / 2} ${gx} ${y} Z" ${c.paint(b, c.t.gate)}/>`;
-  if (xorg) s += S`<path d="M${x} ${y} Q${x + gw * 0.22} ${y + h / 2} ${x} ${y + h}" fill="none" ${c.sw(1.4)}/>`;
-  if (inv) s += S`<circle cx="${x + w - 4}" cy="${y + h / 2}" r="3.5" fill="${c.t.bubble}" ${c.sw(1.4)}/>`;
+  if (xorg) s += S`<path d="M${x} ${y} Q${x + gw * 0.22} ${y + h / 2} ${x} ${y + h}" fill="none" ${c.sw(1.4, { stroke: b.stroke })}/>`;
+  if (inv) s += S`<circle cx="${x + w - 4}" cy="${y + h / 2}" r="3.5" fill="${c.t.bubble}" ${c.sw(1.4, { stroke: b.stroke })}/>`;
   for (const p of ports) if (p.side === 'W') {
     const u = (y + h - p.py) / h;   // back curve is a quadratic with linear y, so solve x directly
-    s += line(p.px, p.py, gx + 2 * u * (1 - u) * gw * 0.22, p.py);
-  }
+    s += stub(c, b, p, gx + 2 * u * (1 - u) * gw * 0.22, p.py);
+  } else s += portMark(c, b, p);
   return s;
 }
+function gateSize(b, { f }, triangular = false) {
+  const w = triangular ? 40 : 52, h = triangular ? 34 : 22 * Math.max(b.ports.W.length, 2) + 12;
+  if (!b.label) return [w, h];
+  const labelW = measure(b.label, f.op), labelH = f.op + extraH(b.label, f.op);
+  return [Math.max(w, (labelW + 16) * (triangular ? 2 : 1.65) + 12), Math.max(h, (labelH + 6) * (triangular ? 3 : 2))];
+}
+const gateDraw = (draw, triangular = false) => (c, n, b) => draw(c, n, b) + (b.label
+  ? c.text(n.x + n.w * (triangular ? 0.3 : 0.49), n.y + n.h / 2 + c.f.op * 0.35, b.label, { sz: c.f.op }) : '');
+
 const nGate = (draw, what) => ({
-  options: { n: 'int' }, ports: (b) => ({ W: idx('in', b.n ?? 2), E: ['y'] }), dirs: sideDirs,
-  widthGroups: (b) => [[...idx('in', b.n ?? 2), 'y']],
-  size: (b) => [52, 22 * Math.max(b.ports.W.length, 2) + 12], draw,
-  example: `blocks: {g: {type: ${what}, n: 3}}`, doc: `${what.toUpperCase()} gate, inputs in0..in{n-1} (n default 2) -> output y`,
+  options: { n: 'int' }, ports: (b) => ({ W: idx('in', b.n), E: ['y'] }), dirs: sideDirs,
+  widthGroups: (b) => [[...idx('in', b.n), 'y']],
+  label: () => '', size: gateSize, draw: gateDraw(draw === andDraw ? marked(draw) : draw),
+  example: `blocks: {g: {type: ${what}, n: 3}}`, doc: `${what.toUpperCase()} gate, in0..in{n-1} (default n=2)`,
 });
 
-const boxMargins = (b, fs) => bands(b, fs);
+function boxMargins(b, fs) {
+  const bd = bands(b, fs);
+  if (CLOCKED.has(b.type) && b.init != null) bd.top += extraH(b.init, fonts(fs).mux);
+  return bd;
+}
 
 // split/concat: parts [8, 8] (names p0, p1) or {hi: 8, lo: 8}; first part = most significant bits
-const partList = (b, p) => (Array.isArray(b.parts) ? b.parts.map((w, i) => [`${p}${i}`, w]) : Object.entries(b.parts ?? { [`${p}0`]: 1, [`${p}1`]: 1 }));
+function partList({ parts }, p) {
+  const list = Array.isArray(parts) ? parts.map((w, i) => [`${p}${i}`, w]) : isObj(parts) ? Object.entries(parts) : [];
+  return list.length && list.length <= 64 && list.every(([, w]) => okWidth(w)) ? list : [[`${p}0`, 1], [`${p}1`, 1]];
+}
 const partRanges = (b, p) => {
   let hi = partList(b, p).reduce((a, [, w]) => a + w, 0);
   return Object.fromEntries(partList(b, p).map(([n, w]) => { const r = w > 1 ? `[${hi - 1}:${hi - w}]` : `[${hi - 1}]`; hi -= w; return [n, r]; }));
@@ -142,12 +182,12 @@ const bar = (many, one, pfx, bus) => ({
   widths: (b) => ({ ...Object.fromEntries(partList(b, pfx)), [bus]: sumParts(b, pfx) }),
   size: (b, { f }) => [Math.max(...Object.values(partRanges(b, pfx)).map((r) => measure(r, f.mux))) + 22, 22 * Math.max(partList(b, pfx).length, 2) + 8],
   draw(c, { x, y, w, h, ports }, b) {
-    const { S, text, line, f } = c, bx = many === 'E' ? x + 6 : x + w - 12, rg = partRanges(b, pfx);
+    const { S, text, f } = c, bx = many === 'E' ? x + 6 : x + w - 12, rg = partRanges(b, pfx);
     const wd = { ...Object.fromEntries(partList(b, pfx)), [bus]: sumParts(b, pfx) };
     let s = S`<rect x="${bx}" y="${y}" width="6" height="${h}" ${c.paint(b, c.t.stroke, 1)}/>`;
     for (const p of ports) {
       const e = p.side === 'E' ? bx + 6 : bx;
-      s += line(p.px, p.py, e, p.py, wd[p.name] > 1 ? c.t.bus : c.t.wire);
+      s += stub(c, b, p, e, p.py, wd[p.name] > 1 ? c.t.bus : c.t.wire);
       if (p.side === many) s += text(many === 'E' ? bx + 9 : x + 2, p.py - 4, rg[p.name], { a: 'start', sz: f.mux });
     }
     return s;
@@ -157,6 +197,32 @@ const bar = (many, one, pfx, bus) => ({
     ? 'bus splitter: a (width = sum of parts) -> one E output per part (o0.. or the parts names), MSB part first; parts: [8, 8] or {hi: 8, lo: 8}'
     : 'bus concatenation: one W input per part (in0.. or the parts names), MSB part first -> y (width = sum of parts)',
 });
+
+function muxSize(b, { f }) {
+  const lanes = b.ports[b.type === 'mux' ? 'W' : 'E'].map((_, i) => b.labels?.[i] ?? i);
+  const title = b.label ? measure(b.label, f.op) + 14 : 0;
+  const pitch = Math.max(28, ...lanes.map(l => f.mux + extraH(l, f.mux) + 10));
+  return [Math.max(34, maxW(lanes, f.mux) + title + 20),
+    Math.max(pitch * Math.max(lanes.length, 2) + 18, f.op + extraH(b.label, f.op) + 42)];
+}
+
+function muxDraw(c, { x, y, w, h, ports }, b) {
+  const mux = b.type === 'mux', side = mux ? 'W' : 'E', dir = mux ? 1 : -1;
+  const wide = mux ? x : x + w, narrow = wide + dir * w, k = Math.min(14, h * 0.18);
+  let s = c.S`<path d="M${wide} ${y} L${narrow} ${y + k} L${narrow} ${y + h - k} L${wide} ${y + h} Z" ${c.paint(b, c.t.op)}/>`;
+  if (b.label) s += c.text(narrow - dir * 9, y + h / 2 + c.f.op * 0.35, b.label, { a: mux ? 'end' : 'start', sz: c.f.op });
+  let i = 0;
+  for (const p of ports) {
+    if (p.side === side) {
+      if (!isClock(b, p)) s += c.text(wide + dir * 8, p.py + c.f.mux * 0.35, b.labels?.[i] ?? i, { a: mux ? 'start' : 'end', sz: c.f.mux });
+      i++;
+    }
+    const slope = k * dir * (p.px - wide) / w;
+    if (p.side === 'S' || p.side === 'N') s += stub(c, b, p, p.px, p.side === 'S' ? y + h - slope : y + slope);
+    else s += portMark(c, b, p);
+  }
+  return s;
+}
 
 export const REGISTRY = {
   box: {
@@ -171,42 +237,45 @@ export const REGISTRY = {
     widths: () => ({ en: 1, clk: 1, rst: 1 }), widthGroups: () => [['d', 'q']],
     size: boxSize, margins: boxMargins, draw: boxDraw,
     example: 'blocks: {r: {type: reg, label: count, en: true, rst: async, init: 0}}',
-    doc: 'clocked register: d (+ en when en: true) -> q, clock triangle; clk: true adds S port clk (clk: name wires it from that input); rst: true|async|sync adds S port rst; init: value is shown',
+    doc: 'register with optional en, S clk (true or input name), S rst (true|async|sync) and displayed init',
+  },
+  pipereg: {
+    options: { lanes: 'int', clk: 'clock' }, clocks: ['clk'], label: () => '',
+    ports: (b) => ({ W: idx('in', b.lanes, 1), E: idx('out', b.lanes, 1), S: ['clk'] }), dirs: sideDirs,
+    widths: () => ({ clk: 1 }),
+    widthGroups: (b) => idx('in', b.lanes, 1).map((name, i) => [name, `out${i}`]),
+    size: (b, { f }) => [Math.max(28, measure(b.label, f.op) + 18),
+      Math.max(64, 24 * Math.max(b.ports.W.length, b.ports.E.length) + 28) + (b.label ? f.op + extraH(b.label, f.op) + 6 : 0)],
+    margins: (b, fs) => ({ top: b.label ? fonts(fs).op + extraH(b.label, fonts(fs).op) + 8 : 6, bottom: 14 }),
+    draw: marked((c, { x, y, w, h }, b) => c.S`<rect x="${x}" y="${y}" width="${w}" height="${h}" ${c.paint(b, c.t.reg)}/>`
+      + (b.label ? c.text(x + w / 2, y + c.f.op + 4 + extraH(b.label, c.f.op) / 2, b.label, { sz: c.f.op }) : '')),
+    example: 'blocks: {stage: {type: pipereg, lanes: 2}}',
+    doc: 'pipeline register, inN -> outN per lane (1..16, default 1), shared clk',
   },
   mux: {
-    options: { n: 'int', labels: 'list' }, ports: (b) => ({ W: idx('in', b.n ?? 2), S: ['sel'], E: ['y'] }), dirs: sideDirs,
-    widthGroups: (b) => [[...idx('in', b.n ?? 2), 'y']],
-    size: (b) => [34, 28 * Math.max(b.ports.W.length, 2) + 18],
-    draw(c, { x, y, w, h, ports }, b) {
-      const { S, text, line, f } = c, k = Math.min(14, h * 0.18), slope = (px) => k * (px - x) / w;
-      let s = S`<path d="M${x} ${y} L${x + w} ${y + k} L${x + w} ${y + h - k} L${x} ${y + h} Z" ${c.paint(b, c.t.op)}/>`;
-      ports.filter((p) => p.side === 'W').forEach((p, i) => { s += text(x + 8, p.py + 3, b.labels?.[i] ?? i, { sz: f.mux }); });
-      for (const p of ports) {
-        if (p.side === 'S') s += line(p.px, p.py, p.px, y + h - slope(p.px));
-        if (p.side === 'N') s += line(p.px, p.py, p.px, y + slope(p.px));
-      }
-      return s;
-    },
-    example: 'blocks: {m: {type: mux, n: 4, labels: [a, b, c, d]}}', doc: 'multiplexer trapezoid: in0..in{n-1} + sel -> y; labels names the inputs',
+    options: { n: 'int', labels: 'list' }, ports: (b) => ({ W: idx('in', b.n), S: ['sel'], E: ['y'] }), dirs: sideDirs,
+    widthGroups: (b) => [[...idx('in', b.n), 'y']],
+    label: () => '', size: muxSize, draw: muxDraw,
+    example: 'blocks: {m: {type: mux, n: 4, labels: [a, b, c, d]}}', doc: 'multiplexer, labels for in0..in{n-1}',
   },
   op: {
     options: { binary: 'bool' }, ports: (b) => ({ W: ['a', ...(b.binary ? ['b'] : [])], E: ['y'] }), dirs: sideDirs,
     widthGroups: () => [['a', 'b', 'y']],
     size: (b, { f }) => [Math.max(measure(b.label, f.op) + 24, 56), Math.max(b.ports.W.length, b.ports.E.length) * 24 + 16 + extraH(b.label, f.op)],
-    draw: (c, { x, y, w, h }, b) => c.S`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" ${c.paint(b, c.t.op)}/>`
-      + c.text(x + w / 2, y + h / 2 + c.f.op * 0.35, b.label, { sz: c.f.op }),
+    draw: marked((c, { x, y, w, h }, b) => c.S`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" ${c.paint(b, c.t.op)}/>`
+      + c.text(x + w / 2, y + h / 2 + c.f.op * 0.35, b.label, { sz: c.f.op })),
     example: 'blocks: {s: {type: op, label: ">> 6"}}', doc: 'rounded operator box with a text label: a (+ b when binary: true) -> y',
   },
   const: {
     options: {}, ports: () => ({ E: ['y'] }), dirs: sideDirs, label: () => '0',
     size: (b, { f }) => [Math.max(measure(b.label, f.op) + 10, 22), 18 + extraH(b.label, f.op)],
-    draw: (c, { x, y, w, h }, b) => c.text(x + w / 2, y + h / 2 + c.f.op * 0.35, b.label ?? '0', { sz: c.f.op }),
+    draw: marked((c, { x, y, w, h }, b) => c.text(x + w / 2, y + h / 2 + c.f.op * 0.35, b.label ?? '0', { sz: c.f.op })),
     example: 'blocks: {k: {type: const, label: "0"}}', doc: 'constant value text (label, default 0) -> y',
   },
   add: circleOp('+', 'add'),
   sub: circleOp('−', 'sub'),
   mul: circleOp('×', 'mul'),
-  cmp: circleOp('=', 'cmp'),
+  cmp: { ...circleOp('=', 'cmp'), widths: () => ({ y: 1 }), widthGroups: () => [['a', 'b']] },
   and: nGate(andDraw, 'and'),
   or: nGate(orDraw, 'or'),
   xor: nGate(orDraw, 'xor'),
@@ -215,52 +284,45 @@ export const REGISTRY = {
   xnor: nGate(orDraw, 'xnor'),
   not: {
     options: {}, ports: () => ({ W: ['a'], E: ['y'] }), dirs: sideDirs, widthGroups: () => [['a', 'y']],
-    size: () => [40, 34],
-    draw: (c, { x, y, w, h }, b) => c.S`<path d="M${x} ${y} L${x + w - 7} ${y + h / 2} L${x} ${y + h} Z" ${c.paint(b, c.t.gate)}/><circle cx="${x + w - 4}" cy="${y + h / 2}" r="3.5" fill="${c.t.bubble}" ${c.sw(1.4)}/>`,
+    label: () => '', size: (b, ctx) => gateSize(b, ctx, true),
+    draw: gateDraw(marked((c, { x, y, w, h }, b) => c.S`<path d="M${x} ${y} L${x + w - 7} ${y + h / 2} L${x} ${y + h} Z" ${c.paint(b, c.t.gate)}/><circle cx="${x + w - 4}" cy="${y + h / 2}" r="3.5" fill="${c.t.bubble}" ${c.sw(1.4, { stroke: b.stroke })}/>`), true),
     example: 'blocks: {i: {type: not}}', doc: 'inverter: a -> y',
   },
   buf: {
     options: { en: 'bool' }, ports: (b) => ({ W: ['a'], E: ['y'], S: b.en ? ['en'] : [] }), dirs: sideDirs,
-    widths: () => ({ en: 1 }), widthGroups: () => [['a', 'y']], size: () => [40, 34],
-    draw(c, { x, y, w, h, ports }, b) {
+    widths: () => ({ en: 1 }), widthGroups: () => [['a', 'y']], label: () => '', size: (b, ctx) => gateSize(b, ctx, true),
+    draw: gateDraw((c, { x, y, w, h, ports }, b) => {
       let s = c.S`<path d="M${x} ${y} L${x + w} ${y + h / 2} L${x} ${y + h} Z" ${c.paint(b, c.t.gate)}/>`;
       for (const p of ports) {
-        if (p.side === 'S') s += c.line(p.px, p.py, p.px, y + h - (h / 2) * ((p.px - x) / w));
-        if (p.side === 'N') s += c.line(p.px, p.py, p.px, y + (h / 2) * ((p.px - x) / w));
+        if (p.side === 'S') s += stub(c, b, p, p.px, y + h - (h / 2) * ((p.px - x) / w));
+        else if (p.side === 'N') s += stub(c, b, p, p.px, y + (h / 2) * ((p.px - x) / w));
+        else s += portMark(c, b, p);
       }
       return s;
-    },
+    }, true),
     example: 'blocks: {b: {type: buf, en: true}}', doc: 'buffer / tri-state (en: true adds S en): a -> y',
   },
   demux: {
-    options: { n: 'int', labels: 'list' }, ports: (b) => ({ W: ['a'], S: ['sel'], E: idx('y', b.n ?? 2) }), dirs: sideDirs,
-    widthGroups: (b) => [['a', ...idx('y', b.n ?? 2)]],
-    size: (b) => [34, 28 * Math.max(b.ports.E.length, 2) + 18],
-    draw(c, { x, y, w, h, ports }, b) {
-      const { S, text, line, f } = c, k = Math.min(14, h * 0.18), slope = (px) => k * (x + w - px) / w;
-      let s = S`<path d="M${x} ${y + k} L${x + w} ${y} L${x + w} ${y + h} L${x} ${y + h - k} Z" ${c.paint(b, c.t.op)}/>`;
-      ports.filter((p) => p.side === 'E').forEach((p, i) => { s += text(x + w - 8, p.py + 3, b.labels?.[i] ?? i, { sz: f.mux }); });
-      for (const p of ports) {
-        if (p.side === 'S') s += line(p.px, p.py, p.px, y + h - slope(p.px));
-        if (p.side === 'N') s += line(p.px, p.py, p.px, y + slope(p.px));
-      }
-      return s;
-    },
-    example: 'blocks: {d: {type: demux, n: 4}}', doc: 'demux trapezoid: a + sel -> y0..y{n-1}; labels names outputs',
+    options: { n: 'int', labels: 'list' }, ports: (b) => ({ W: ['a'], S: ['sel'], E: idx('y', b.n) }), dirs: sideDirs,
+    widthGroups: (b) => [['a', ...idx('y', b.n)]],
+    label: () => '', size: muxSize, draw: muxDraw,
+    example: 'blocks: {d: {type: demux, n: 4}}', doc: 'demultiplexer, labels for y0..y{n-1}',
   },
   alu: {
     options: { flags: 'bool' }, ports: (b) => ({ W: ['a', 'b'], S: ['op'], E: ['y', ...(b.flags ? ['flags'] : [])] }), dirs: sideDirs,
     widthGroups: () => [['a', 'b', 'y']], label: () => 'ALU',
-    size: (b) => [64, Math.max(84, Math.max(b.ports.W.length, b.ports.E.length) * 30 + 24)],
+    size: (b, { f }) => [Math.max(64, measure(b.label, f.title) * 1.1 + 38),
+      Math.max(84, Math.max(b.ports.W.length, b.ports.E.length) * 30 + 24, f.title + extraH(b.label, f.title) + 52)],
     draw(c, { x, y, w, h, ports }, b) {
-      const { S, text, line, f } = c, k = Math.min(18, h * 0.22), my = y + h / 2, nw = Math.min(14, w * 0.22), nh = Math.min(12, h * 0.14);
+      const { S, text, f } = c, k = Math.min(18, h * 0.22), my = y + h / 2, nw = Math.min(14, w * 0.22), nh = Math.min(12, h * 0.14);
       const slope = (px) => k * (px - x) / w;
       let s = S`<path d="M${x} ${y} L${x + w} ${y + k} L${x + w} ${y + h - k} L${x} ${y + h} L${x} ${my + nh} L${x + nw} ${my} L${x} ${my - nh} Z" ${c.paint(b, c.t.op)}/>`;
-      s += text(x + w * 0.56, my + f.title * 0.35, b.label, { bold: true, sz: f.title });
+      s += text(x + (w + nw) / 2, my + f.title * 0.35, b.label, { bold: true, sz: f.title });
       for (const p of ports) {
-        if (p.side === 'W' && Math.abs(p.py - my) < nh) s += line(p.px, p.py, x + nw * (1 - Math.abs(p.py - my) / nh), p.py);
-        if (p.side === 'S') s += line(p.px, p.py, p.px, y + h - slope(p.px));
-        if (p.side === 'N') s += line(p.px, p.py, p.px, y + slope(p.px));
+        if (p.side === 'W' && Math.abs(p.py - my) < nh) s += stub(c, b, p, x + nw * (1 - Math.abs(p.py - my) / nh), p.py);
+        else if (p.side === 'S') s += stub(c, b, p, p.px, y + h - slope(p.px));
+        else if (p.side === 'N') s += stub(c, b, p, p.px, y + slope(p.px));
+        else s += portMark(c, b, p);
       }
       return s;
     },
@@ -275,8 +337,8 @@ export const REGISTRY = {
   },
   decoder: {
     options: { n: 'int', en: 'bool' },
-    ports: (b) => ({ W: ['a', ...(b.en ? ['en'] : [])], E: idx('y', b.n ?? 4) }), dirs: sideDirs,
-    widths: (b) => ({ en: 1, ...Object.fromEntries(idx('y', b.n ?? 4).map((p) => [p, 1])) }), label: (name) => name,
+    ports: (b) => ({ W: ['a', ...(b.en ? ['en'] : [])], E: idx('y', b.n, 4) }), dirs: sideDirs,
+    widths: (b) => ({ en: 1, ...Object.fromEntries(idx('y', b.n, 4).map((p) => [p, 1])) }), label: (name) => name,
     size: boxSize, margins: boxMargins, draw: boxDraw,
     example: 'blocks: {dec: {type: decoder, n: 4, en: true}}', doc: 'decoder: a (+ en) -> 1-bit y0..y{n-1} (n default 4)',
   },
@@ -312,6 +374,14 @@ export const REGISTRY = {
     widths: () => ({ wr: 1, rd: 1, full: 1, empty: 1, clk: 1, rst: 1 }), widthGroups: () => [['din', 'dout']], label: (name) => name,
     size: boxSize, margins: boxMargins, draw: boxDraw,
     example: 'blocks: {q: {type: fifo, rst: sync}}', doc: 'FIFO: din, wr, rd -> dout, full, empty; optional S clk/rst',
+  },
+  dcfifo: {
+    options: {}, clocks: ['wclk', 'rclk'], label: (name) => name,
+    ports: () => ({ W: ['wdata', 'wr', 'wclk'], E: ['rdata', 'empty', 'full'], S: ['rd', 'rclk'] }), dirs: sideDirs,
+    widths: () => ({ wr: 1, rd: 1, wclk: 1, rclk: 1, full: 1, empty: 1 }), widthGroups: () => [['wdata', 'rdata']],
+    size: boxSize, margins: boxMargins, draw: boxDraw,
+    example: 'blocks: {q: {type: dcfifo}}',
+    doc: 'dual-clock FIFO with wclk and rclk',
   },
   split: bar('E', 'split', 'o', 'a'),
   concat: bar('W', 'concat', 'in', 'y'),
