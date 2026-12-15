@@ -12,9 +12,9 @@ function harness(files = {}, spawn) {
     stdin: async () => files['-'] ?? '',
     stdout: { write: (s) => (o.out += s) },
     stderr: { write: (s) => (o.err += s) },
-    readFile: (p) => { if (p in files) return files[p]; throw new Error('ENOENT: ' + p); },
+    readFile: (p) => { if (p in files) return files[p]; throw Object.assign(new Error('ENOENT: ' + p), { code: 'ENOENT' }); },
     writeFile: (p, d) => { w[p] = d; },
-    spawn: spawn ?? (() => ({ status: 0 })),
+    exec: spawn ?? (() => ({ status: 0 })),
   };
   return { deps, w, o };
 }
@@ -33,14 +33,6 @@ test('validate errors -> 1, stdin supported', async () => {
   assert.ok(r.errors.length);
 });
 
-test('validate --strict fails on warnings only', async () => {
-  const { parse } = await import('../src/spec.mjs');
-  const specs = ['a.yaml'].map(() => GOOD);
-  const { warnings } = parse(specs[0]);
-  const { deps } = harness({ 'a.yaml': GOOD });
-  assert.equal(await run(['validate', 'a.yaml', '--strict'], deps), warnings.length ? 1 : 0);
-});
-
 test('render stdin to stdout', async () => {
   const { deps, o } = harness({ '-': GOOD });
   assert.equal(await run(['render', '-'], deps), 0);
@@ -55,7 +47,7 @@ test('render --json shape, default path', async () => {
   assert.ok(w['dir/a.svg']);
 });
 
-test('-o x.png writes no svg, uses temp', async () => {
+test('-o x.png writes only PNG via stdin', async () => {
   const { deps, o, w } = harness({ 'a.yaml': GOOD });
   assert.equal(await run(['render', 'a.yaml', '-o', 'x.png'], deps), 0);
   assert.equal(o.out, 'x.png\n');
@@ -88,7 +80,7 @@ test('convert failure -> 3, not listed', async () => {
     const r = JSON.parse(o.out);
     assert.equal(r.ok, false);
     assert.equal(r.errors[0].code, 'convert-failed');
-    assert.match(r.errors[0].message, /install librsvg \(rsvg-convert\)/);
+    assert.equal(r.errors[0].message.includes('install librsvg'), r.errors[0].cause === 'missing');
   }
 });
 

@@ -34,7 +34,7 @@ function cli(args, src = DP()) {
   const o = { out: '', err: '' };
   return run(args, {
     stdin: async () => src, stdout: { write: (s) => (o.out += s) }, stderr: { write: (s) => (o.err += s) },
-    readFile: (p) => { if (p === 'a.yaml') return src; throw new Error('ENOENT: ' + p); }, writeFile: () => {}, spawn: () => ({ status: 0 }),
+    readFile: (p) => { if (p === 'a.yaml') return src; throw Object.assign(new Error('ENOENT: ' + p), { code: 'ENOENT' }); }, writeFile: () => {}, spawn: () => ({ status: 0 }),
   }).then((code) => ({ code, ...o }));
 }
 
