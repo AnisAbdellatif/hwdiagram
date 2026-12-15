@@ -29,6 +29,15 @@ const makeUniq = (seed = []) => {
   };
 };
 const sl = (ref, lo, len, w) => (len === w ? ref : len === 1 ? `${ref}[${lo}]` : `${ref}[${lo + len - 1}:${lo}]`);
+const fmtRange = (lo, len, w, offset = 0, upto = false) => {
+  if (upto) {
+    const left = offset + w - lo - len, right = offset + w - 1 - lo;
+    return len === 1 ? `[${left}]` : `[${left}:${right}]`;
+  }
+  const hi = offset + lo + len - 1, low = offset + lo;
+  return len === 1 ? `[${low}]` : `[${hi}:${low}]`;
+};
+const ioDecl = (name, bits, offset, upto) => (offset || upto ? { width: bits.length, label: `${name}${fmtRange(0, bits.length, bits.length, offset, upto)}` } : bits.length);
 const ioWidth = (v) => (isObj(v) ? v.width : v);
 const isLow = (v) => v === 0 || (typeof v === 'string' && /^0+$/.test(v));
 const fmtInit = (v) => {
@@ -80,18 +89,20 @@ function convertModule(name, mods, ctx) {
 
   for (const [p, portDef] of Object.entries(isObj(m.ports) ? m.ports : {})) {
     const { direction, bits } = portDef ?? {};
+    const offset = Number.isInteger(portDef?.offset) ? portDef.offset : 0;
+    const upto = !!portDef?.upto;
     if (!Array.isArray(bits) || !bits.length) { warnings.push(`port '${p}' has no bits; omitted`); continue; }
     const n = uniq(p);
     if (direction === 'output') {
-      spec.outputs[n] = bits.length;
-      sinks.push({ ref: n, bits });
+      spec.outputs[n] = ioDecl(n, bits, offset, upto);
+      sinks.push({ ref: n, bits, offset, upto });
       portMap.set(p, { name: n, dir: 'out', width: bits.length });
     } else if (direction === 'inout') {
-      inouts.push({ rawP: p, name: n, bits });
+      inouts.push({ rawP: p, name: n, bits, offset, upto });
     } else {
       if (direction !== 'input') warnings.push(`port '${p}' is ${direction}; treated as an input`);
-      spec.inputs[n] = bits.length;
-      bits.forEach((b, i) => drv.set(b, { ref: n, i, w: bits.length }));
+      spec.inputs[n] = ioDecl(n, bits, offset, upto);
+      bits.forEach((b, i) => drv.set(b, { ref: n, i, w: bits.length, offset, upto }));
       portMap.set(p, { name: n, dir: 'in', width: bits.length });
     }
   }
@@ -245,22 +256,22 @@ function convertModule(name, mods, ctx) {
       cellName = uniq(intName ?? fallback);
     }
     if (extraWarn) warnings.push(`cell '${cellName}': ${extraWarn}`);
-    return { name: cellName, block, ports };
+    return { name: cellName, block, ports, portWidths: new Map(ports.map(([p, bits]) => [p, bits.length])) };
   });
 
   for (const c of cells) for (const [p, bits, d] of c.ports) if (d === 'out') bits.forEach((b, i) => drv.set(b, { ref: `${c.name}.${p}`, i, w: bits.length }));
 
   // Resolve inout ports after cell outputs: internally driven -> bidirectional output, else bidirectional input.
-  for (const { rawP, name: n, bits } of inouts) {
+  for (const { rawP, name: n, bits, offset, upto } of inouts) {
     const driven = bits.some((b) => typeof b === 'number' && drv.has(b));
     if (driven) {
-      spec.outputs[n] = bits.length;
-      sinks.push({ ref: n, bits, bidir: true });
+      spec.outputs[n] = ioDecl(n, bits, offset, upto);
+      sinks.push({ ref: n, bits, offset, upto, bidir: true });
       portMap.set(rawP, { name: n, dir: 'out', width: bits.length });
       warnings.push(`port '${rawP}' is inout; drawn as a bidirectional output`);
     } else {
-      spec.inputs[n] = bits.length;
-      bits.forEach((b, i) => drv.set(b, { ref: n, i, w: bits.length, bidir: true }));
+      spec.inputs[n] = ioDecl(n, bits, offset, upto);
+      bits.forEach((b, i) => drv.set(b, { ref: n, i, w: bits.length, offset, upto, bidir: true }));
       portMap.set(rawP, { name: n, dir: 'in', width: bits.length });
       warnings.push(`port '${rawP}' is inout; drawn as a bidirectional input`);
     }
@@ -286,7 +297,7 @@ function convertModule(name, mods, ctx) {
     for (const [p, bits, d] of c.ports) if (d === 'in') sinks.push({ ref: `${c.name}.${p}`, bits });
   }
 
-  const consts = new Map();
+  const consts = new Map(), fullConn = new Set(), slicedConn = new Set();
   for (const sink of sinks) {
     const { ref, bits } = sink;
     for (let i = 0, j; i < bits.length; i = j) {
@@ -300,15 +311,44 @@ function convertModule(name, mods, ctx) {
       if (isC) {
         const v = bits.slice(i, j).reverse().join(''), lit = `${len}'b${v}`;
         if (!consts.has(lit)) { const k = uniq(`k${len}_${v}`); consts.set(lit, k); spec.blocks[k] = { type: 'const', label: lit }; }
-        spec.nets.push(`${consts.get(lit)}.y -> ${to} : ${len}${style}`);
+        const dstRange = len < bits.length && (sink.offset || sink.upto) ? `${ref}${fmtRange(i, len, bits.length, sink.offset, sink.upto)}` : '';
+        const lbl = dstRange ? ` ${dstRange}` : '';
+        spec.nets.push(`${consts.get(lit)}.y -> ${to} : ${len}${lbl}${style}`);
+        (len === bits.length ? fullConn : slicedConn).add(ref);
       } else if (!d) warnings.push(`${to}: ${len} undriven bit(s)`);
       else {
-        const rawSig = netNames.internal.get(bits.slice(i, j).join(','));
+        (len === d.w ? fullConn : slicedConn).add(d.ref);
+        (len === bits.length ? fullConn : slicedConn).add(ref);
+        const srcRange = len < d.w && (d.offset || d.upto) ? `${d.ref}${fmtRange(d.i, len, d.w, d.offset, d.upto)}` : null;
+        const dstRange = len < bits.length && (sink.offset || sink.upto) ? `${ref}${fmtRange(i, len, bits.length, sink.offset, sink.upto)}` : null;
+        const rangeLbl = srcRange && dstRange ? `${srcRange}, ${dstRange}` : srcRange ?? dstRange;
+        const rawSig = !rangeLbl ? netNames.internal.get(bits.slice(i, j).join(',')) : null;
         const sig = rawSig ? cleanNetLabel(rawSig) : '';
-        const lbl = sig && sig !== d.ref && sig !== ref ? ` ${sig}` : '';
+        const lblText = rangeLbl || (sig && sig !== d.ref && sig !== ref ? sig : '');
+        const lbl = lblText ? ` ${lblText}` : '';
         spec.nets.push(`${sl(d.ref, d.i, len, d.w)} -> ${to} : ${len}${lbl}${style}`);
       }
     }
+  }
+
+  // Declare explicit port widths on built-in blocks whose sliced-only ports would otherwise lose their full width.
+  for (const c of cells) {
+    if (c.block.ports || !has(REGISTRY, c.block.type)) continue;
+    const ent = REGISTRY[c.block.type];
+    const clk = 'clk' in ent.options && (ctx.isTop && spec.clock ? c.block.clk !== false : !!c.block.clk);
+    const args = { ...c.block, clk };
+    const fixed = ent.widths?.(args) ?? {};
+    const groups = ent.widthGroups?.(c.block) ?? [];
+    const resolved = (p) => has(fixed, p) || fullConn.has(`${c.name}.${p}`)
+      || groups.some((g) => g.includes(p) && g.some((q) => has(fixed, q) || fullConn.has(`${c.name}.${q}`)));
+    const needsWidths = [...c.portWidths.keys()].some((p) => slicedConn.has(`${c.name}.${p}`) && !resolved(p));
+    if (!needsWidths) continue;
+    const rawPorts = ent.ports(args), declared = {};
+    for (const [side, list] of Object.entries(rawPorts)) {
+      if (!list.length) continue;
+      declared[side] = list.map((p) => (c.portWidths.get(p) > 0 ? `${p}:${c.portWidths.get(p)}` : p));
+    }
+    c.block.ports = declared;
   }
   for (const k of ['inputs', 'outputs', 'blocks', 'nets']) if (!Object.keys(spec[k]).length) delete spec[k];
   return { spec, warnings, portMap, usedModules };

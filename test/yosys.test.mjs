@@ -511,3 +511,39 @@ test('CI-23: $sdffce warning, active-low tri-state mux, $tribuf, $mem clocks, an
   assert.equal(spec.blocks.u_sub.type, 'add_2');
   assert.ok(spec.modules.add_2);
 });
+
+test('CI-26: preserve offset/upto source bit ranges and full widths on sliced-only cells', async () => {
+  const { spec, warnings } = fromYosys(load('ranges'));
+  assert.deepEqual(warnings, []);
+  const parsed = parse(spec);
+  assert.deepEqual(parsed.errors, []);
+  assert.deepEqual(parsed.warnings, []);
+  assert.deepEqual(spec.inputs.x, { width: 4, label: 'x[7:4]' });
+  assert.deepEqual(spec.inputs.u, { width: 4, label: 'u[1:4]' });
+  assert.ok(spec.nets.includes('x[3:2] -> hi_out : 2 x[7:6]'));
+  assert.ok(spec.nets.includes('x[1] -> bit5 : 1 x[5]'));
+  assert.ok(spec.nets.includes('u[3:2] -> u_out : 2 u[1:2]'));
+  // Sliced-only adder and register retain their full 8-bit port widths in the parsed model
+  assert.deepEqual(parsed.model.blocks.s.widths, { a: 8, b: 8, y: 8 });
+  assert.deepEqual(parsed.model.blocks.r.widths, { d: 8, q: 8, clk: 1 });
+  const rendered = await render(spec);
+  assert.deepEqual(rendered.errors, []);
+
+  // Also test offset on destination output (including constant + source range)
+  const dstOff = {
+    modules: {
+      off_dst: {
+        ports: {
+          x: { direction: 'input', offset: 4, bits: [2, 3, 4, 5] },
+          y: { direction: 'output', offset: 8, bits: [4, 5, '0', '1'] },
+        },
+        cells: {},
+      },
+    },
+  };
+  const { spec: s2 } = fromYosys(dstOff);
+  assert.deepEqual(parse(s2).errors, []);
+  assert.deepEqual(s2.outputs.y, { width: 4, label: 'y[11:8]' });
+  assert.ok(s2.nets.includes('x[3:2] -> y[1:0] : 2 x[7:6], y[9:8]'));
+  assert.ok(s2.nets.includes('k2_10.y -> y[3:2] : 2 y[11:10]'));
+});
