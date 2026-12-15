@@ -41,3 +41,10 @@ test('inspect groups fan-out by branch style independent of key order', async ()
   const { nets } = await inspect(spec, { metrics: false });
   assert.deepEqual(nets.map((n) => [n.to, n.style]), [[['q', 's'], { dashed: true, color: 'red' }], [['r'], { thick: true }]]);
 });
+
+test('layout relaxations reach render() warnings', async () => {
+  const { render } = await import('../src/index.mjs');
+  const r = await render('blocks: {a: {type: reg, layer: 4}, b: {type: reg, layer: 3}, c: {type: reg, layer: 2}, d: {type: reg, layer: 1}, e: {type: reg, layer: 0}}\ngroups: {g: {members: [a, b, c, d, e]}}\nnets: [a.q -> b.d, b.q -> c.d, c.q -> d.d, d.q -> e.d]\n');
+  assert.equal(r.ok, true);
+  assert.ok(r.warnings.some((w) => w.code === 'layout-relaxed'));
+});
