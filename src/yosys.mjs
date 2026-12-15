@@ -6,8 +6,11 @@ const CMP = { $eq: '==', $ne: '!=', $lt: '<', $le: '<=', $gt: '>', $ge: '>=' };
 const AB = { A: 'a', B: 'b', Y: 'y' };
 const GATE = { A: 'in0', B: 'in1', Y: 'y' };
 const FF = { D: 'd', Q: 'q', CLK: 'clk', EN: 'en', ARST: 'rst', SRST: 'rst' };
+const MAX_MOD_DEPTH = 7;
+
 const has = (o, k) => o != null && Object.hasOwn(o, k);
 const cleanLabel = (s) => String(s).replace(/^[\\$]/, '').replace(/[\x00-\x1f]/g, '') || '_';
+const cleanNetLabel = (s) => String(s).replace(/^[\\$]/, '').replace(/[\x00-\x1f{}]/g, '').trim();
 const clean = (s) => {
   const n = String(s).replace(/^[\\$]/, '').replace(/[^\w-]/g, '_') || '_';
   return badName(n) ? `${n}_` : n;
@@ -27,51 +30,165 @@ const makeUniq = (seed = []) => {
 };
 const sl = (ref, lo, len, w) => (len === w ? ref : len === 1 ? `${ref}[${lo}]` : `${ref}[${lo + len - 1}:${lo}]`);
 const ioWidth = (v) => (isObj(v) ? v.width : v);
+const isLow = (v) => v === 0 || (typeof v === 'string' && /^0+$/.test(v));
+const fmtInit = (v) => {
+  if (v === undefined || v === null || v === '') return undefined;
+  if (typeof v === 'number') return v;
+  const s = String(v);
+  if (/^0+$/.test(s)) return 0;
+  if (/^[01]+$/.test(s)) {
+    if (s.length <= 4) return `${s.length}'b${s}`;
+    return `${s.length}'h${BigInt(`0b${s}`).toString(16).toUpperCase().padStart(Math.ceil(s.length / 4), '0')}`;
+  }
+  return `${s.length}'b${s}`;
+};
 
-/** fromYosys(json, {top}) -> { spec, warnings }; throws if no top module can be picked */
-export function fromYosys(json, { top } = {}) {
-  const mods = isObj(json?.modules) ? json.modules : {}, names = Object.keys(mods);
-  const name = top ?? names.find((n) => +mods[n]?.attributes?.top) ?? (names.length === 1 ? names[0] : null);
-  if (!name || !has(mods, name)) throw new Error(`${top ? `no module '${top}'` : 'cannot pick the top module (pass --top)'}; modules: ${names.join(', ') || '(none)'}`);
+// A submodule is worth mapping to `modules:` when it is not a blackbox and has cells or internal connections.
+function hasLogic(m) {
+  if (!isObj(m) || +m.attributes?.blackbox) return false;
+  if (isObj(m.cells) && Object.keys(m.cells).length > 0) return true;
+  if (!isObj(m.ports)) return false;
+  const inBits = new Set();
+  for (const p of Object.values(m.ports)) {
+    if (p?.direction === 'input' && Array.isArray(p.bits)) p.bits.forEach((b) => inBits.add(b));
+  }
+  for (const p of Object.values(m.ports)) {
+    if (p?.direction === 'output' && Array.isArray(p.bits) && p.bits.some((b) => typeof b === 'string' || inBits.has(b))) return true;
+  }
+  return false;
+}
+
+function buildNetNameMaps(m) {
+  const portNames = isObj(m.ports) ? m.ports : {};
+  const internal = new Map(), all = new Map();
+  for (const [raw, nn] of Object.entries(isObj(m.netnames) ? m.netnames : {})) {
+    if (!isObj(nn) || nn.hide_name || raw.startsWith('$') || !Array.isArray(nn.bits) || !nn.bits.length) continue;
+    const key = nn.bits.join(',');
+    const isPort = has(portNames, raw);
+    if (!isPort && !internal.has(key)) internal.set(key, raw);
+    if (!all.has(key) || (!isPort && has(portNames, all.get(key)))) all.set(key, raw);
+  }
+  return { internal, all };
+}
+
+function convertModule(name, mods, ctx) {
   const m = mods[name], warnings = [], uniq = makeUniq(), drv = new Map(), sinks = [];
-  const spec = { title: cleanLabel(name), inputs: {}, outputs: {}, blocks: {}, nets: [] };
+  const spec = { ...(ctx.isTop && { title: cleanLabel(name) }), inputs: {}, outputs: {}, blocks: {}, nets: [] };
+  const portMap = new Map(); // raw port name -> { name, dir, width }
+  const inouts = [];
+  const netNames = buildNetNameMaps(m);
 
   for (const [p, portDef] of Object.entries(isObj(m.ports) ? m.ports : {})) {
     const { direction, bits } = portDef ?? {};
     if (!Array.isArray(bits) || !bits.length) { warnings.push(`port '${p}' has no bits; omitted`); continue; }
     const n = uniq(p);
-    if (direction === 'output') { spec.outputs[n] = bits.length; sinks.push({ ref: n, bits }); continue; }
-    if (direction !== 'input') warnings.push(`port '${p}' is ${direction}; treated as an input`);
-    spec.inputs[n] = bits.length;
-    bits.forEach((b, i) => drv.set(b, { ref: n, i, w: bits.length }));
+    if (direction === 'output') {
+      spec.outputs[n] = bits.length;
+      sinks.push({ ref: n, bits });
+      portMap.set(p, { name: n, dir: 'out', width: bits.length });
+    } else if (direction === 'inout') {
+      inouts.push({ rawP: p, name: n, bits });
+    } else {
+      if (direction !== 'input') warnings.push(`port '${p}' is ${direction}; treated as an input`);
+      spec.inputs[n] = bits.length;
+      bits.forEach((b, i) => drv.set(b, { ref: n, i, w: bits.length }));
+      portMap.set(p, { name: n, dir: 'in', width: bits.length });
+    }
   }
+
+  const usedModules = new Map();
+  const getSubmodule = (t) => {
+    if (!has(mods, t) || ctx.visiting.has(t) || ctx.depth >= MAX_MOD_DEPTH || !hasLogic(mods[t])) return null;
+    if (ctx.subModules.has(t)) return ctx.subModules.get(t);
+    const modKey = ctx.modNames(t);
+    ctx.visiting.add(t);
+    const sub = convertModule(t, mods, { ...ctx, isTop: false, depth: ctx.depth + 1 });
+    ctx.visiting.delete(t);
+    const entry = { modKey, ...sub };
+    ctx.subModules.set(t, entry);
+    return entry;
+  };
 
   const cells = Object.entries(isObj(m.cells) ? m.cells : {}).map(([cn, c]) => {
     const t = String(c?.type ?? ''), conn = isObj(c?.connections) ? c.connections : {}, pd = isObj(c?.port_directions) ? c.port_directions : {};
+    const params = isObj(c?.parameters) ? c.parameters : {};
     const label = cleanLabel(t);
     const out = (p) => (has(pd, p) ? pd[p] : (/^[YQ]$/.test(p) ? 'output' : 'input')) === 'output';
-    let block, pm, ports;
+    let block, pm, ports, subEntry = null, extraWarn = null;
+
     if (['$add', '$sub', '$mul'].includes(t)) [block, pm] = [{ type: clean(t) }, AB];
     else if (has(CMP, t)) [block, pm] = [{ type: 'cmp', label: CMP[t] }, AB];
     else if (['$and', '$or', '$xor', '$xnor'].includes(t)) [block, pm] = [{ type: clean(t) }, GATE];
     else if (t === '$not') [block, pm] = [{ type: 'not' }, AB];
-    else if (t === '$mux') [block, pm] = [{ type: 'mux' }, { A: 'in0', B: 'in1', S: 'sel', Y: 'y' }];
+    else if (t === '$tribuf' && conn.A?.length > 0 && conn.EN?.length === 1 && conn.Y?.length === conn.A.length && Object.keys(conn).every((p) => p === 'A' || p === 'EN' || p === 'Y')) {
+      block = { type: 'buf', en: true };
+      ports = [['a', conn.A, 'in'], ['en', conn.EN, 'in'], ['y', conn.Y, 'out']];
+    } else if (t === '$mux' && conn.A?.length > 0 && conn.B?.length === conn.A.length && conn.S?.length === 1 && conn.Y?.length === conn.A.length && Object.keys(conn).every((p) => p === 'A' || p === 'B' || p === 'S' || p === 'Y')) {
+      const aZ = conn.A.every((b) => b === 'z'), bZ = conn.B.every((b) => b === 'z');
+      if (aZ && !bZ) {
+        block = { type: 'buf', en: true };
+        ports = [['a', conn.B, 'in'], ['en', conn.S, 'in'], ['y', conn.Y, 'out']];
+      } else if (bZ && !aZ) {
+        block = { type: 'buf', en: true, invert: ['en'] };
+        ports = [['a', conn.A, 'in'], ['en', conn.S, 'in'], ['y', conn.Y, 'out']];
+      } else {
+        [block, pm] = [{ type: 'mux' }, { A: 'in0', B: 'in1', S: 'sel', Y: 'y' }];
+      }
+    } else if (t === '$mux') [block, pm] = [{ type: 'mux' }, { A: 'in0', B: 'in1', S: 'sel', Y: 'y' }];
     else if (t === '$pmux' && conn.S?.length >= 1 && conn.S.length < 16 && conn.A?.length > 0 && conn.Y?.length > 0 && conn.B?.length === conn.S.length * conn.A.length && Object.keys(conn).every((p) => p === 'A' || p === 'B' || p === 'S' || p === 'Y')) {
       const w = conn.A.length;
       block = { type: 'mux', n: conn.S.length + 1 };
       ports = [['in0', conn.A, 'in'], ...conn.S.map((_, k) => [`in${k + 1}`, conn.B.slice(k * w, (k + 1) * w), 'in']), ['sel', conn.S, 'in'], ['y', conn.Y, 'out']];
     } else if (/^\$(a|s)?dffc?e?$/.test(t) && conn.CLK?.length) {
-      // shortcut: CLK/EN/RST polarity and reset values are dropped; draw from the Verilog if they matter
-      [block, pm] = [{ type: 'reg', ...(conn.EN?.length && { en: true }), ...(conn.ARST?.length && { rst: 'async' }), ...(conn.SRST?.length && { rst: 'sync' }) }, FF];
+      const inv = [];
+      if (isLow(params.CLK_POLARITY)) inv.push('clk');
+      if (conn.EN?.length && isLow(params.EN_POLARITY)) inv.push('en');
+      if (conn.ARST?.length && isLow(params.ARST_POLARITY)) inv.push('rst');
+      if (conn.SRST?.length && isLow(params.SRST_POLARITY)) inv.push('rst');
+      const init = conn.ARST?.length ? fmtInit(params.ARST_VALUE) : conn.SRST?.length ? fmtInit(params.SRST_VALUE) : undefined;
+      block = {
+        type: 'reg',
+        ...(conn.EN?.length && { en: true }),
+        ...(conn.ARST?.length && { rst: 'async' }),
+        ...(conn.SRST?.length && { rst: 'sync' }),
+        ...(init !== undefined && { init }),
+        ...(inv.length && { invert: inv }),
+      };
+      pm = FF;
+      if (t === '$sdffce') extraWarn = '$sdffce enable also gates synchronous reset';
     } else if (Object.keys(conn).every((p) => 'ABY'.includes(p) && p.length === 1) && conn.A?.length && conn.Y?.length && (!conn.B || conn.B.length) && t.startsWith('$') && !/^\$mem/.test(t)) {
       [block, pm] = [{ type: 'op', label, ...(conn.B?.length && { binary: true }) }, AB];
+    } else {
+      const sub = getSubmodule(t);
+      if (sub && Object.entries(conn).every(([p, bits]) => sub.portMap.has(p) && (!Array.isArray(bits) || !bits.length || bits.length === sub.portMap.get(p).width))) {
+        subEntry = sub;
+        const connected = new Set();
+        ports = [];
+        for (const [p, bits] of Object.entries(conn)) {
+          const info = sub.portMap.get(p);
+          if (Array.isArray(bits) && bits.length > 0) {
+            ports.push([info.name, bits, info.dir]);
+            connected.add(info.name);
+          }
+        }
+        const nc = [...sub.portMap.values()].map((info) => info.name).filter((pn) => !connected.has(pn));
+        block = { type: sub.modKey, ...(nc.length && { nc }) };
+        for (const [k, v] of sub.usedModules) usedModules.set(k, v);
+        usedModules.set(sub.modKey, sub.spec);
+        if (!ctx.warnedMods.has(sub.modKey)) {
+          ctx.warnedMods.add(sub.modKey);
+          for (const w of sub.warnings) warnings.push(`module '${t}': ${w}`);
+        }
+      }
     }
+
     if (pm && Object.keys(conn).every((p) => has(pm, p) && Array.isArray(conn[p]) && conn[p].length > 0)) {
       ports = Object.entries(conn).map(([p, bits]) => [pm[p], bits, out(p) ? 'out' : 'in']);
     }
     const formalPorts = has(mods, t) && isObj(mods[t]?.ports) ? mods[t].ports : null;
     const generic = (type) => {
-      const uniqPort = makeUniq(), declW = [], declE = [], nc = [];
+      const uniqPort = makeUniq(), declW = [], declE = [], nc = [], clocks = [], inv = [];
+      const isMem = /^\$mem/.test(t);
       ports = [];
       for (const [p, bits] of Object.entries(conn)) {
         const dir = out(p) ? 'out' : 'in';
@@ -88,28 +205,76 @@ export function fromYosys(json, { top } = {}) {
         const cp = uniqPort(p);
         ports.push([cp, bits, dir]);
         (dir === 'out' ? declE : declW).push(`${cp}:${len}`);
+        if (isMem && dir === 'in' && /^(?:RD_|WR_)?CLK$/.test(p) && bits.some((b) => typeof b === 'number')) {
+          clocks.push(cp);
+          if (isLow(params[`${p}_POLARITY`])) inv.push(cp);
+        }
       }
-      block = { type, label, ports: { W: declW, E: declE }, ...(nc.length && { nc }) };
+      block = {
+        type, label, ports: { W: declW, E: declE },
+        ...(clocks.length && { clocks }),
+        ...(inv.length && { invert: inv }),
+        ...(nc.length && { nc }),
+      };
     };
     if (!ports) generic(/^\$mem/.test(t) ? 'ram' : 'box');
     // a type whose width groups would force unequal Yosys widths together becomes an op box with declared widths
     const w = new Map(ports.map(([p, bits]) => [p, bits.length]));
     const regEnt = has(REGISTRY, block.type) ? REGISTRY[block.type] : null;
     if ((regEnt?.widthGroups?.(block) ?? []).some((g) => new Set(g.filter((p) => w.has(p)).map((p) => w.get(p))).size > 1)) generic('op');
-    return { name: uniq(cn.startsWith('$') ? t : cn), block, ports };
+
+    // Pick a readable block name: explicit instance names win, else prefer visible netnames for anonymous cells.
+    let cellName;
+    if (!cn.startsWith('$') && !c?.hide_name) {
+      cellName = uniq(cn);
+    } else if (block.type === 'reg') {
+      const qBits = ports.find((p) => p[0] === 'q')?.[1];
+      const key = qBits?.join(',');
+      const intName = key && netNames.internal.get(key);
+      const anyName = intName ?? (key && netNames.all.get(key));
+      if (anyName) {
+        block.label ??= cleanLabel(anyName);
+        cellName = uniq(intName ?? `${anyName}_reg`);
+      } else {
+        cellName = uniq(t);
+      }
+    } else {
+      const outs = ports.filter((p) => p[2] === 'out' && p[1].length > 0);
+      const intName = outs.length === 1 ? netNames.internal.get(outs[0][1].join(',')) : undefined;
+      const fallback = subEntry ? subEntry.modKey : block.type === 'buf' ? 'buf' : t;
+      cellName = uniq(intName ?? fallback);
+    }
+    if (extraWarn) warnings.push(`cell '${cellName}': ${extraWarn}`);
+    return { name: cellName, block, ports };
   });
 
   for (const c of cells) for (const [p, bits, d] of c.ports) if (d === 'out') bits.forEach((b, i) => drv.set(b, { ref: `${c.name}.${p}`, i, w: bits.length }));
 
-  // clock: one top input driving every reg clock -> `clock:`; else per-reg `clk: <input>`, or a wired clk port
+  // Resolve inout ports after cell outputs: internally driven -> bidirectional output, else bidirectional input.
+  for (const { rawP, name: n, bits } of inouts) {
+    const driven = bits.some((b) => typeof b === 'number' && drv.has(b));
+    if (driven) {
+      spec.outputs[n] = bits.length;
+      sinks.push({ ref: n, bits, bidir: true });
+      portMap.set(rawP, { name: n, dir: 'out', width: bits.length });
+      warnings.push(`port '${rawP}' is inout; drawn as a bidirectional output`);
+    } else {
+      spec.inputs[n] = bits.length;
+      bits.forEach((b, i) => drv.set(b, { ref: n, i, w: bits.length, bidir: true }));
+      portMap.set(rawP, { name: n, dir: 'in', width: bits.length });
+      warnings.push(`port '${rawP}' is inout; drawn as a bidirectional input`);
+    }
+  }
+
+  // clock: one top input driving every reg clock -> `clock:` (top only); else per-reg `clk: <input>`, or wired clk port
   const regs = cells.filter((c) => c.block.type === 'reg');
   const clkOf = (c) => {
     const p = c.ports.find((x) => x[0] === 'clk');
     const d = p && drv.get(p[1][0]);
-    return d && has(spec.inputs, d.ref) && ioWidth(spec.inputs[d.ref]) === 1 && d.ref !== 'implicit' ? d.ref : null;
+    return ctx.isTop && d && has(spec.inputs, d.ref) && ioWidth(spec.inputs[d.ref]) === 1 && d.ref !== 'implicit' ? d.ref : null;
   };
   const clks = new Set(regs.map(clkOf));
-  if (regs.length && clks.size === 1 && !clks.has(null)) spec.clock = [...clks][0];
+  if (ctx.isTop && regs.length && clks.size === 1 && !clks.has(null)) spec.clock = [...clks][0];
   for (const c of regs) {
     const src = clkOf(c);
     if (!spec.clock) c.block.clk = src ?? true;
@@ -122,7 +287,8 @@ export function fromYosys(json, { top } = {}) {
   }
 
   const consts = new Map();
-  for (const { ref, bits } of sinks) {
+  for (const sink of sinks) {
+    const { ref, bits } = sink;
     for (let i = 0, j; i < bits.length; i = j) {
       const b = bits[i], d = drv.get(b), isC = typeof b === 'string';
       for (j = i + 1; j < bits.length; j++) {
@@ -130,14 +296,38 @@ export function fromYosys(json, { top } = {}) {
         if (isC ? typeof bits[j] !== 'string' : d ? e?.ref !== d.ref || e.i !== d.i + j - i : typeof bits[j] === 'string' || e) break;
       }
       const len = j - i, to = sl(ref, i, len, bits.length);
+      const style = sink.bidir || d?.bidir ? ' {bidir}' : '';
       if (isC) {
         const v = bits.slice(i, j).reverse().join(''), lit = `${len}'b${v}`;
         if (!consts.has(lit)) { const k = uniq(`k${len}_${v}`); consts.set(lit, k); spec.blocks[k] = { type: 'const', label: lit }; }
-        spec.nets.push(`${consts.get(lit)}.y -> ${to} : ${len}`);
+        spec.nets.push(`${consts.get(lit)}.y -> ${to} : ${len}${style}`);
       } else if (!d) warnings.push(`${to}: ${len} undriven bit(s)`);
-      else spec.nets.push(`${sl(d.ref, d.i, len, d.w)} -> ${to} : ${len}`);
+      else {
+        const rawSig = netNames.internal.get(bits.slice(i, j).join(','));
+        const sig = rawSig ? cleanNetLabel(rawSig) : '';
+        const lbl = sig && sig !== d.ref && sig !== ref ? ` ${sig}` : '';
+        spec.nets.push(`${sl(d.ref, d.i, len, d.w)} -> ${to} : ${len}${lbl}${style}`);
+      }
     }
   }
   for (const k of ['inputs', 'outputs', 'blocks', 'nets']) if (!Object.keys(spec[k]).length) delete spec[k];
+  return { spec, warnings, portMap, usedModules };
+}
+
+/** fromYosys(json, {top}) -> { spec, warnings }; throws if no top module can be picked */
+export function fromYosys(json, { top } = {}) {
+  const mods = isObj(json?.modules) ? json.modules : {}, names = Object.keys(mods);
+  const name = top ?? names.find((n) => +mods[n]?.attributes?.top) ?? (names.length === 1 ? names[0] : null);
+  if (!name || !has(mods, name)) throw new Error(`${top ? `no module '${top}'` : 'cannot pick the top module (pass --top)'}; modules: ${names.join(', ') || '(none)'}`);
+  const ctx = {
+    isTop: true,
+    visiting: new Set([name]),
+    depth: 0,
+    subModules: new Map(),
+    modNames: makeUniq(Object.keys(REGISTRY)),
+    warnedMods: new Set(),
+  };
+  const { spec, warnings, usedModules } = convertModule(name, mods, ctx);
+  if (usedModules.size) spec.modules = Object.fromEntries(usedModules);
   return { spec, warnings };
 }

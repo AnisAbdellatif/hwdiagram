@@ -400,3 +400,114 @@ test('C-69: multi-clock registers, internally-clocked register, inout warning, a
   assert.ok(warnings.some((w) => /port 'io' is inout/.test(w)));
   assert.ok(warnings.some((w) => /floating: 2 undriven bit\(s\)/.test(w)));
 });
+
+test('CI-23: real Yosys hierarchy fixture — polarity invert, reset init, netnames, modules, inout bidir', async () => {
+  const { spec, warnings } = fromYosys(load('hier'));
+  assert.deepEqual(parse(spec).errors, []);
+  const rendered = await render(spec);
+  assert.deepEqual(rendered.errors, []);
+
+  // Reset value & active-low polarity on async-reset reg, negedge polarity on negedge reg
+  assert.equal(spec.blocks.q_rst_reg.init, "8'h5A");
+  assert.deepEqual(spec.blocks.q_rst_reg.invert, ['en', 'rst']);
+  assert.equal(spec.blocks.q_rst_reg.label, 'q_rst');
+  assert.deepEqual(spec.blocks.q_neg_reg.invert, ['clk']);
+  assert.equal(spec.blocks.q_neg_reg.label, 'q_neg');
+
+  // Netnames name anonymous cells and label internal wires
+  assert.equal(spec.blocks.sum.type, 'add');
+  assert.ok(spec.nets.includes('sum.y -> q_rst_reg.d : 8 sum'));
+  assert.ok(spec.nets.includes('u_inc.y -> y : 8 inc_out'));
+
+  // Submodule mapped to `modules:` and works both collapsed and expanded
+  assert.ok(spec.modules?.inc8);
+  assert.equal(spec.blocks.u_inc.type, 'inc8');
+  assert.deepEqual(spec.blocks.u_inc.nc, ['ready']);
+  const expanded = structuredClone(spec);
+  expanded.blocks.u_inc.expand = true;
+  assert.deepEqual(parse(expanded).errors, []);
+  assert.deepEqual((await render(expanded)).errors, []);
+
+  // Tri-state inout mapped to buf + {bidir} output with warning
+  assert.equal(spec.blocks.buf.type, 'buf');
+  assert.equal(spec.blocks.buf.en, true);
+  assert.equal(spec.outputs.bus, 8);
+  assert.ok(spec.nets.includes('buf.y -> bus : 8 {bidir}'));
+  assert.ok(spec.nets.includes('buf.y -> bus_rd : 8'));
+  assert.ok(warnings.some((w) => /port 'bus' is inout; drawn as a bidirectional output/.test(w)));
+});
+
+test('CI-23: $sdffce warning, active-low tri-state mux, $tribuf, $mem clocks, and built-in submodule name clash', () => {
+  const json = {
+    modules: {
+      add: {
+        ports: {
+          a: { direction: 'input', bits: [2, 3] },
+          y: { direction: 'output', bits: [2, 3] },
+        },
+        cells: {},
+      },
+      top: {
+        attributes: { top: '00000000000000000000000000000001' },
+        ports: {
+          clk: { direction: 'input', bits: [2] },
+          rst: { direction: 'input', bits: [3] },
+          en_n: { direction: 'input', bits: [4] },
+          d: { direction: 'input', bits: [5, 6] },
+          q: { direction: 'output', bits: [7, 8] },
+          tri_out: { direction: 'inout', bits: [9, 10] },
+          tri_out2: { direction: 'output', bits: [11, 12] },
+          sub_y: { direction: 'output', bits: [13, 14] },
+          mem_q: { direction: 'output', bits: [15, 16] },
+        },
+        cells: {
+          '$sdffce$1': {
+            type: '$sdffce',
+            parameters: { CLK_POLARITY: '1', EN_POLARITY: '0', SRST_POLARITY: '1', SRST_VALUE: '00' },
+            port_directions: { CLK: 'input', EN: 'input', SRST: 'input', D: 'input', Q: 'output' },
+            connections: { CLK: [2], EN: [4], SRST: [3], D: [5, 6], Q: [7, 8] },
+          },
+          '$mux$inv_tri': {
+            type: '$mux',
+            port_directions: { A: 'input', B: 'input', S: 'input', Y: 'output' },
+            connections: { A: [5, 6], B: ['z', 'z'], S: [4], Y: [9, 10] },
+          },
+          u_tri: {
+            type: '$tribuf',
+            port_directions: { A: 'input', EN: 'input', Y: 'output' },
+            connections: { A: [5, 6], EN: [4], Y: [11, 12] },
+          },
+          u_sub: {
+            type: 'add',
+            port_directions: { a: 'input', y: 'output' },
+            connections: { a: [5, 6], y: [13, 14] },
+          },
+          u_mem: {
+            type: '$mem_v2',
+            parameters: { RD_CLK_POLARITY: '0' },
+            port_directions: { RD_ADDR: 'input', RD_CLK: 'input', RD_DATA: 'output' },
+            connections: { RD_ADDR: [5, 6], RD_CLK: [2], RD_DATA: [15, 16] },
+          },
+        },
+        netnames: {
+          cnt: { hide_name: 0, bits: [7, 8] },
+        },
+      },
+    },
+  };
+  const { spec, warnings } = fromYosys(json);
+  assert.deepEqual(parse(spec).errors, []);
+  assert.equal(spec.blocks.cnt.type, 'reg');
+  assert.equal(spec.blocks.cnt.init, 0);
+  assert.deepEqual(spec.blocks.cnt.invert, ['en']);
+  assert.ok(warnings.some((w) => /cell 'cnt': \$sdffce enable also gates synchronous reset/.test(w)));
+  assert.equal(spec.blocks.buf.type, 'buf');
+  assert.deepEqual(spec.blocks.buf.invert, ['en']);
+  assert.equal(spec.blocks.u_tri.type, 'buf');
+  assert.equal(spec.blocks.u_tri.en, true);
+  assert.deepEqual(spec.blocks.u_mem.clocks, ['RD_CLK']);
+  assert.deepEqual(spec.blocks.u_mem.invert, ['RD_CLK']);
+  // Submodule named 'add' clashes with built-in type 'add' -> renamed to 'add_2'
+  assert.equal(spec.blocks.u_sub.type, 'add_2');
+  assert.ok(spec.modules.add_2);
+});
