@@ -18,7 +18,7 @@ test('invert / clocks / nc must name ports of the block (CI-2, CI-9)', () => {
   const r = parse(`${BOX}, invert: [rst], clocks: wclk}`);
   assert.deepEqual(r.errors.map((e) => [e.code, e.path, e.suggestion]), [['bad-option', 'blocks.b.clocks', undefined], ['unknown-port', 'blocks.b.invert[0]', 'rst_n']]);
   const t = parse('types:\n  t: {extends: box, ports: {W: [a]}, invert: [x]}\nblocks:\n  b: {type: t}');
-  assert.deepEqual(t.errors.map((e) => [e.code, e.path]), [['unknown-port', 'blocks.b.type']]);
+  assert.deepEqual(t.errors.map((e) => [e.code, e.path]), [['unknown-port', 'types.t.invert[0]']]);
   const ok = parse(`${BOX}, invert: [rst_n]}`);
   assert.deepEqual(ok.model.blocks.b.invert, ['rst_n']);
   assert.equal(ok.model.blocks.b.clocks, undefined);

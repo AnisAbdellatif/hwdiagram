@@ -106,3 +106,26 @@ test('a slice wider than a safe integer is rejected (review 11)', () => {
   assert.ok(codes(r).includes('bad-slice'));
   assert.ok(!codes(parse('blocks:\n  a: {type: box, ports: {E: [x]}}\n  b: {type: box, ports: {W: [y]}}\nnets: ["a.x[9007199254740990:0] -> b.y"]')).includes('bad-slice'));
 });
+
+test('a non-string block type is an error and only reported blocks silence their nets (review 2)', () => {
+  const r = parse({ types: { t: { extends: 'box' } }, inputs: { a: 1 }, outputs: { z: 1 }, blocks: { b: { type: ['t'] } }, nets: ['a -> b.a', 'b.y -> z'] });
+  assert.deepEqual(r.errors.map((e) => [e.code, e.path]), [['block-type', 'blocks.b.type']]);
+});
+
+test('type port lists are checked on the type, with the config file; instances only for what they change (review 4)', () => {
+  const r = parse('types:\n  t: {extends: box, ports: {W: [a]}, clocks: [b], nc: [a]}\ninputs: {i: 1}\nnets: []');
+  assert.deepEqual(r.errors.map((e) => [e.code, e.path]), [['unknown-port', 'types.t.clocks[0]']]);
+  const c = parse('blocks:\n  b: {type: t}', { defaults: { types: { t: { extends: 'box', ports: { W: ['a'] }, invert: ['x'] } } }, defaultsFile: 'cfg.yaml' });
+  assert.deepEqual(c.errors.map((e) => [e.code, e.path, e.file]), [['unknown-port', 'types.t.invert[0]', 'cfg.yaml']]);
+  const o = parse('types:\n  t: {extends: box, ports: {W: [a, rst_n]}, invert: [rst_n]}\nblocks:\n  b: {type: t, ports: {W: [a]}}');
+  assert.deepEqual(o.errors.map((e) => [e.code, e.path]), [['unknown-port', 'blocks.b.ports']]);
+  const m = parse('types:\n  t: {extends: mux, invert: [in3]}\nblocks:\n  b: {type: t, n: 2}');
+  assert.deepEqual(m.errors.map((e) => [e.code, e.path]), [['unknown-port', 'types.t.invert[0]']]);   // default mux has 2 inputs
+});
+
+test('config type errors are reported once, not again per module (review 5)', () => {
+  const mod = { inputs: { a: 1 }, outputs: { y: 1 }, nets: ['a -> y'] };
+  const r = parse({ modules: { A: mod, B: mod }, inputs: { a: 1 }, outputs: { z: 1 }, blocks: { u: { type: 'A' } }, nets: ['a -> u.a', 'u.y -> z'] },
+    { defaults: { types: { Broken: { extends: 'missing' } } }, defaultsFile: 'cfg.yaml' });
+  assert.deepEqual(r.errors.map((e) => [e.code, e.path, e.file]), [['bad-type-def', 'types.Broken.extends', 'cfg.yaml']]);
+});

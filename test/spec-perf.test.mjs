@@ -21,7 +21,7 @@ test('deep extends chains resolve in any order (CI-43)', () => {
   assert.deepEqual(r.errors, []);
   assert.deepEqual([r.model.blocks.a.type, r.model.blocks.a.fill, r.model.blocks.a.label, r.model.blocks.b.label], ['reg', '#eee', 'five', 'reg']);
   const cyc = parse('types:\n  a: {extends: b}\n  b: {extends: a}\n  c: {extends: a}\ninputs: {i: 1}\nnets: []');
-  assert.deepEqual(cyc.errors.map((e) => e.path), ['types.a.extends', 'types.b.extends', 'types.c.extends']);
+  assert.deepEqual(cyc.errors.map((e) => e.path), ['types.a.extends', 'types.b.extends']);   // c only leads into the cycle
 });
 
 test('many module definitions: interfaces and errors stay per module (CI-42)', () => {
@@ -31,4 +31,14 @@ test('many module definitions: interfaces and errors stay per module (CI-42)', (
   const r = parse({ inputs: { a: 8 }, outputs: { z: 8 }, modules, blocks: { u: { type: 'm0' }, v: { type: 'm1', expand: true } }, nets: ['a -> u.a', 'u.y -> v.a', 'v.y -> z'] });
   assert.deepEqual(r.errors.map((e) => [e.code, e.path]), [['unknown-port', 'modules.m7.nets[1]']]);
   assert.deepEqual(r.model.blocks.u.ports.W, ['a']);
+});
+
+test('a long extends ring reports each member once with bounded text (review 7)', () => {
+  const N = 800, types = {};
+  for (let i = 0; i < N; i++) types[`t${i}`] = { extends: `t${(i + 1) % N}` };
+  const t = Date.now(), r = parse({ types, inputs: { i: 1 }, nets: [] });
+  assert.ok(Date.now() - t < 1000);
+  assert.equal(r.errors.length, N);
+  assert.ok(JSON.stringify(r.errors).length < 200000);
+  assert.match(r.errors[0].message, /\(800 types\)$/);
 });

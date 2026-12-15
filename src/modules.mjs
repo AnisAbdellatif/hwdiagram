@@ -359,7 +359,7 @@ function validateModules(mods, root, defaults, report) {
       ...(mg !== undefined && { groups: mg }),
       ...(refKeys.length > 0 && { modules: refMods }),
     };
-    const r = parse(specObj, { defaults: { types: rootTypes }, _skip: refKeys.length ? new Set(refKeys) : undefined });
+    const r = parse(specObj, { defaults: { types: rootTypes }, _skip: refKeys.length ? new Set(refKeys) : undefined, _nested: true });
     for (const d of r.errors) {
       report(d.code, `module '${mn}': ${d.message}`, ['modules', mn, ...unfmtPath(d.path)], { valid: d.valid, suggestion: d.suggestion });
     }

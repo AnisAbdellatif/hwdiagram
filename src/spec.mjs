@@ -41,7 +41,8 @@ export function parse(input, opts) {
   catch (e) { return { model: null, errors: [diag('internal', `rtldraw could not process this spec: ${e?.message ?? e}`)], warnings: [] }; }
 }
 
-function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _skip } = {}) {
+function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _skip, _nested } = {}) {
+  const nested = !!(_nested || _skip);   // a per-module validation inside an outer parse (internal)
   const diags = [];
   let doc = null, lc, root = input;
   if (typeof input === 'string') {
@@ -85,7 +86,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
     seen.add(v);
     for (const [k, x] of Object.entries(v)) scan(x, [...path, Array.isArray(v) ? Number(k) : k], seen);
   };
-  if (!_skip) scan(root, [], new Set());   // a nested module validation sees text the top-level parse already scanned
+  if (!nested) scan(root, [], new Set());   // a nested module validation sees text the top-level parse already scanned
   if (!isObj(root)) { err('bad-structure', 'the spec must be a mapping with inputs/outputs/blocks/nets or states/transitions', []); return fail(); }
   for (const k of Object.keys(root)) if (!TOP_KEYS.includes(k)) warn('unknown-key', `unknown top-level key '${k}'`, [k], { valid: TOP_KEYS, suggestion: closest(k, TOP_KEYS) });
   const section = (name, isType, what, dflt) => {
@@ -335,25 +336,38 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
     }
     return { ports, seen, widths };
   };
-  const utypes = Object.create(null);   // name -> { base, def }
+  const typePorts = (base, def) => {   // a type's port names; clocked bases count their clk port
+    const ent = REGISTRY[base], n = Number.isInteger(def.n) && def.n >= 1 && def.n <= 16 ? def.n : undefined;
+    if ((def.n !== undefined && n === undefined) || (def.parts !== undefined && !okParts(def.parts))) return null;
+    return parsePorts(def.ports !== undefined ? def.ports : ent.ports({ ...def, n, clk: 'clk' in ent.options }), [], '', noop).seen;
+  };
+  const utypes = Object.create(null);   // name -> { base, def, ports }
   const err0 = err, warn0 = warn;
   const names = [...TYPES, ...Object.keys(tdefs)], typeSet = new Set(names);
   const res = new Map();   // type name -> { base, def }, filled for a whole extends chain at once
+  const failed = new Map();   // type name -> cycle text (a member of a reported cycle) or '' (broken further up)
   for (const [tn, d] of Object.entries(tdefs)) {
     const tp = ['types', tn];
-    const [err, warn] = Object.hasOwn(specTypes, tn) ? [err0, warn0] : [cfgErr, cfgWarn];
+    // inherited defaults are reported by the outer parse (config) or the top-level spec, never again per module
+    const [err, warn] = Object.hasOwn(specTypes, tn) ? [err0, warn0] : nested ? [noop, noop] : [cfgErr, cfgWarn];
     if (Object.hasOwn(REGISTRY, tn)) { err('bad-type-def', `types.${tn}: '${tn}' is a built-in type and cannot be redefined`, tp); continue; }
     if (badName(tn)) err('bad-name', `'${tn}' is not a valid type name (${BAD_NAME_HINT})`, tp);
     if (!isObj(d)) { err('bad-type-def', `types.${tn} must be a mapping like {extends: box, shape: rounded}`, tp); continue; }
     const ext = d.extends ?? 'box';
     if (typeof ext !== 'string' || !typeSet.has(ext)) { err('bad-type-def', `types.${tn}: unknown extends ${JSON.stringify(ext)}`, [...tp, 'extends'], hint(ext, names)); continue; }
+    if (failed.has(tn)) { if (failed.get(tn)) err('bad-type-def', `types.${tn}: extends cycle ${failed.get(tn)}`, [...tp, 'extends']); continue; }
     if (!res.has(tn)) {
-      const chain = [tn];
+      const chain = [tn], pos = new Map([[tn, 0]]);
       let cur = ext;
       for (; !Object.hasOwn(REGISTRY, cur) && !res.has(cur); cur = tdefs[cur].extends ?? 'box') {
-        if (chain.includes(cur)) { err('bad-type-def', `types.${tn}: extends cycle ${[...chain, cur].join(' -> ')}`, [...tp, 'extends']); chain.length = 0; break; }
-        if (!isObj(tdefs[cur]) || !typeSet.has(tdefs[cur].extends ?? 'box')) { chain.length = 0; break; }   // reported on that type
-        chain.push(cur);
+        if (pos.has(cur)) {   // every cycle member reports it once; types leading into the cycle stay quiet
+          const cyc = chain.slice(pos.get(cur)), txt = cyc.length > 6 ? `${cyc.slice(0, 6).join(' -> ')} -> ... (${cyc.length} types)` : [...cyc, cur].join(' -> ');
+          for (const c of chain) failed.set(c, cyc.includes(c) ? txt : '');
+          if (cur === tn) err('bad-type-def', `types.${tn}: extends cycle ${txt}`, [...tp, 'extends']);
+          chain.length = 0; break;
+        }
+        if (failed.has(cur) || !isObj(tdefs[cur]) || !typeSet.has(tdefs[cur].extends ?? 'box')) { for (const c of chain) failed.set(c, ''); chain.length = 0; break; }   // reported on that type
+        pos.set(cur, chain.length); chain.push(cur);
       }
       if (!chain.length) continue;
       const up = res.get(cur) ?? { base: cur, def: {} };
@@ -363,7 +377,13 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
     const { base, def } = res.get(tn);
     checkFields(d, base, tp, `type '${tn}'`, ['extends'], err, warn);
     if (d.ports !== undefined) parsePorts(d.ports, [...tp, 'ports'], `type '${tn}'`, err);
-    utypes[tn] = { base, def };
+    const tports = typePorts(base, def);   // null when the type's own shape options are invalid
+    if (tports) for (const k of PORT_LIST_KEYS) (Array.isArray(def[k]) ? def[k] : []).forEach((p, j) => {
+      if (typeof p !== 'string' || tports.has(p)) return;
+      if (Object.hasOwn(d, k)) err('unknown-port', `type '${tn}': ${k} names no port '${p}'`, [...tp, k, j], hint(p, [...tports]));
+      else if (Object.hasOwn(d, 'ports')) err('unknown-port', `type '${tn}': inherited ${k} names port '${p}', which these ports no longer have`, [...tp, 'ports']);
+    });
+    utypes[tn] = { base, def, ports: tports };
   }
   // module interface summaries are shared by the nested per-module validations of one top-level parse (they share _skip)
   const ifaces = _skip ? IFACES.get(_skip) ?? IFACES.set(_skip, new Map()).get(_skip) : new Map();
@@ -406,16 +426,18 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
     else if (ios[clockName].dir !== 'in' || ios[clockName].width !== 1) err('bad-clock', `clock '${clockName}' must be a 1-bit input`, ['clock']);
   }
 
-  const blocks = Object.create(null), dirs = new Map(), badShape = new Set();   // dirs: block -> Map(port -> 'in'|'out'), only for built-in default ports
+  const blocks = Object.create(null), dirs = new Map(), badShape = new Set(), failedBlocks = new Set();   // failedBlocks: reported, so nets to them stay quiet   // dirs: block -> Map(port -> 'in'|'out'), only for built-in default ports
   for (const [name, b0] of Object.entries(bdefs)) {
     const bp = ['blocks', name];
     if (badName(name)) err('bad-name', `'${name}' is not a valid block name (${BAD_NAME_HINT})`, bp);
     if (ios[name]) err('duplicate', `block '${name}' has the same name as an input/output`, bp);
-    if (!isObj(b0)) { err('bad-structure', `block '${name}' must be a mapping with at least 'type'`, bp); continue; }
-    const ut = typeof b0.type === 'string' ? utypes[b0.type] : undefined, base = ut ? ut.base : b0.type;
-    if (!Object.hasOwn(REGISTRY, base ?? '')) {
-      if (!Object.hasOwn(tdefs, b0.type ?? '')) err('block-type', `block '${name}': unknown type '${b0.type}'`, [...bp, 'type'], hint(b0.type, allTypes));
-      continue;   // a broken user type is reported on its definition
+    if (!isObj(b0)) { err('bad-structure', `block '${name}' must be a mapping with at least 'type'`, bp); failedBlocks.add(name); continue; }
+    if (typeof b0.type !== 'string') { err('block-type', `block '${name}': type must be a type name like reg or mux, got ${JSON.stringify(b0.type ?? null)}`, [...bp, 'type'], { valid: allTypes.length <= MAX_VALID ? allTypes : undefined }); failedBlocks.add(name); continue; }
+    const ut = utypes[b0.type], base = ut ? ut.base : b0.type;
+    if (!Object.hasOwn(REGISTRY, base)) {
+      if (!Object.hasOwn(tdefs, b0.type)) err('block-type', `block '${name}': unknown type '${b0.type}'`, [...bp, 'type'], hint(b0.type, allTypes));
+      failedBlocks.add(name);   // a broken user type is reported on its definition
+      continue;
     }
     checkFields(b0, base, bp, `block '${name}'`, ut?.module ? ['expand'] : []);
     if (ut?.module && b0.expand !== undefined && typeof b0.expand !== 'boolean') err('bad-option', `block '${name}': expand must be true or false`, [...bp, 'expand']);
@@ -436,7 +458,11 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
     const plist0 = [...seen];
     for (const k of PORT_LIST_KEYS) {   // lists of this block's port names; registry clocks (e.g. dcfifo wclk/rclk) count as clocks
       const user = Array.isArray(b[k]) ? b[k].filter((x) => typeof x === 'string') : [];
-      user.forEach((p, j) => { if (!seen.has(p)) err('unknown-port', `block '${name}': ${k} names no port '${p}'${Object.hasOwn(b0, k) ? '' : ` (from type '${b0.type}')`}`, Object.hasOwn(b0, k) ? [...bp, k, j] : [...bp, 'type'], hint(p, plist0)); });
+      user.forEach((p, j) => {   // a type's own list was checked on the type; here only what this block changes
+        if (seen.has(p)) return;
+        if (Object.hasOwn(b0, k)) err('unknown-port', `block '${name}': ${k} names no port '${p}'`, [...bp, k, j], hint(p, plist0));
+        else if (ut?.ports?.has(p)) err('unknown-port', `block '${name}': ${k} from type '${b0.type}' names port '${p}', which this block's ports or options remove`, [...bp, Object.hasOwn(b0, 'ports') ? 'ports' : 'type']);
+      });
       const list = [...new Set([...(k === 'clocks' ? ent.clocks ?? [] : []), ...user])].filter((p) => seen.has(p));
       if (list.length) b[k] = list; else delete b[k];
     }
@@ -504,7 +530,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
       return true;
     }
     if (!blocks[bn]) {   // a block whose definition failed was already reported there
-      if (report && !Object.hasOwn(bdefs, bn)) err('unknown-block', `${n.who}: no block '${bn}'`, n.path, hint(bn, blockNames));
+      if (report && !failedBlocks.has(bn)) err('unknown-block', `${n.who}: no block '${bn}'`, n.path, hint(bn, blockNames));
       return false;
     }
     if (!pset.get(bn).has(pn)) { if (report) err('unknown-port', `${n.who}: block '${bn}' has no port '${pn}'`, n.path, hint(pn, plist.get(bn))); return false; }
