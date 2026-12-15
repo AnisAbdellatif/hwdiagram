@@ -1089,10 +1089,12 @@
         },
         "engine": {
           "enum": [
-            "elk",
-            "dot"
+            "auto",
+            "grid",
+            "dot",
+            "elk"
           ],
-          "description": "fsm only: dot (Graphviz, curved, default) or elk (orthogonal)"
+          "description": "fsm only: auto (default: grid up to 20 states, else dot), grid (curved, grid placement), dot (Graphviz, curved) or elk (orthogonal)"
         },
         "placement": {
           "enum": [

@@ -1,0 +1,13 @@
+title: Traffic Light Controller
+mode: fsm
+states:
+  RED: { initial: true, outputs: "r=1" }
+  RED_AMBER: { outputs: "r=1\na=1" }
+  GREEN: { outputs: "g=1" }
+  AMBER: { outputs: "a=1" }
+transitions:
+  - "RED -> RED_AMBER : t_red"
+  - "RED_AMBER -> GREEN : t_ra"
+  - "GREEN -> AMBER : t_green || ped"
+  - "AMBER -> RED : t_amber"
+  - "GREEN -> GREEN : !t_green"

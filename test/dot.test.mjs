@@ -37,6 +37,6 @@ test('curve metrics: sampling, proper crossings, turning-based bends, loops skip
 });
 
 test('fsm example metrics under dot are non-trivial', async () => {
-  const { metrics: m } = await render(readFileSync(new URL('../examples/fsm.yaml', import.meta.url), 'utf8'));
+  const { metrics: m } = await render(readFileSync(new URL('../examples/fsm.yaml', import.meta.url), 'utf8') + '\nlayout: {engine: dot}\n');
   assert.ok(m.bendCount > 0 && m.backwardEdges > 0, JSON.stringify(m));
 });

@@ -100,7 +100,7 @@ export function schema() {
         properties: {
           direction: { enum: LAYOUT.direction },
           density: { enum: LAYOUT.density },
-          engine: { enum: LAYOUT.engine, description: 'fsm only: dot (Graphviz, curved, default) or elk (orthogonal)' },
+          engine: { enum: LAYOUT.engine, description: 'fsm only: auto (default: grid up to 20 states, else dot), grid (curved, grid placement), dot (Graphviz, curved) or elk (orthogonal)' },
           placement: { enum: LAYOUT.placement },
           spacing: { type: 'number', exclusiveMinimum: 0, maximum: 1000 },
           elk: { type: 'object', additionalProperties: { type: 'string' } },
