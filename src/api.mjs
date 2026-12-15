@@ -21,7 +21,7 @@ export async function renderModel(model, opts = {}) {
     const [{ renderSvg }, { computeMetrics }] = await (drawing ??= Promise.all([import('./render.mjs'), import('./metrics.mjs')]));
     const svg = renderSvg(g, model, info, opts);
     const metrics = opts.metrics === false ? null : computeMetrics(g, info, model.layout?.direction);
-    return { svg, metrics, errors: [] };
+    return { svg, metrics, errors: [], warnings: g.warnings ?? [] };
   } catch (e) {
     const error = { code: 'layout-failed', severity: 'error', message: e?.message ?? String(e), path: 'layout', line: null, col: null };
     return { svg: null, metrics: null, errors: [error] };
@@ -46,7 +46,7 @@ export async function render(spec, opts) {
   const { model, errors, warnings } = parse(spec, opts);
   if (errors.length) return { ok: false, svg: null, errors, warnings, model: null, metrics: null };
   const result = await renderModel(model, opts);
-  return { ...result, ok: !result.errors.length, warnings, model };
+  return { ...result, ok: !result.errors.length, warnings: [...warnings, ...(result.warnings ?? [])], model };
 }
 
 /** resolved model (ports with directions, nets, unconnected ports) + layout metrics */

@@ -354,6 +354,7 @@ export async function run(argv, deps = {}) {
     const rendered = await renderModel(model, { debug: v.debug, scale: v.scale, metrics: !!(v.json || v.debug) });
     signal?.throwIfAborted();
     if (rendered.errors.length) return { ...result, errors: rendered.errors };
+    result.warnings = [...warnings, ...(rendered.warnings ?? [])];   // layout relaxations (dropped pins, stage order)
     const { svg, metrics } = rendered;
     if (plan.stdout) return { ...result, ok: true, svg, metrics };
 
