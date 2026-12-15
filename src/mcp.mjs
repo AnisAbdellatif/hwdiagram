@@ -1,14 +1,22 @@
 // Zero-dependency thin MCP server over stdio JSON-RPC 2.0.
 import { readFileSync } from 'node:fs';
 import readline from 'node:readline';
-import { spawnSync } from 'node:child_process';
-import { validate, inspect, render } from './api.mjs';
+import { convertSvg, ConvertError } from './convert.mjs';
+import { isObj } from './grammar.mjs';
+import { fromYosys } from './yosys.mjs';
+import { validateWithFix, validate, inspect, render, writeTo } from './api.mjs';
 import { validScale } from './measure.mjs';
 import { formatSpec } from './format.mjs';
 import { types, describe } from './reference.mjs';
 import { schema } from './schema.mjs';
 
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+
+const defaults = {
+  type: 'object', additionalProperties: false,
+  properties: { types: { type: 'object' }, theme: { type: ['string', 'object'] } },
+};
+const specArgs = { spec: { type: 'string' }, theme: { type: 'string' }, defaults };
 
 export const TOOLS = [
   {
@@ -33,9 +41,8 @@ export const TOOLS = [
       type: 'object',
       required: ['spec'],
       properties: {
-        spec: { type: 'string' },
+        ...specArgs,
         fix: { type: 'boolean' },
-        theme: { type: 'string' },
       },
     },
   },
@@ -46,8 +53,8 @@ export const TOOLS = [
       type: 'object',
       required: ['spec'],
       properties: {
-        spec: { type: 'string' },
-        theme: { type: 'string' },
+        ...specArgs,
+        metrics: { type: 'boolean', description: 'false skips layout' },
       },
     },
   },
@@ -58,22 +65,53 @@ export const TOOLS = [
       type: 'object',
       required: ['spec'],
       properties: {
-        spec: { type: 'string' },
-        theme: { type: 'string' },
+        ...specArgs,
         debug: { type: 'boolean' },
+        svg: { type: 'boolean', description: 'default true; false omits inline SVG unless PNG conversion fails' },
         image: { type: 'boolean', description: 'default true; also return a PNG image content block, needs rsvg-convert' },
         scale: { type: 'number', exclusiveMinimum: 0, maximum: 20 },
       },
     },
   },
+  {
+    name: 'rtldraw_format',
+    description: 'Format a YAML spec, optionally applying semantic fixes.',
+    inputSchema: { type: 'object', required: ['spec'], properties: { spec: { type: 'string' }, fix: { type: 'boolean' } } },
+  },
+  {
+    name: 'rtldraw_import',
+    description: 'Convert a Yosys write_json netlist to a validated spec object.',
+    inputSchema: {
+      type: 'object', required: ['netlist'],
+      properties: { netlist: { type: ['object', 'string'] }, top: { type: 'string' }, defaults },
+    },
+  },
 ];
 
-const TOOL_NAMES = new Set(TOOLS.map((t) => t.name));
+const schemas = new Map(TOOLS.map((t) => [t.name, t.inputSchema]));
+
+// Match the small subset of JSON Schema used by these tool arguments.
+function invalidArgument(args, schema, prefix = '') {
+  if (!isObj(args)) return 'arguments must be an object';
+  for (const k of schema.required ?? []) if (!Object.hasOwn(args, k)) return `missing '${prefix}${k}'`;
+  for (const [k, v] of Object.entries(args)) {
+    const key = prefix + k;
+    if (!Object.hasOwn(schema.properties, k)) return `unknown argument '${key}'`;
+    const field = schema.properties[k];
+    if (![field.type].flat().some((t) => t === 'object' ? isObj(v) : typeof v === t)) return `invalid type for '${key}'`;
+    if (k === 'scale' && !validScale(v)) return "'scale' must be a number > 0 and <= 20";
+    if (field.properties) {
+      const problem = invalidArgument(v, field, key + '.');
+      if (problem) return problem;
+    }
+  }
+}
 
 const ok = (id, result) => ({ jsonrpc: '2.0', id, result });
 const err = (id, code, message) => ({ jsonrpc: '2.0', id, error: { code, message } });
 
-async function callTool(name, args, spawn = spawnSync) {
+async function callTool(name, args, conversion) {
+  const opts = { defaults: args.defaults, theme: args.theme };
   switch (name) {
     case 'rtldraw_describe':
       return { text: describe(), isError: false };
@@ -81,38 +119,41 @@ async function callTool(name, args, spawn = spawnSync) {
       return { text: JSON.stringify(types()), isError: false };
     case 'rtldraw_schema':
       return { text: JSON.stringify(schema()), isError: false };
-    case 'rtldraw_validate': {
-      let text = args.spec;
-      let fixRes = null;
-      if (args.fix) {
-        fixRes = formatSpec(text, { fix: true });
-        if (fixRes.ok && fixRes.changed) text = fixRes.text;
+    case 'rtldraw_validate':
+      return { text: JSON.stringify(validateWithFix(args.spec, { ...opts, fix: args.fix })) };
+    case 'rtldraw_format': {
+      const r = formatSpec(args.spec, { fix: args.fix });
+      return { text: JSON.stringify(r), isError: !r.ok };
+    }
+    case 'rtldraw_import': {
+      let imported;
+      try {
+        const json = typeof args.netlist === 'string' ? JSON.parse(args.netlist) : args.netlist;
+        imported = fromYosys(json, { top: args.top });
+      } catch (e) {
+        return { text: JSON.stringify({ ok: false, errors: [{ code: 'import-failed', message: e.message }] }), isError: true };
       }
-      const r = validate(text, { theme: args.theme });
-      const payload = {
-        ok: r.ok,
-        errors: r.errors,
-        warnings: r.warnings,
-        ...(args.fix && { fixed: fixRes.changed, fixes: fixRes.fixes, text }),
-      };
-      return { text: JSON.stringify(payload), isError: false };
+      const { errors } = validate(imported.spec, opts);
+      return { text: JSON.stringify({ ...imported, ok: !errors.length, errors }), isError: !!errors.length };
     }
     case 'rtldraw_inspect': {
-      const r = await inspect(args.spec, { theme: args.theme });
-      return { text: JSON.stringify(r), isError: false };
+      const r = await inspect(args.spec, { ...opts, metrics: args.metrics });
+      return { text: JSON.stringify(r), isError: !r.ok };
     }
     case 'rtldraw_render': {
-      const { svg, metrics, errors, warnings } = await render(args.spec, { theme: args.theme, debug: !!args.debug, scale: args.scale });
+      const { svg, metrics, errors, warnings } = await render(args.spec, { ...opts, debug: args.debug, scale: args.scale });
       const isError = errors.length > 0;
-      let image;
-      let imageError;
+      let image, imageError;
       if (svg && args.image !== false) {
-        const r = spawn('rsvg-convert', ['-f', 'png'], { input: svg, maxBuffer: 64 * 1024 * 1024 });
-        if (!r.error && r.status === 0) image = r.stdout.toString('base64');
-        else imageError = `${r.error?.message || String(r.stderr).trim() || 'rsvg-convert failed'}; install librsvg (rsvg-convert)`;
+        try {
+          image = (await convertSvg(svg, 'png', conversion)).toString('base64');
+        } catch (e) {
+          if (!(e instanceof ConvertError)) throw e;
+          imageError = e.message;
+        }
       }
       return {
-        text: JSON.stringify({ ok: !isError, svg, metrics, errors, warnings, ...(imageError && { imageError }) }),
+        text: JSON.stringify({ ok: !isError, ...((args.svg !== false || imageError) && { svg }), metrics, errors, warnings, ...(imageError && { imageError }) }),
         isError,
         image,
       };
@@ -120,7 +161,15 @@ async function callTool(name, args, spawn = spawnSync) {
   }
 }
 
-export async function handleRequest(msg, { spawn } = {}) {
+export async function handleRequest(msg, deps = {}) {
+  try {
+    return await dispatch(msg, deps);
+  } catch (e) {
+    return err(msg?.id ?? null, -32603, e?.message ?? 'internal error');
+  }
+}
+
+async function dispatch(msg, deps) {
   if (!msg || typeof msg !== 'object' || Array.isArray(msg) || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
     return err(msg?.id ?? null, -32600, 'invalid request');
   }
@@ -142,20 +191,11 @@ export async function handleRequest(msg, { spawn } = {}) {
   }
   if (method === 'tools/call') {
     const name = params?.name;
-    const args = params?.arguments ?? {};
-    if (typeof name !== 'string' || !TOOL_NAMES.has(name)) {
-      return err(id, -32602, `unknown tool: ${name}`);
-    }
-    if (!args || typeof args !== 'object' || Array.isArray(args)) {
-      return err(id, -32602, 'arguments must be an object');
-    }
-    if (['rtldraw_validate', 'rtldraw_inspect', 'rtldraw_render'].includes(name) && typeof args.spec !== 'string') {
-      return err(id, -32602, `'spec' must be a string`);
-    }
-    if (name === 'rtldraw_render' && args.scale !== undefined && !validScale(args.scale)) {
-      return err(id, -32602, "'scale' must be a number > 0 and <= 20");
-    }
-    const { text, isError, image } = await callTool(name, args, spawn);
+    if (!schemas.has(name)) return err(id, -32602, `unknown tool: ${name}`);
+    const args = params.arguments === undefined ? {} : params.arguments;
+    const problem = invalidArgument(args, schemas.get(name));
+    if (problem) return err(id, -32602, problem);
+    const { text, isError, image } = await callTool(name, args, deps);
     return ok(id, {
       content: [{ type: 'text', text }, ...(image ? [{ type: 'image', data: image, mimeType: 'image/png' }] : [])],
       ...(isError && { isError: true }),
@@ -164,18 +204,48 @@ export async function handleRequest(msg, { spawn } = {}) {
   return err(id, -32601, `method not found: ${method}`);
 }
 
-export async function runMcp({ stdin = process.stdin, stdout = process.stdout } = {}) {
+export async function runMcp({ stdin = process.stdin, stdout = process.stdout, ...deps } = {}) {
   const rl = readline.createInterface({ input: stdin, crlfDelay: Infinity });
+  const requests = new Map(), queue = new Set();
+  let tail = Promise.resolve(), writing = Promise.resolve(), failure;
+  const send = (res) => {
+    writing = writing.then(() => writeTo(stdout, JSON.stringify(res) + '\n'));
+    return writing;
+  };
+  // Only renders run in the background. Keep ordinary replies ordered and bound
+  // the read-ahead while leaving room for cancellation and liveness checks.
   for await (const line of rl) {
     if (!line.trim()) continue;
-    let msg;
-    try {
-      msg = JSON.parse(line);
-    } catch {
-      stdout.write(JSON.stringify(err(null, -32700, 'parse error')) + '\n');
+    let msg, parseError;
+    try { msg = JSON.parse(line); }
+    catch { parseError = err(null, -32700, 'parse error'); }
+    if (msg?.jsonrpc === '2.0' && msg.method === 'notifications/cancelled' && msg.id === undefined) {
+      requests.get(msg.params?.requestId)?.abort();
       continue;
     }
-    const res = await handleRequest(msg);
-    if (res != null) stdout.write(JSON.stringify(res) + '\n');
+    if (msg?.method === 'ping' && msg.id !== undefined) {
+      await send(await handleRequest(msg));
+      continue;
+    }
+    const controller = new AbortController();
+    if (msg?.id !== undefined) requests.set(msg.id, controller);
+    const task = tail.then(async () => {
+      if (controller.signal.aborted || failure) return;
+      const res = parseError ?? await handleRequest(msg, { ...deps, signal: controller.signal });
+      if (res && !controller.signal.aborted) await send(res);
+    }).catch((e) => {
+      failure = e;
+      rl.close();
+    }).finally(() => {
+      if (requests.get(msg?.id) === controller) requests.delete(msg.id);
+      queue.delete(task);
+    });
+    tail = task;
+    queue.add(task);
+    if (queue.size >= 16) await queue.values().next().value;
+    else if (queue.size === 1 && msg?.params?.name !== 'rtldraw_render') await task;
+    if (failure) break;
   }
+  await tail;
+  if (failure) throw failure;
 }

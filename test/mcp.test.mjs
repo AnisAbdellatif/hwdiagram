@@ -56,7 +56,7 @@ test('initialize, ping, tools/list, unknown method, notification, invalid reques
   assert.equal(list.jsonrpc, '2.0');
   assert.equal(list.id, 3);
   assert.deepEqual(list.result.tools, TOOLS);
-  assert.equal(list.result.tools.length, 6);
+  assert.equal(list.result.tools.length, 8);
 
   const unknown = await handleRequest(rpc('bogus/method', {}, 4));
   assert.equal(unknown.error.code, -32601);
@@ -203,8 +203,8 @@ test('rtldraw_render: image: false returns text only', async () => {
 });
 
 test('rtldraw_render: failing converter -> imageError, no image, not isError', async () => {
-  const res = await call({}, { spawn: () => ({ error: new Error('spawn rsvg-convert ENOENT') }) });
+  const res = await call({}, { exec: async () => ({ error: { code: 'ENOENT' } }) });
   assert.equal(res.result.content.length, 1);
   assert.equal(res.result.isError, undefined);
-  assert.match(JSON.parse(res.result.content[0].text).imageError, /ENOENT.*install librsvg/);
+  assert.match(JSON.parse(res.result.content[0].text).imageError, /not found.*install librsvg/);
 });

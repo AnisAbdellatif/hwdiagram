@@ -87,3 +87,25 @@ export async function inspect(spec, opts) {
   return { ok: true, errors, warnings, title: model.title, ios, blocks, nets, ...(groupList.length && { groups: groupList }), unconnected, metrics };
 }
 
+
+// Shared by the two long-lived stdio commands. A closed pipe never drains.
+export async function writeTo(stream, text, signal) {
+  if (signal?.aborted || stream.write(text) !== false) return;
+  await new Promise((resolve, reject) => {
+    function cleanup() {
+      stream.off('drain', drained);
+      stream.off('error', failed);
+      stream.off('close', closed);
+      signal?.removeEventListener('abort', drained);
+    }
+    function drained() { cleanup(); resolve(); }
+    function failed(e) { cleanup(); reject(e); }
+    function closed() { failed(new Error('output stream closed')); }
+    stream.once('drain', drained);
+    stream.once('error', failed);
+    stream.once('close', closed);
+    signal?.addEventListener('abort', drained, { once: true });
+    if (signal?.aborted) drained();
+    else if (stream.destroyed) closed();
+  });
+}
