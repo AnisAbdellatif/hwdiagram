@@ -8,11 +8,23 @@ export const DEFAULT_THEME = {
 // East Asian wide/fullwidth + emoji ranges render ~2 columns wide
 const WIDE = /[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6\u{1F300}-\u{1FAFF}\u{20000}-\u{3FFFD}]/u;
 
-/** approximate rendered width of `str` in px (sans-serif average glyph ~0.58em); multi-line text: the widest line */
+// Helvetica/Arial (= Liberation Sans) advance widths in em for printable ASCII 0x20..0x7E, padded 5% for other sans fonts
+const ASCII = [
+  278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556,
+  556, 556, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778,
+  667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278, 556,
+  556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
+].map((w) => (w / 1000) * 1.05);
+
+/** approximate rendered width of `str` in px (per-glyph for ASCII, 0.58em average for other glyphs, 2x for wide ones); multi-line text: the widest line */
 export function measure(str, fontSize) {
   let n = 0, m = 0;
-  for (const c of String(str ?? '')) { if (c === '\n') { m = Math.max(m, n); n = 0; } else n += WIDE.test(c) ? 2 : 1; }
-  return Math.max(m, n) * fontSize * 0.58;
+  for (const c of String(str ?? '')) {
+    if (c === '\n') { m = Math.max(m, n); n = 0; continue; }
+    const k = c.charCodeAt(0) - 32;
+    n += c.length === 1 && k >= 0 && k < ASCII.length ? ASCII[k] : WIDE.test(c) ? 1.16 : 0.58;
+  }
+  return Math.max(m, n) * fontSize;
 }
 export const LINE = 1.2;   // line height in em
 /** height a multi-line text adds over a single line */
@@ -20,7 +32,6 @@ export const extraH = (str, fontSize) => (String(str ?? '').split('\n').length -
 
 import { CLOCKED } from './grammar.mjs';
 
-/** font sizes of each text role, derived from theme.fontSize */
 /** box/reg vertical bands: N-port label row, header (N row + title) and bottom (S labels + clock) */
 export function bands(b, fs) {
   const f = fonts(fs), clocked = CLOCKED.has(b.type);
@@ -29,7 +40,8 @@ export function bands(b, fs) {
   return { hN, hL, titleY: hN + f.title + 4 + hL / 2, top: hN + f.title + 13 + hI + hL, bottom: (b.ports.S.length ? f.port + 8 : 0) + (clocked ? 14 : 6) };
 }
 
-export const fonts =(fs) => ({ port: fs, title: fs + 2, op: fs + 1, io: fs + 1, bus: fs - 1, mux: fs - 2, sym: fs * 2 });
+/** font sizes of each text role, derived from theme.fontSize; small roles never drop below 1px (invisible labels) */
+export const fonts = (fs) => ({ port: fs, title: fs + 2, op: fs + 1, io: fs + 1, bus: Math.max(1, fs - 1), mux: Math.max(1, fs - 2), sym: fs * 2 });
 
 export const validScale = (s) => typeof s === 'number' && Number.isFinite(s) && s > 0 && s <= 20;
 /** output scale from render opts (default 1.6); throws on a bad value */

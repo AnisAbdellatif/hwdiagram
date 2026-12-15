@@ -14,21 +14,33 @@ export function sampleCurve(cp, tip, steps = 8) {
   return tip ? [...out, tip] : out;
 }
 
+// all segments with their group and bbox, sorted by left edge, for an x sweep: only pairs whose boxes overlap can cross
+function sweep(items, visit) {
+  items.sort((p, q) => p.x0 - q.x0);
+  const active = [];
+  for (const it of items) {
+    let k = 0;
+    for (const o of active) if (o.x1 >= it.x0) { active[k++] = o; if (o.y0 <= it.y1 && it.y0 <= o.y1) visit(o, it); }
+    active.length = k;
+    active.push(it);
+  }
+}
+
 /** crossings between segments of different groups (orthogonal pairs, or proper intersections of sampled curves); fan-out of one source never counts */
 export function edgeCrossings(polylines) {
+  const items = polylines.flatMap((pl) => segs(pl).map(([a, b]) => ({ a, b, g: pl.group, x0: Math.min(a.x, b.x), x1: Math.max(a.x, b.x), y0: Math.min(a.y, b.y), y1: Math.max(a.y, b.y) })));
   let n = 0;
-  for (let i = 0; i < polylines.length; i++) for (let j = i + 1; j < polylines.length; j++) {
-    if (polylines[i].group === polylines[j].group) continue;
-    for (const [a, b] of segs(polylines[i])) for (const [c, d] of segs(polylines[j])) {
-      // shortcut: a crossing exactly at a curve sample point is missed; sample finer if counts look low
-      if (!axis(a, b) || !axis(c, d)) { if (orient(a, b, c) * orient(a, b, d) < 0 && orient(c, d, a) * orient(c, d, b) < 0) n++; continue; }
-      const ah = Math.abs(a.y - b.y) < EPS, ch = Math.abs(c.y - d.y) < EPS;
-      if (ah === ch) continue;   // parallel (or collinear overlap): not a crossing
-      const [h0, h1, v0, v1] = ah ? [a, b, c, d] : [c, d, a, b];
-      const inside = (v, lo, hi) => v > Math.min(lo, hi) + EPS && v < Math.max(lo, hi) - EPS;
-      if (inside(v0.x, h0.x, h1.x) && inside(h0.y, v0.y, v1.y)) n++;
-    }
-  }
+  sweep(items, (s, t) => {
+    if (s.g === t.g) return;
+    const { a, b } = s, { a: c, b: d } = t;
+    // shortcut: a crossing exactly at a curve sample point is missed; sample finer if counts look low
+    if (!axis(a, b) || !axis(c, d)) { if (orient(a, b, c) * orient(a, b, d) < 0 && orient(c, d, a) * orient(c, d, b) < 0) n++; return; }
+    const ah = Math.abs(a.y - b.y) < EPS, ch = Math.abs(c.y - d.y) < EPS;
+    if (ah === ch) return;   // parallel (or collinear overlap): not a crossing
+    const [h0, h1, v0, v1] = ah ? [a, b, c, d] : [c, d, a, b];
+    const inside = (v, lo, hi) => v > Math.min(lo, hi) + EPS && v < Math.max(lo, hi) - EPS;
+    if (inside(v0.x, h0.x, h1.x) && inside(h0.y, v0.y, v1.y)) n++;
+  });
   return n;
 }
 
@@ -58,14 +70,14 @@ export const backwardEdges = (polylines, direction = 'right') => polylines.filte
   return direction === 'left' ? b.x - a.x > EPS : direction === 'down' ? a.y - b.y > EPS : direction === 'up' ? b.y - a.y > EPS : a.x - b.x > EPS;
 }).length;
 
-const overlap = (a, b) => a.x0 < b.x1 - EPS && b.x0 < a.x1 - EPS && a.y0 < b.y1 - EPS && b.y0 < a.y1 - EPS;
+/** strict bbox overlap (touching within EPS is not an overlap); shared with the debug overlay */
+export const overlap = (a, b) => a.x0 < b.x1 - EPS && b.x0 < a.x1 - EPS && a.y0 < b.y1 - EPS && b.y0 < a.y1 - EPS;
+/** boxes of drawn nodes (I/O text boxes excluded) */
+export const blockBoxes = (g) => (g.children ?? []).filter((c) => !c.io).map((c) => ({ x0: c.x, y0: c.y, x1: c.x + c.width, y1: c.y + c.height }));
 /** label/label and label/block bbox overlaps */
 export function labelCollisions(labels, boxes) {
   let n = 0;
-  labels.forEach((l, i) => {
-    for (let j = i + 1; j < labels.length; j++) if (overlap(l, labels[j])) n++;
-    for (const b of boxes) if (overlap(l, b)) n++;
-  });
+  sweep([...labels.map((b) => ({ ...b, l: true })), ...boxes.map((b) => ({ ...b, l: false }))], (p, q) => { if ((p.l || q.l) && overlap(p, q)) n++; });
   return n;
 }
 
@@ -76,10 +88,9 @@ export function computeMetrics(g, info, direction = 'right') {
     ? [{ group: group(e), curved: true, loop: e.transition.from === e.transition.to, points: sampleCurve(e.curve, e.tip) }]
     : (e.sections ?? []).map((s) => ({ group: group(e), points: [s.startPoint, ...(s.bendPoints ?? []), s.endPoint] })));
   const nodes = g.children.map((c) => ({ id: c.id, x: c.x, y: c.y, width: c.width, height: c.height }));
-  const boxes = g.children.filter((c) => !c.io).map((c) => ({ x0: c.x, y0: c.y, x1: c.x + c.width, y1: c.y + c.height }));
   return {
     canvas: info.canvas, nodes,
     edgeCrossings: edgeCrossings(polylines), bendCount: bendCount(polylines),
-    labelCollisions: labelCollisions(info.labels, boxes), droppedLabels: info.dropped, backwardEdges: backwardEdges(polylines, direction),
+    labelCollisions: labelCollisions(info.labels, blockBoxes(g)), droppedLabels: info.dropped, backwardEdges: backwardEdges(polylines, direction),
   };
 }

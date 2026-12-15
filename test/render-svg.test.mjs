@@ -1,0 +1,107 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { render } from '../src/index.mjs';
+import { esc, num } from '../src/svg.mjs';
+
+const DP = 'inputs: {a: 8}\noutputs: {y: 8}\nblocks: {r: {type: reg}}\nnets: [a -> r.d, r.q -> y]\n';
+const FSM = 'states: {A: {initial: true}, B: {}}\ntransitions: [A -> B, B -> A]\n';
+const ids = (svg) => [...svg.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
+
+test('esc strips XML-illegal control characters and lone surrogates; num never prints Infinity', async () => {
+  assert.equal(esc('a\u0007b\u0000c\td￿\ud800<'), 'abc\td�&lt;');
+  assert.throws(() => num(1e308), /non-finite/);
+  assert.equal(num(1.25), '1.3');
+  const { errors } = await render('title: "bad\\a title"\n' + DP);
+  assert.deepEqual(errors.map((e) => e.code), ['bad-char']);   // the parser rejects them; esc is the second line of defence
+});
+
+test('multi-line title sits above the diagram (last baseline 10px over the top)', async () => {
+  const { svg } = await render('title: "one\\ntwo\\nthree"\n' + DP);
+  const ys = [...svg.matchAll(/<tspan x="[^"]+" y="([^"]+)">/g)].slice(0, 3).map((m) => +m[1]);
+  assert.equal(ys.length, 3);
+  const reg = /<g id="[^"]+block-r"[^>]*>.*?<rect x="[^"]+" y="([^"]+)"/.exec(svg);
+  assert.ok(reg, 'block group present');
+  assert.ok(ys[2] <= +reg[1] - 9.9, `last title line ${ys[2]} above block top ${reg[1]}`);
+});
+
+test('ids: per-diagram default prefix, opts.idPrefix, unique ids, no unused FSM marker', async () => {
+  const a = (await render(DP)).svg, b = (await render(DP.replace('a: 8', 'a: 4'))).svg, f = (await render(FSM)).svg;
+  const pa = /aria-labelledby="(\w+)-rtldraw-title"/.exec(a)[1], pb = /aria-labelledby="(\w+)-rtldraw-title"/.exec(b)[1];
+  assert.notEqual(pa, pb);
+  assert.equal(/aria-labelledby="(\w+)-rtldraw-title"/.exec((await render(DP)).svg)[1], pa, 'stable for the same input');
+  for (const svg of [a, b, f]) {
+    const all = ids(svg);
+    assert.equal(new Set(all).size, all.length, 'ids unique within a diagram');
+    for (const [, ref] of svg.matchAll(/url\(#([^)]+)\)/g)) assert.ok(all.includes(ref), `dangling url(#${ref})`);
+  }
+  assert.ok(!ids(a).some((i) => ids(f).includes(i)), 'datapath and fsm ids never collide');
+  assert.ok(!f.includes('arrm'), 'FSM svg has no unused muted marker');
+  const own = (await render(DP, { idPrefix: 'x1-' })).svg;
+  assert.match(own, /aria-labelledby="x1-rtldraw-title"/);
+  assert.match(own, /<marker id="x1-arr"/);
+  assert.match((await render(DP, { idPrefix: '' })).svg, /<title id="rtldraw-title">/);
+});
+
+test('per-element id/class/data-name and <title> tooltips', async () => {
+  const { svg } = await render('inputs: {"a_b": 8}\noutputs: {y: 8}\nblocks: {r1: {type: reg}}\ngroups: {g: {label: Stage, members: [r1]}}\nnets: [a_b -> r1.d, r1.q -> y]\n', { idPrefix: 'p-' });
+  assert.match(svg, /<g id="p-block-r1" class="rtldraw-block" data-name="r1" data-type="reg"><title>r1<\/title>/);
+  assert.match(svg, /<g id="p-io-a_5f_b" class="rtldraw-io" data-name="a_b"><title>a_b<\/title>/);
+  assert.match(svg, /<g id="p-group-g" class="rtldraw-group" data-name="g"><title>Stage<\/title>/);
+  assert.match(svg, /class="rtldraw-net" data-name="a_b -&gt; r1.d"><title>a_b -&gt; r1.d<\/title><\/path>/);
+  const f = (await render(FSM.replace('A -> B,', 'A -> B: go,'), { idPrefix: 'q-' })).svg;
+  assert.match(f, /<g id="q-state-A" class="rtldraw-state" data-name="A"><title>A<\/title>/);
+  assert.match(f, /id="q-transition-1" class="rtldraw-transition" data-name="A -&gt; B: go"/);
+});
+
+test('tiny scale keeps a positive root size', async () => {
+  const { svg } = await render(DP, { scale: 0.00001 });
+  const [, w, h] = /<svg [^>]*width="([^"]+)" height="([^"]+)"/.exec(svg);
+  assert.ok(+w > 0 && +h > 0, `${w}x${h}`);
+});
+
+test('ELK direction down: initial arrow of a self-looping state comes from the left, clear of the loop', async () => {
+  const { svg } = await render('states: {A: {initial: true}, B: {}}\ntransitions: [A -> A, A -> B]\nlayout: {engine: elk, direction: down}\n');
+  const st = /<g id="[^"]+state-A"[^>]*>.*?<ellipse cx="([^"]+)" cy="([^"]+)" rx="([^"]+)"/.exec(svg);
+  const dot = /<circle cx="([^"]+)" cy="([^"]+)" r="3"/.exec(svg);
+  assert.equal(+dot[2], +st[2], 'arrow at the state centre line');
+  assert.ok(+dot[1] < +st[1] - +st[3], 'arrow starts left of the state');
+});
+
+test('huge blocks render quickly: the label grid scales its cells with the drawing (C-10)', async () => {
+  const t0 = performance.now();
+  const { svg, errors } = await render('inputs: {a: 8}\noutputs: {y: 8}\nblocks: {b: {type: box, size: [4000, 4000], ports: {W: [i:8], E: [o:8]}}}\nnets: [a -> b.i, b.o -> y]\n');
+  assert.deepEqual(errors, []);
+  assert.match(svg, /<svg /);
+  assert.ok(performance.now() - t0 < 3000, `${performance.now() - t0} ms`);
+});
+
+test('several slice labels on one bus endpoint are stacked, a repeated slice is labelled once (C-63)', async () => {
+  for (const spec of [
+    'inputs: {a: 4, b: 4, c: 4}\noutputs: {y: 12}\nnets: ["a -> y[3:0]", "b -> y[7:4]", "c -> y[11:8]"]\n',
+    'inputs: {instr: 32}\noutputs: {o1: 7, o2: 4, o3: 5}\nnets: ["instr[6:0] -> o1", "instr[11:8] -> o2", "instr[19:15] -> o3"]\n',
+  ]) {
+    const { metrics, svg } = await render(spec);
+    assert.equal(metrics.labelCollisions, 0);
+    for (const s of spec.match(/\[\d+:\d+\]/g)) assert.equal(svg.split(`>${s}<`).length - 1, 1, s);
+  }
+  const { svg } = await render('inputs: {a: 2}\noutputs: {x: 1, y: 1}\nnets: ["a[1] -> x", "a[1] -> y"]\n');
+  assert.equal(svg.split('>[1]<').length - 1, 1);
+});
+
+test('measure: per-glyph ASCII widths, average for other glyphs, double for wide ones (CI-29)', async () => {
+  const { measure } = await import('../src/measure.mjs');
+  assert.ok(measure('WWWWWW', 10) > 3 * measure('iiiiii', 10));
+  assert.ok(measure('MAX_DATA', 10) > measure('max_data', 10));
+  assert.equal(measure('é', 10), 5.8);
+  assert.equal(measure('漢', 10), 11.6);
+  assert.equal(measure('ab\nW', 10), measure('W', 10) > measure('ab', 10) ? measure('W', 10) : measure('ab', 10));
+});
+
+test('opts.hops draws one hop per crossing of different sources; off by default (CI-30)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const ex = readFileSync(new URL('../examples/gain_control.yaml', import.meta.url), 'utf8');
+  const off = await render(ex), on = await render(ex, { hops: true });
+  assert.doesNotMatch(off.svg, /rtldraw-hop/);
+  assert.equal((on.svg.match(/class="rtldraw-hop"/g) ?? []).length, on.metrics.edgeCrossings);
+  assert.ok(on.metrics.edgeCrossings > 0);
+});
