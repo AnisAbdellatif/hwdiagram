@@ -1,7 +1,7 @@
 // Single source of the spec grammar shared by the parser (spec.mjs), formatter/fixer (format.mjs), modules and schema.
 // Leaf module: imports nothing from src/, so any module may import it without cycles.
 
-export const MODES = ['datapath', 'fsm'];
+export const MODES = ['datapath', 'fsm', 'timing'];
 export const STATE_SHAPES = ['ellipse', 'circle', 'rounded', 'rect'];
 export const GROUP_SHAPES = ['rect', 'ellipse', 'circle'];
 // layer: also a stage index 0..MAX_LAYER on blocks, states and groups (checked by okLayer)
@@ -16,11 +16,16 @@ export const LAYOUT_KEYS = ['direction', 'spacing', 'density', 'placement', 'eng
 export const COMMON_KEYS = ['type', 'label', 'ports', 'fill', 'stroke', 'dash', 'size', 'layer', 'invert', 'clocks', 'nc', 'notes'];
 export const PORT_LIST_KEYS = ['invert', 'clocks', 'nc'];
 export const TYPE_COMMON_KEYS = ['extends', ...COMMON_KEYS.slice(1)];
-export const TOP_KEYS = ['title', 'caption', 'notes', 'mode', 'inputs', 'outputs', 'blocks', 'nets', 'states', 'transitions', 'theme', 'types', 'clock', 'layout', 'groups', 'modules'];
+export const TOP_KEYS = ['title', 'caption', 'notes', 'mode', 'inputs', 'outputs', 'blocks', 'nets', 'states', 'transitions', 'time', 'signals', 'markers', 'theme', 'types', 'clock', 'layout', 'groups', 'modules'];
 // canonical key order used by `fmt`
-export const TOP_ORDER = ['title', 'caption', 'notes', 'mode', 'theme', 'clock', 'layout', 'types', 'modules', 'inputs', 'outputs', 'blocks', 'nets', 'states', 'transitions', 'groups'];
+export const TOP_ORDER = ['title', 'caption', 'notes', 'mode', 'theme', 'clock', 'layout', 'types', 'modules', 'inputs', 'outputs', 'blocks', 'nets', 'states', 'transitions', 'time', 'signals', 'markers', 'groups'];
 export const DATAPATH_KEYS = ['inputs', 'outputs', 'blocks', 'nets', 'types', 'clock', 'modules'];
 export const FSM_KEYS = ['states', 'transitions'];
+export const TIMING_KEYS = ['time', 'signals', 'markers'];
+export const TIME_KEYS = ['unit', 'start', 'duration', 'grid', 'bands', 'ticks', 'width'];
+export const SIGNAL_KEYS = ['label', 'sub', 'freq', 'period', 'phase', 'duty', 'invert', 'init', 'clock', 'edge', 'start', 'bits', 'seq', 'end', 'at', 'fill', 'stroke'];
+export const MARKER_KEYS = ['at', 'label', 'pos', 'from', 'to', 'color', 'dash'];
+export const TIME_UNITS = ['ps', 'ns', 'us', 'ms', 's'];
 export const STATE_KEYS = ['label', 'outputs', 'initial', 'accepting', 'shape', 'fill', 'stroke', 'dash', 'layer'];
 export const GROUP_KEYS = ['label', 'members', 'groups', 'shape', 'fill', 'stroke', 'dash', 'layer'];
 export const IO_KEYS = ['width', 'label', 'side'];   // object form of an inputs:/outputs: entry

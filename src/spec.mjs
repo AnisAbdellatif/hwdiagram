@@ -4,7 +4,8 @@ import { DEFAULT_THEME } from './measure.mjs';
 import { REGISTRY, TYPES, SHAPES } from './registry.mjs';
 import { THEMES } from './themes.mjs';
 import { expandModules, expandedOwner, EXPANSION } from './modules.mjs';
-import { COMMON_KEYS, TOP_KEYS, MODES, STATE_SHAPES, GROUP_SHAPES, STATE_KEYS, DATAPATH_KEYS, LAYOUT, LAYOUT_KEYS, GROUP_KEYS, IO_KEYS, PORT_LIST_KEYS, MAX_LAYER, okLayer, NET_STYLES, SIDES, SIDE_ALIAS, sideOf, XML_BAD, isObj, okWidth, badName, BAD_NAME_HINT, closest, fmtPath as fmt } from './grammar.mjs';
+import { COMMON_KEYS, TOP_KEYS, MODES, STATE_SHAPES, GROUP_SHAPES, STATE_KEYS, DATAPATH_KEYS, FSM_KEYS, TIMING_KEYS, LAYOUT, LAYOUT_KEYS, GROUP_KEYS, IO_KEYS, PORT_LIST_KEYS, MAX_LAYER, okLayer, NET_STYLES, SIDES, SIDE_ALIAS, sideOf, XML_BAD, isObj, okWidth, badName, BAD_NAME_HINT, closest, fmtPath as fmt } from './grammar.mjs';
+import { parseTiming } from './timing.mjs';
 
 export { TYPES };
 export { MODES, STATE_SHAPES, GROUP_SHAPES, LAYOUT } from './grammar.mjs';
@@ -117,15 +118,18 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
     if (!isType(v)) { err('bad-structure', `'${name}' must be ${what}`, [name]); return dflt; }
     return v;
   };
-  let mode = root.states !== undefined || root.transitions !== undefined ? 'fsm' : 'datapath';
+  let mode = root.states !== undefined || root.transitions !== undefined ? 'fsm'
+    : (root.signals !== undefined || root.time !== undefined || root.markers !== undefined) ? 'timing' : 'datapath';
   if (root.mode !== undefined) {
     if (MODES.includes(root.mode)) mode = root.mode;
-    else err('bad-option', `mode must be 'datapath' or 'fsm', got ${JSON.stringify(root.mode)}`, ['mode'], { valid: MODES, suggestion: closest(root.mode, MODES) });
+    else err('bad-option', `mode must be one of ${MODES.join(', ')}, got ${JSON.stringify(root.mode)}`, ['mode'], { valid: MODES, suggestion: closest(root.mode, MODES) });
   }
   if (mode === 'fsm') {
-    for (const k of DATAPATH_KEYS) if (root[k] !== undefined) err('mixed-mode', `'${k}' is only valid in datapath mode, not fsm mode`, [k]);
+    for (const k of [...DATAPATH_KEYS, ...TIMING_KEYS]) if (root[k] !== undefined) err('mixed-mode', `'${k}' is not valid in fsm mode`, [k]);
+  } else if (mode === 'timing') {
+    for (const k of [...DATAPATH_KEYS, ...FSM_KEYS]) if (root[k] !== undefined) err('mixed-mode', `'${k}' is not valid in timing mode`, [k]);
   } else {
-    for (const k of ['states', 'transitions']) if (root[k] !== undefined) err('mixed-mode', `'${k}' is only valid in fsm mode, not datapath mode`, [k]);
+    for (const k of [...FSM_KEYS, ...TIMING_KEYS]) if (root[k] !== undefined) err('mixed-mode', `'${k}' is not valid in datapath mode`, [k]);
   }
 
   if (root.title != null && typeof root.title !== 'string' && !Number.isFinite(root.title)) err('bad-option', 'title must be a string', ['title']);
@@ -246,6 +250,15 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
     for (const gn of Object.keys(groups)) if (!groups[gn].members.length) warn('empty-group', `group '${gn}' has no members`, ['groups', gn]);
     return { groups, parent };
   };
+
+  if (mode === 'timing') {
+    const timing = parseTiming(root, { section, err, warn, hint, okColour, okDash, nl });
+    return {
+      model: { mode: 'timing', title, caption, ...notes, timing, ios: {}, blocks: {}, nets: [], theme, layout: {}, groups: {}, parent: {} },
+      errors: diags.filter((d) => d.severity === 'error'),
+      warnings: diags.filter((d) => d.severity === 'warning'),
+    };
+  }
 
   if (mode === 'fsm') {
     const sdefs = section('states', isObj, 'a mapping of name: {label, outputs, initial, accepting, ...}', {});

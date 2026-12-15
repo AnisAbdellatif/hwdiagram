@@ -1,5 +1,5 @@
 export type Side = 'W' | 'E' | 'N' | 'S';
-export type Mode = 'datapath' | 'fsm';
+export type Mode = 'datapath' | 'fsm' | 'timing';
 export type Layer = 'first' | 'last' | number;
 export type StateShape = 'ellipse' | 'circle' | 'rounded' | 'rect';
 export type GroupShape = 'rect' | 'ellipse' | 'circle';

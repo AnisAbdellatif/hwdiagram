@@ -3,7 +3,7 @@
 import YAML from 'yaml';
 import { REGISTRY } from './registry.mjs';
 import {
-  TOP_ORDER, DATAPATH_KEYS, FSM_KEYS, MODULE_KEYS, LAYOUT_KEYS, GROUP_KEYS, STATE_KEYS,
+  TOP_ORDER, DATAPATH_KEYS, FSM_KEYS, TIMING_KEYS, MODULE_KEYS, LAYOUT_KEYS, GROUP_KEYS, STATE_KEYS,
   COMMON_KEYS, TYPE_COMMON_KEYS, SIDES, sideOf, lev, fmtPath, badName, okWidth,
 } from './grammar.mjs';
 
@@ -294,8 +294,10 @@ function normalizeConnections(seq, sectionName, path, fixes, lookup) {
 
 function rootKeys(root) {
   const mode = string(value(root, 'mode'));
+  const timing = mode === 'timing' || (mode !== 'datapath' && mode !== 'fsm' && TIMING_KEYS.some(k => getPair(root, k)));
+  if (timing) return TOP_ORDER.filter(k => !DATAPATH_KEYS.includes(k) && !FSM_KEYS.includes(k));
   const fsm = mode === 'fsm' || (mode !== 'datapath' && FSM_KEYS.some(k => getPair(root, k)));
-  return TOP_ORDER.filter(k => !(fsm ? DATAPATH_KEYS : FSM_KEYS).includes(k));
+  return TOP_ORDER.filter(k => !TIMING_KEYS.includes(k) && !(fsm ? DATAPATH_KEYS : FSM_KEYS).includes(k));
 }
 
 function formatScope(root, path, fix, fixes, parentTypes = new Map(), modules = new Map()) {

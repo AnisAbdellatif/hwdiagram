@@ -60,6 +60,14 @@ export async function inspect(spec, opts) {
     metrics = result.metrics;
   }
   const groupList = Object.values(model.groups ?? {}).map((g) => ({ name: g.name, label: g.label, members: g.members }));
+  if (model.mode === 'timing') {
+    const signals = model.timing.signals.map((s) => ({
+      name: s.name, label: s.label, ...(s.sub && { sub: s.sub }), kind: s.kind,
+      ...(s.periodNs && { periodNs: s.periodNs }),
+      segments: s.segments.length,
+    }));
+    return { ok: true, mode: 'timing', errors, warnings, title: model.title, ...(model.caption != null && { caption: model.caption }), time: model.timing.time, signals, markers: model.timing.markers, metrics };
+  }
   if (model.mode === 'fsm') {
     const states = Object.values(model.states).map((s) => ({
       name: s.name, label: s.label, shape: s.shape,

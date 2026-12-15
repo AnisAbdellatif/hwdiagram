@@ -25,9 +25,10 @@
     "mode": {
       "enum": [
         "datapath",
-        "fsm"
+        "fsm",
+        "timing"
       ],
-      "description": "diagram mode (auto-detected as fsm when states/transitions are present)"
+      "description": "diagram mode (auto-detected as fsm when states/transitions are present, or timing when time/signals/markers are present)"
     },
     "inputs": {
       "type": "object",
@@ -1696,6 +1697,203 @@
         }
       }
     },
+    "time": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "unit": {
+          "enum": [
+            "ps",
+            "ns",
+            "us",
+            "ms",
+            "s"
+          ]
+        },
+        "start": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "duration": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "grid": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "bands": {
+          "type": "boolean"
+        },
+        "ticks": {
+          "type": "boolean"
+        },
+        "width": {
+          "type": "number",
+          "minimum": 100,
+          "maximum": 4000
+        }
+      }
+    },
+    "signals": {
+      "type": "object",
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "null"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "sub": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              },
+              "freq": {
+                "type": "string"
+              },
+              "period": {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              },
+              "phase": {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              },
+              "duty": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "exclusiveMaximum": 1
+              },
+              "invert": {
+                "type": "boolean"
+              },
+              "init": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "object"
+                ]
+              },
+              "clock": {
+                "type": "string"
+              },
+              "edge": {
+                "enum": [
+                  "rise",
+                  "fall"
+                ]
+              },
+              "start": {
+                "type": [
+                  "number",
+                  "string"
+                ]
+              },
+              "bits": {
+                "type": "string"
+              },
+              "seq": {
+                "type": "array"
+              },
+              "end": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "object"
+                ]
+              },
+              "at": {
+                "oneOf": [
+                  {
+                    "type": "array"
+                  },
+                  {
+                    "type": "object"
+                  }
+                ]
+              },
+              "fill": {
+                "type": "string"
+              },
+              "stroke": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "markers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": [
+              "number",
+              "string"
+            ]
+          },
+          "label": {
+            "type": [
+              "string",
+              "number"
+            ]
+          },
+          "pos": {
+            "enum": [
+              "top",
+              "bottom"
+            ]
+          },
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "color": {
+            "type": "string"
+          },
+          "dash": {
+            "oneOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              {
+                "type": "string"
+              }
+            ]
+          }
+        }
+      }
+    },
     "modules": {
       "type": "object",
       "description": "reusable sub-circuits: a block {type: <module>} draws a box (W inputs, E outputs); expand: true inlines it",
@@ -1788,6 +1986,21 @@
               "required": [
                 "modules"
               ]
+            },
+            {
+              "required": [
+                "time"
+              ]
+            },
+            {
+              "required": [
+                "signals"
+              ]
+            },
+            {
+              "required": [
+                "markers"
+              ]
             }
           ]
         }
@@ -1846,6 +2059,103 @@
       "then": {
         "not": {
           "anyOf": [
+            {
+              "required": [
+                "states"
+              ]
+            },
+            {
+              "required": [
+                "transitions"
+              ]
+            },
+            {
+              "required": [
+                "time"
+              ]
+            },
+            {
+              "required": [
+                "signals"
+              ]
+            },
+            {
+              "required": [
+                "markers"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "anyOf": [
+          {
+            "properties": {
+              "mode": {
+                "const": "timing"
+              }
+            },
+            "required": [
+              "mode"
+            ]
+          },
+          {
+            "required": [
+              "time"
+            ]
+          },
+          {
+            "required": [
+              "signals"
+            ]
+          },
+          {
+            "required": [
+              "markers"
+            ]
+          }
+        ]
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "inputs"
+              ]
+            },
+            {
+              "required": [
+                "outputs"
+              ]
+            },
+            {
+              "required": [
+                "blocks"
+              ]
+            },
+            {
+              "required": [
+                "nets"
+              ]
+            },
+            {
+              "required": [
+                "types"
+              ]
+            },
+            {
+              "required": [
+                "clock"
+              ]
+            },
+            {
+              "required": [
+                "modules"
+              ]
+            },
             {
               "required": [
                 "states"
