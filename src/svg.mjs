@@ -17,8 +17,17 @@ export const S = (s, ...v) => s.reduce((a, p, i) => a + p + (i < v.length ? (typ
 // id-prefix placeholder: esc() strips \x01 from user text, so only generated ids carry it; replaced once the SVG is complete
 const ID = '\x01';
 /** element id of a named element; the name encoding is injective and id/CSS-safe (every '_' in it starts an escape) */
-export const idOf = (kind, name) => `${ID}${kind}-${String(name).replace(/[^A-Za-z0-9.-]/g, (c) => `_${c.codePointAt(0).toString(16)}_`)}`;
-const fnv = (s) => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193); return (h >>> 0).toString(36); };
+const enc = (s) => String(s).replace(/[^A-Za-z0-9.-]/gu, (c) => `_${c.codePointAt(0).toString(16)}_`);
+export const idOf = (kind, name) => `${ID}${kind}-${enc(name)}`;
+// 96-bit content digest: three 32-bit FNV-1a-style lanes with different offsets and primes (no node:crypto in the renderer)
+const digest = (s) => {
+  let a = 0x811c9dc5, b = 0x9e3779b9, c = 0x85ebca6b;
+  for (let i = 0; i < s.length; i++) {
+    const k = s.charCodeAt(i);
+    a = Math.imul(a ^ k, 0x01000193); b = Math.imul(b ^ k, 0x5bd1e995); c = Math.imul(c ^ k, 0x27d4eb2d);
+  }
+  return [a, b, c].map((h) => (h >>> 0).toString(36).padStart(7, '0')).join('');
+};
 
 /** drawing context of one render: theme, fonts, bounds tracking, text/marker helpers and the final SVG wrapper */
 export function svgContext(model, info) {
@@ -83,7 +92,7 @@ export function svgContext(model, info) {
       + `<title id="${ID}rtldraw-title">${esc(model.title || fallbackTitle)}</title>`
       + `<defs>${defs}</defs>`
       + S`<rect x="${minX}" y="${minY}" width="${W}" height="${H}" fill="${t.bg}"/>${title}${body}${debugOverlay(g, info, opts, S, esc)}</svg>`;
-    const pre = opts?.idPrefix != null ? String(opts.idPrefix).replace(/[^\w.-]/g, '_') : `r${fnv(svg)}-`;
+    const pre = opts?.idPrefix != null ? enc(opts.idPrefix) : `r${digest(svg)}-`;   // encoded like names: injective
     return svg.replaceAll(ID, pre);
   };
 

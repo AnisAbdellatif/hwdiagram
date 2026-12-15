@@ -42,6 +42,17 @@ test('ids: per-diagram default prefix, opts.idPrefix, unique ids, no unused FSM 
   assert.match((await render(DP, { idPrefix: '' })).svg, /<title id="rtldraw-title">/);
 });
 
+test('ids: wide default digest and injective idPrefix encoding (C-62 review #11)', async () => {
+  const pre = async (spec, o) => /aria-labelledby="([^"]+)rtldraw-title"/.exec((await render(spec, o)).svg)[1];
+  const io = 'inputs: {i: 1}\noutputs: {o: 1}\nnets: [i -> o]\n';
+  // these two collided under the old 32-bit FNV digest
+  assert.notEqual(await pre(io + 'theme: {stroke: "#0003f8"}\n'), await pre(io + 'theme: {stroke: "#00a7a1"}\n'));
+  assert.match(await pre(io), /^r[0-9a-z]{21}-$/);
+  const ps = await Promise.all(['page 1-', 'page/1-', 'page_1-'].map((p) => pre(io, { idPrefix: p })));
+  assert.equal(new Set(ps).size, 3, ps.join(' '));
+  for (const p of ps) assert.match(p, /^[A-Za-z0-9._-]+$/);
+});
+
 test('per-element id/class/data-name and <title> tooltips', async () => {
   const { svg } = await render('inputs: {"a_b": 8}\noutputs: {y: 8}\nblocks: {r1: {type: reg}}\ngroups: {g: {label: Stage, members: [r1]}}\nnets: [a_b -> r1.d, r1.q -> y]\n', { idPrefix: 'p-' });
   assert.match(svg, /<g id="p-block-r1" class="rtldraw-block" data-name="r1" data-type="reg"><title>r1<\/title>/);
