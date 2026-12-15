@@ -67,3 +67,24 @@ test('ELK direction down: initial arrow of a self-looping state comes from the l
   assert.equal(+dot[2], +st[2], 'arrow at the state centre line');
   assert.ok(+dot[1] < +st[1] - +st[3], 'arrow starts left of the state');
 });
+
+test('huge blocks render quickly: the label grid scales its cells with the drawing (C-10)', async () => {
+  const t0 = performance.now();
+  const { svg, errors } = await render('inputs: {a: 8}\noutputs: {y: 8}\nblocks: {b: {type: box, size: [200000, 200000], ports: {W: [i:8], E: [o:8]}}}\nnets: [a -> b.i, b.o -> y]\n');
+  assert.deepEqual(errors, []);
+  assert.match(svg, /<svg /);
+  assert.ok(performance.now() - t0 < 3000, `${performance.now() - t0} ms`);
+});
+
+test('several slice labels on one bus endpoint are stacked, a repeated slice is labelled once (C-63)', async () => {
+  for (const spec of [
+    'inputs: {a: 4, b: 4, c: 4}\noutputs: {y: 12}\nnets: ["a -> y[3:0]", "b -> y[7:4]", "c -> y[11:8]"]\n',
+    'inputs: {instr: 32}\noutputs: {o1: 7, o2: 4, o3: 5}\nnets: ["instr[6:0] -> o1", "instr[11:8] -> o2", "instr[19:15] -> o3"]\n',
+  ]) {
+    const { metrics, svg } = await render(spec);
+    assert.equal(metrics.labelCollisions, 0);
+    for (const s of spec.match(/\[\d+:\d+\]/g)) assert.equal(svg.split(`>${s}<`).length - 1, 1, s);
+  }
+  const { svg } = await render('inputs: {a: 2}\noutputs: {x: 1, y: 1}\nnets: ["a[1] -> x", "a[1] -> y"]\n');
+  assert.equal(svg.split('>[1]<').length - 1, 1);
+});

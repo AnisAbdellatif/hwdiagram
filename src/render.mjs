@@ -49,7 +49,18 @@ export function renderSvg(g, model, info = {}, opts = {}) {
     };
   };
   let slices = '';
-  const slice = (x, y, str, a) => { const w = measure(str, f.mux), l = a === 'end' ? x - w : x; info.labels.push({ x0: l, x1: l + w, y0: y - f.mux, y1: y + f.mux * 0.3 }); slices += text(x, y, str, { a, sz: f.mux, halo: true }); };
+  const sliceBoxes = [];
+  const slice = (x, y, str, a, dy = -1) => {
+    const w = measure(str, f.mux), l = a === 'end' ? x - w : x, step = dy * (f.mux * 1.3 + 1);
+    let box = { x0: l, x1: l + w, y0: y - f.mux, y1: y + f.mux * 0.3, str };
+    // slices of one bus endpoint share an anchor: stack their labels away from the wire instead of overprinting;
+    // the same slice going to several sinks keeps one label
+    for (let i = 0, hit; i < 64 && (hit = sliceBoxes.find((o) => overlaps(o, box))); i++) {
+      if (hit.str === str) return;
+      y += step; box = { ...box, y0: box.y0 + step, y1: box.y1 + step };
+    }
+    sliceBoxes.push(box); info.labels.push(box); slices += text(x, y, str, { a, sz: f.mux, halo: true });
+  };
   for (const e of g.edges) {
     const bus = e.net.width > 1, segs = [], muted = !!e.net.role, st = e.net.style;
     const stKey = st ? `${st.color ?? ''}|${st.dashed ? 1 : 0}|${st.thick ? 1 : 0}|${st.bidir ? 1 : 0}` : '';
@@ -82,7 +93,7 @@ export function renderSvg(g, model, info = {}, opts = {}) {
     for (const j of e.junctionPoints ?? []) if (!dots.has(pk(j))) { dots.add(pk(j)); body += S`<circle cx="${j.x}" cy="${j.y}" r="3.2" fill="${col}"/>`; }
     if (e.net.fromSlice && branch) {
       const [a, b] = branch, hz = Math.abs(a.y - b.y) < 0.5;
-      slice(hz ? a.x + 4 : a.x + 5, hz ? a.y - 5 : a.y + (b.y > a.y ? f.mux + 4 : -6), e.net.fromSlice, 'start');
+      slice(hz ? a.x + 4 : a.x + 5, hz ? a.y - 5 : a.y + (b.y > a.y ? f.mux + 4 : -6), e.net.fromSlice, 'start', !hz && b.y > a.y ? 1 : -1);
     }
     const end = e.sections?.at(-1)?.endPoint;
     if (end) arrowBoxes.push({ x0: end.x - 10, y0: end.y - 7, x1: end.x + 10, y1: end.y + 7 });
@@ -99,7 +110,9 @@ export function renderSvg(g, model, info = {}, opts = {}) {
 
   // width/label markers, one per (source, width, label), drawn last so no wire crosses them
   const len = ([a, b]) => Math.hypot(b.x - a.x, b.y - a.y);
-  const nodeGrid = grid(), arrowGrid = grid(), segGrid = grid(), labelGrid = grid();
+  // cells grow with the drawing so huge blocks (size: [1e6, 1e6]) don't index millions of cells
+  const cell = Math.max(64, (bb.x1 - bb.x0) / 256, (bb.y1 - bb.y0) / 256);
+  const nodeGrid = grid(cell), arrowGrid = grid(cell), segGrid = grid(cell), labelGrid = grid(cell);
   for (const b of nodeBoxes) nodeGrid.add(b);
   for (const b of arrowBoxes) arrowGrid.add(b);
   for (const b of allSegs) segGrid.add(b);
