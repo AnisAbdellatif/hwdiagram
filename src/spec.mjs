@@ -563,10 +563,16 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
     l.tos.forEach((to, k) => {
       const n = { from: l.from, to, width: l.width, label: l.label, index: l.index, who: l.who, path: l.path, line: l };
       const a = resolve(l.from, 'from', n, k === 0), b = resolve(to, 'to', n, true);
-      if (b) {   // driven bit ranges per target; a whole-bus target covers every bit
-        const lo = n.ts?.lo ?? 0, hi = n.ts?.hi ?? Infinity, prev = driven.get(n.to) ?? [], hit = prev.find((d) => d.lo <= hi && lo <= d.hi);
-        if (hit) err('multi-driver', `${n.who}: '${to}' is already driven by '${hit.by}' (${hit.who})`, n.path, { driver: hit.by });
-        driven.set(n.to, [...prev, { lo, hi, by: l.from, who: l.who }]);
+      if (b) {   // driven bit ranges per target, kept sorted and disjoint; a whole-bus target covers every bit
+        const lo = n.ts?.lo ?? 0, hi = n.ts?.hi ?? Infinity, segs = driven.get(n.to) ?? driven.set(n.to, []).get(n.to);
+        let i = 0, j = segs.length;
+        while (i < j) { const m = (i + j) >> 1; if (segs[m].hi < lo) i = m + 1; else j = m; }   // first segment ending at or after lo
+        const gaps = [], me = { by: l.from, who: l.who };
+        let cur = lo, k = i;
+        for (; k < segs.length && segs[k].lo <= hi; k++) { if (segs[k].lo > cur) gaps.push({ ...me, lo: cur, hi: segs[k].lo - 1 }); cur = segs[k].hi + 1; }
+        if (k > i) err('multi-driver', `${n.who}: '${to}' is already driven by '${segs[i].by}' (${segs[i].who})`, n.path, { driver: segs[i].by });
+        if (cur <= hi) gaps.push({ ...me, lo: cur, hi });
+        segs.splice(i, k - i, ...[...gaps, ...segs.slice(i, k)].sort((p, q) => p.lo - q.lo));
       }
       n.ok = a && b;
       nets.push(n);

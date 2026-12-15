@@ -42,3 +42,10 @@ test('a long extends ring reports each member once with bounded text (review 7)'
   assert.ok(JSON.stringify(r.errors).length < 200000);
   assert.match(r.errors[0].message, /\(800 types\)$/);
 });
+
+test('20000 disjoint single-bit slices into one bus stay fast (review 6)', () => {
+  const N = 20000, nets = Array.from({ length: N }, (_, i) => `  - "a[${i}] -> y[${i}]"`).join('\n');
+  const t = performance.now(), r = parse(`inputs: {a: ${N}}\noutputs: {y: ${N}}\nnets:\n${nets}`);
+  assert.deepEqual(r.errors, []);
+  assert.ok(performance.now() - t < 1000, `${Math.round(performance.now() - t)} ms`);
+});

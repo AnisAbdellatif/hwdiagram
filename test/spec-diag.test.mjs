@@ -135,3 +135,10 @@ test('a config theme key the spec overrides is not validated; an inherited one i
   assert.deepEqual(parse(spec, { defaults: { theme: { box: 'bad<' } } }).errors, []);
   assert.deepEqual(parse(spec, { defaults: { theme: { reg: 'bad<' } } }).errors.map((e) => [e.code, e.path, e.line]), [['bad-theme', 'theme.reg', null]]);
 });
+
+test('multi-driver: gaps around existing slices still count; three-way overlap names the first driver (review 6)', () => {
+  const m = (nets) => parse(`${IO}nets: [${nets}]`).errors.filter((e) => e.code === 'multi-driver').map((e) => e.driver);
+  assert.deepEqual(m('"a[2] -> z[2]", "a[5] -> z[5]", "b[7:0] -> z[7:0]", "b[3] -> z[3]"'), ['a[2]', 'b[7:0]']);
+  assert.deepEqual(m('"a[2] -> z[2]", "b[1:0] -> z[1:0]", "b[3] -> z[3]"'), []);
+  assert.deepEqual(m('"a[3:0] -> z[3:0]", "b[5:4] -> z[5:4]", "b[4:3] -> z[4:3]"'), ['a[3:0]']);
+});
