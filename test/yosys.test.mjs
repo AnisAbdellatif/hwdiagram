@@ -657,3 +657,64 @@ test('CI-23: cached submodule reuse respects parser MAX_DEPTH in both instance o
   assert.deepEqual(parse(yaml2).warnings, []);
   assert.equal(await run(['validate', '--strict', 's2.yaml'], harness({ 's2.yaml': yaml2 }).deps), 0);
 });
+
+test('CI-23: memory clock polarities decode per-port bits for mixed and uniform vectors', async () => {
+  // Real Yosys memory_collect fixture: posedge clk0 (bit 1) + negedge clk1 (bit 0), WR_CLK_POLARITY = "10"
+  const { spec, warnings } = fromYosys(load('mem_mixed'));
+  assert.deepEqual(warnings, []);
+  const mem = spec.blocks.mem;
+  assert.equal(mem.type, 'ram');
+  assert.deepEqual(mem.clocks, ['WR_CLK_0', 'WR_CLK_1']);
+  assert.deepEqual(mem.invert, ['WR_CLK_0']);
+  assert.ok(mem.ports.W.includes('WR_CLK_0:1'));
+  assert.ok(mem.ports.W.includes('WR_CLK_1:1'));
+  assert.ok(spec.nets.includes('clk1 -> mem.WR_CLK_0 : 1'));
+  assert.ok(spec.nets.includes('clk0 -> mem.WR_CLK_1 : 1'));
+  const yaml = YAML.stringify(spec);
+  assert.deepEqual(parse(yaml).errors, []);
+  assert.deepEqual(parse(yaml).warnings, []);
+  assert.equal(await run(['validate', '--strict', 'mem.yaml'], harness({ 'mem.yaml': yaml }).deps), 0);
+  assert.deepEqual((await render(spec)).errors, []);
+
+  // Uniform vectors keep a single clock port; mixed enable/disabled splits; unknown polarity warns with bit index
+  const makeMem = (params, wrClk = [2, 3]) => fromYosys({
+    modules: {
+      m: {
+        ports: {
+          c0: { direction: 'input', bits: [2] },
+          c1: { direction: 'input', bits: [3] },
+          q: { direction: 'output', bits: [4] },
+        },
+        cells: {
+          u_ram: {
+            type: '$mem_v2',
+            parameters: params,
+            port_directions: { WR_CLK: 'input', RD_DATA: 'output' },
+            connections: { WR_CLK: wrClk, RD_DATA: [4] },
+          },
+        },
+      },
+    },
+  });
+
+  const uniNeg = makeMem({ WR_CLK_ENABLE: '11', WR_CLK_POLARITY: '00' });
+  assert.deepEqual(uniNeg.warnings, []);
+  assert.deepEqual(uniNeg.spec.blocks.u_ram.clocks, ['WR_CLK']);
+  assert.deepEqual(uniNeg.spec.blocks.u_ram.invert, ['WR_CLK']);
+  assert.ok(uniNeg.spec.blocks.u_ram.ports.W.includes('WR_CLK:2'));
+
+  const uniPos = makeMem({ WR_CLK_ENABLE: '11', WR_CLK_POLARITY: '11' });
+  assert.deepEqual(uniPos.warnings, []);
+  assert.deepEqual(uniPos.spec.blocks.u_ram.clocks, ['WR_CLK']);
+  assert.equal(uniPos.spec.blocks.u_ram.invert, undefined);
+  assert.ok(uniPos.spec.blocks.u_ram.ports.W.includes('WR_CLK:2'));
+
+  const halfSync = makeMem({ WR_CLK_ENABLE: '10', WR_CLK_POLARITY: '00' }, ['x', 3]);
+  assert.deepEqual(halfSync.warnings, []);
+  assert.deepEqual(halfSync.spec.blocks.u_ram.clocks, ['WR_CLK_1']);
+  assert.deepEqual(halfSync.spec.blocks.u_ram.invert, ['WR_CLK_1']);
+  assert.ok(halfSync.spec.blocks.u_ram.ports.W.includes('WR_CLK_0:1'));
+
+  const unkPol = makeMem({ WR_CLK_ENABLE: '11', WR_CLK_POLARITY: '1x' });
+  assert.ok(unkPol.warnings.some((w) => /u_ram.*WR_CLK.*bit\(s\) 0/.test(w)));
+});

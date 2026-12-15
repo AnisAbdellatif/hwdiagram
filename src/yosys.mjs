@@ -41,6 +41,15 @@ const fmtRange = (lo, len, w, offset = 0, upto = false) => {
 const ioDecl = (name, bits, offset, upto) => (offset || upto ? { width: bits.length, label: `${name}${fmtRange(0, bits.length, bits.length, offset, upto)}` } : bits.length);
 const ioWidth = (v) => (isObj(v) ? v.width : v);
 const isLow = (v) => v === 0 || (typeof v === 'string' && /^0+$/.test(v));
+const paramBit = (v, i) => {
+  if (v === undefined || v === null || v === '') return null;
+  if (typeof v === 'number') return Number.isInteger(v) && v >= 0 ? Number((BigInt(v) >> BigInt(i)) & 1n) : null;
+  const s = String(v);
+  if (!/^[01xzXZ]+$/.test(s)) return null;
+  const idx = s.length - 1 - i;
+  if (idx < 0) return 0;
+  return s[idx] === '0' ? 0 : s[idx] === '1' ? 1 : null;
+};
 const fmtInit = (v) => {
   if (v === undefined || v === null || v === '') return undefined;
   if (typeof v === 'number') return v;
@@ -131,7 +140,8 @@ function convertModule(name, mods, ctx) {
     const params = isObj(c?.parameters) ? c.parameters : {};
     const label = cleanLabel(t);
     const out = (p) => (has(pd, p) ? pd[p] : (/^[YQ]$/.test(p) ? 'output' : 'input')) === 'output';
-    let block, pm, ports, subEntry = null, extraWarn = null;
+    let block, pm, ports, subEntry = null;
+    const extraWarns = [];
 
     if (['$add', '$sub', '$mul'].includes(t)) [block, pm] = [{ type: clean(t) }, AB];
     else if (has(CMP, t)) [block, pm] = [{ type: 'cmp', label: CMP[t] }, AB];
@@ -172,7 +182,7 @@ function convertModule(name, mods, ctx) {
         ...(inv.length && { invert: inv }),
       };
       pm = FF;
-      if (t === '$sdffce') extraWarn = '$sdffce enable also gates synchronous reset';
+      if (t === '$sdffce') extraWarns.push('$sdffce enable also gates synchronous reset');
     } else if (Object.keys(conn).every((p) => 'ABY'.includes(p) && p.length === 1) && conn.A?.length && conn.Y?.length && (!conn.B || conn.B.length) && t.startsWith('$') && !/^\$mem/.test(t)) {
       [block, pm] = [{ type: 'op', label, ...(conn.B?.length && { binary: true }) }, AB];
     } else {
@@ -222,13 +232,41 @@ function convertModule(name, mods, ctx) {
           }
           continue;
         }
+        if (isMem && dir === 'in' && /^(?:RD_|WR_)?CLK$/.test(p)) {
+          const enParam = has(params, `${p}_ENABLE`) ? params[`${p}_ENABLE`] : undefined;
+          const polParam = has(params, `${p}_POLARITY`) ? params[`${p}_POLARITY`] : undefined;
+          const states = bits.map((b, i) => {
+            const enabled = typeof b === 'number' && (enParam === undefined || paramBit(enParam, i) === 1);
+            const pol = enabled && polParam !== undefined ? paramBit(polParam, i) : null;
+            return { enabled, inv: pol === 0, unknownPol: enabled && polParam !== undefined && pol === null };
+          });
+          const allSame = states.every((s) => s.enabled === states[0].enabled && s.inv === states[0].inv);
+          if (bits.length === 1 || allSame) {
+            const cp = uniqPort(p);
+            ports.push([cp, bits, dir]);
+            declW.push(`${cp}:${len}`);
+            if (states[0].enabled) {
+              clocks.push(cp);
+              if (states[0].inv) inv.push(cp);
+            }
+          } else {
+            for (let i = 0; i < bits.length; i++) {
+              const cp = uniqPort(`${p}_${i}`);
+              ports.push([cp, [bits[i]], dir]);
+              declW.push(`${cp}:1`);
+              if (states[i].enabled) {
+                clocks.push(cp);
+                if (states[i].inv) inv.push(cp);
+              }
+            }
+          }
+          const unkIdx = states.map((s, i) => (s.unknownPol ? i : -1)).filter((i) => i >= 0);
+          if (unkIdx.length) extraWarns.push(`${p} has unknown clock polarity at bit(s) ${unkIdx.join(', ')}`);
+          continue;
+        }
         const cp = uniqPort(p);
         ports.push([cp, bits, dir]);
         (dir === 'out' ? declE : declW).push(`${cp}:${len}`);
-        if (isMem && dir === 'in' && /^(?:RD_|WR_)?CLK$/.test(p) && bits.some((b) => typeof b === 'number')) {
-          clocks.push(cp);
-          if (isLow(params[`${p}_POLARITY`])) inv.push(cp);
-        }
       }
       block = {
         type, label, ports: { W: declW, E: declE },
@@ -264,7 +302,7 @@ function convertModule(name, mods, ctx) {
       const fallback = subEntry ? subEntry.modKey : block.type === 'buf' ? 'buf' : t;
       cellName = uniq(intName ?? fallback);
     }
-    if (extraWarn) warnings.push(`cell '${cellName}': ${extraWarn}`);
+    for (const w of extraWarns) warnings.push(`cell '${cellName}': ${w}`);
     return { name: cellName, block, ports, portWidths: new Map(ports.map(([p, bits]) => [p, bits.length])) };
   });
 
