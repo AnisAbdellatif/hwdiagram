@@ -1,0 +1,54 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import * as api from '../src/index.mjs';
+
+const ROOT = new URL('..', import.meta.url);
+
+test('every examples/*.yaml has schema header and passes strict validation', () => {
+  const dir = new URL('examples/', ROOT);
+  const files = readdirSync(dir).filter((f) => f.endsWith('.yaml')).sort();
+  assert.ok(files.length > 0);
+  for (const file of files) {
+    const text = readFileSync(new URL(file, dir), 'utf8');
+    assert.match(text, /^# yaml-language-server: \$schema=\.\.\/schema\/rtldraw\.schema\.json\n/, `${file} missing schema header`);
+    const r = api.validate(text);
+    assert.equal(r.ok, true, `${file} errors: ${JSON.stringify(r.errors)}`);
+    assert.deepEqual(r.warnings, [], `${file} warnings: ${JSON.stringify(r.warnings)}`);
+  }
+});
+
+test('schema() covers new spec constructs, limits, mode exclusivity, and $id', () => {
+  const s = api.schema();
+  assert.equal(s.$id, 'urn:rtldraw:schema:v1');
+  assert.ok(s.properties.notes);
+  assert.ok(Array.isArray(s.properties.inputs.additionalProperties.oneOf));
+  assert.ok(s.properties.inputs.additionalProperties.oneOf[1].properties.side);
+  assert.ok(s.properties.inputs.additionalProperties.oneOf[1].properties.label);
+  const blk = s.properties.blocks.additionalProperties.properties;
+  for (const k of ['invert', 'clocks', 'nc', 'notes', 'layer']) assert.ok(blk[k], `block.${k}`);
+  assert.equal(blk.parts.oneOf[0].maxItems, 64);
+  assert.equal(blk.parts.oneOf[1].maxProperties, 64);
+  assert.equal(blk.size.items.maximum, 4000);
+  assert.equal(blk.layer.oneOf[1].maximum, 1000);
+  assert.ok(s.properties.groups.additionalProperties.properties.layer);
+  assert.ok(s.properties.layout.properties.hops);
+  assert.ok(s.properties.modules.additionalProperties.properties.groups);
+  assert.ok(s.properties.modules.additionalProperties.properties.types);
+  assert.equal(s.allOf.length, 2);
+});
+
+test('describe() covers core datapath, FSM, layout, module, and block features', () => {
+  const d = api.describe();
+  for (const tok of ['notes', 'engine', 'dot', 'elk', 'placement', 'hops', 'layer', 'invert', 'clocks', 'nc', 'modules', 'pipereg', 'dcfifo']) {
+    assert.ok(d.includes(tok), `describe() missing '${tok}'`);
+  }
+});
+
+test('types/index.d.ts declares every runtime export from src/index.mjs', () => {
+  const dts = readFileSync(new URL('types/index.d.ts', ROOT), 'utf8');
+  for (const name of Object.keys(api)) {
+    const re = new RegExp(`export\\s+(?:declare\\s+)?(?:function|const)\\s+${name}\\b`);
+    assert.match(dts, re, `types/index.d.ts missing export '${name}'`);
+  }
+});

@@ -32,7 +32,7 @@ nets:
   - regif_addr -> z.a : 8
   - z.y -> sel.in0 : 1
   - regif_cs -> sel.in1
-  - sel.y -> we.in0
+  - sel.y -> we.in0, rd.sel
   - regif_wen -> we.in1
   - we.y -> gf.en
   - regif_data_in -> gf.d : 8
