@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parse } from '../src/spec.mjs';
-import { expandModules } from '../src/modules.mjs';
+import { expandModules, EXPANSION } from '../src/modules.mjs';
 
 const codes = (r) => r.errors.map((e) => e.code);
 
@@ -87,9 +87,11 @@ test('C-55: expandModules preserves original net indices in netOrigins across va
   };
   const errs = [];
   const res = expandModules(root, (...args) => errs.push(args));
-  assert.equal(res.nets.length, res.netOrigins.length);
-  // index 0 vanished, so net 0 in output came from original index 1, net 1 from original index 2, internal net has null
-  assert.deepEqual(res.netOrigins, [1, 2, null]);
+  const { netOrigins } = res[EXPANSION];
+  assert.equal(res.nets.length, netOrigins.length);
+  // index 0 vanished, so net 0 in output came from original index 1, net 1 from original index 2, the internal net from p's nets[1]
+  assert.deepEqual(netOrigins, [['nets', 1], ['nets', 2], ['modules', 'p', 'nets', 1]]);
+  assert.equal(Object.keys(res).includes('netOrigins'), false);
   assert.equal(res.nets[0], 'x -> z : 8');
   assert.equal(res.nets[1], 'k -> w');
   assert.equal(res.nets[2], 'u/r.q -> u/n.a');

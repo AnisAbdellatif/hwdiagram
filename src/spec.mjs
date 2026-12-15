@@ -3,7 +3,7 @@ import YAML from 'yaml';
 import { DEFAULT_THEME } from './measure.mjs';
 import { REGISTRY, TYPES, SHAPES } from './registry.mjs';
 import { THEMES } from './themes.mjs';
-import { expandModules } from './modules.mjs';
+import { expandModules, expandedOwner, EXPANSION } from './modules.mjs';
 import { COMMON_KEYS, TOP_KEYS, MODES, STATE_SHAPES, STATE_KEYS, DATAPATH_KEYS, LAYOUT, LAYOUT_KEYS, GROUP_KEYS, IO_KEYS, PORT_LIST_KEYS, MAX_LAYER, okLayer, NET_STYLES, SIDES, SIDE_ALIAS, sideOf, XML_BAD, isObj, okWidth, badName, BAD_NAME_HINT, closest, fmtPath as fmt } from './grammar.mjs';
 
 export { TYPES };
@@ -82,9 +82,12 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
     return { line: null, col: null };
   };
   // cfg: the diagnostic is about the config defaults, not the spec text: no spec location, and `file` when known
+  let xm = null;   // set once modules are expanded: diagnostics then go to their owner (see modules.mjs)
   const add = (severity, cfg) => (code, message, path, extra = {}) => {
+    if (xm && !cfg && !(path = expandedOwner(xm, code, path))) return;
     for (const k in extra) if (extra[k] === undefined) delete extra[k];
-    diags.push({ code, severity, message, path: fmt(path), ...(cfg ? { line: null, col: null, ...(defaultsFile && { file: defaultsFile }) } : where(path)), ...extra });
+    // nested (internal) parses keep the structured path for modules.mjs
+    diags.push({ code, severity, message, path: fmt(path), ...(cfg ? { line: null, col: null, ...(defaultsFile && { file: defaultsFile }) } : where(path)), ...extra, ...(nested && { _p: [...path] }) });
   };
   const err = add('error'), warn = add('warning'), cfgErr = add('error', true), cfgWarn = add('warning', true);
   const near = new WeakMap();   // list -> Map(name -> closest): one edit-distance scan per distinct unknown name
@@ -298,7 +301,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
     };
   }
 
-  if (root.modules !== undefined) root = expandModules(root, err, { defaults, skip: _skip });   // _skip: internal, set when validating a module
+  if (root.modules !== undefined) { root = expandModules(root, err, { defaults, skip: _skip }); xm = root[EXPANSION] ?? null; }   // _skip: internal, set when validating a module
   const inputs = section('inputs', isObj, 'a mapping of name: width', {});
   const outputs = section('outputs', isObj, 'a mapping of name: width', {});
   const bdefs = section('blocks', isObj, 'a mapping of name: {type, ...}', {});
@@ -461,8 +464,8 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
     }
     checkFields(b0, base, bp, `block '${name}'`, ut?.module ? ['expand'] : []);
     if (ut?.module && b0.expand !== undefined && typeof b0.expand !== 'boolean') err('bad-option', `block '${name}': expand must be true or false`, [...bp, 'expand']);
-    // module-local types are inlined by expansion; _utypes keeps their authored name for inspect
-    const utype = root._utypes && Object.hasOwn(root._utypes, name) ? root._utypes[name] : ut ? b0.type : undefined;
+    // module-local types are inlined by expansion, which keeps their authored name for inspect
+    const utype = xm?.utypes.get(name) ?? (ut ? b0.type : undefined);
     const ent = REGISTRY[base], b = { ...ut?.def, ...b0, type: base, ...(utype && { utype }) };
     const n = Number.isInteger(b.n) && b.n >= 1 && b.n <= 16 ? b.n : undefined;
     // a rejected n or parts never sizes port lists, and the made-up ports stay out of width inference and port warnings
@@ -497,8 +500,8 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
   const nets = [], lines = [];
   netDefs.forEach((line, j) => {
     // after module expansion, report against the authored net (internal module nets: the nets section)
-    const o = root.netOrigins ? root.netOrigins[j] : j, i = o ?? j;
-    const np = o == null ? ['nets'] : ['nets', o], bad = () => err('net-syntax', `net #${i + 1} ${JSON.stringify(line)}: expected 'from -> to[, to2] [: width [label]]'`, np);
+    const np = xm?.netOrigins?.[j] ?? ['nets', j], i = typeof np.at(-1) === 'number' ? np.at(-1) : j;   // expanded nets keep their authored origin
+    const bad = () => err('net-syntax', `net #${i + 1} ${JSON.stringify(line)}: expected 'from -> to[, to2] [: width [label]]'`, np);
     if (isObj(line)) {                                         // unquoted "a -> b : 16" parses as a YAML map
       const e = Object.entries(line);
       if (e.length !== 1 || (e[0][1] !== null && typeof e[0][1] === 'object')) return bad();
