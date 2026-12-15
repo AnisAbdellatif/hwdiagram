@@ -130,7 +130,8 @@ export async function layout(model) {
     const cons = new Map(want);
     // a group sits among its peers by its members' layers: first beats last beats the earliest stage.
     // shortcut: a group holding first and last members is pinned first (its last members are last only inside it) and a
-    // group spanning several stages sits at its earliest; exact global ranks need ranking leaves before boxing groups
+    // group spanning several stages sits at its earliest (both give layout warnings); exact global ranks need ranking
+    // leaves before boxing groups
     const lifts = new Map();
     for (const [id, l] of want) for (let p = parent[id]; p; p = parent[p]) (lifts.get(p) ?? lifts.set(p, []).get(p)).push(l);
     for (const [g, ls] of lifts) {
