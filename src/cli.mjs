@@ -208,7 +208,7 @@ export async function run(argv, deps = {}) {
       case 'init': return await init(file, v);
       case 'import': return await importNetlist(file, v);
       case 'fmt': return await format(file, v);
-      case 'watch': return await runWatch(file, v, v.scale);
+      case 'watch': return await runWatch(file, v);
       default: return await processSpecs(cmd, files, v);
     }
   } catch (e) {
@@ -377,103 +377,92 @@ export async function run(argv, deps = {}) {
     return { ...result, ok: true, metrics };
   }
 
-  async function runWatch(file, v, scale) {
-    if (file === '-' || v.output === '-') throw new CliError(2, 'usage', 'watch requires file paths (no stdin/stdout)');
-    let debounceMs = 120;
-    if (v.debounce !== undefined) {
-      if (!/^\d+$/.test(v.debounce) || !Number.isSafeInteger(Number(v.debounce))) {
-        throw new CliError(2, 'usage', `--debounce must be a non-negative integer (got '${v.debounce}')`);
-      }
-      debounceMs = Number(v.debounce);
+  async function runWatch(file, v) {
+    if (file === '-' || v.output === '-') usage('watch requires file paths (no stdin/stdout)');
+    const debounceMs = Number(v.debounce ?? 120);
+    if (v.debounce !== undefined && (!/^\d+$/.test(v.debounce) || debounceMs > 2147483647)) {
+      usage(`--debounce must be an integer from 0 to 2147483647 (got '${v.debounce}')`);
     }
-    const plan = planOutputs(file, v);
-    checkOutputs([file, v.config ?? DEFAULT_CONFIG], Object.values(plan));
-    const ts = () => new Date().toTimeString().slice(0, 8);
+    const plan = planOutputs(file, v), outputs = Object.values(plan);
+    const inputs = [file, v.config ?? DEFAULT_CONFIG];
+    checkOutputs(inputs, outputs);
+    const controller = new AbortController(), { signal } = controller;
+    const watchers = new Map(), watch = deps.watch ?? fsWatch;
+    let timer, pending = true, wake, watchError, previous;
+    const trigger = () => { pending = true; wake?.(); };
+    const stop = () => { controller.abort(); wake?.(); };
+
+    // Track both the link and its referent, including atomically replaced files.
+    // Watching the parent also catches creation of a previously absent config.
+    function refreshTargets() {
+      const targets = new Map();
+      for (const file of inputs) for (const p of [path.resolve(file), realPath(file)]) {
+        const dir = path.dirname(p);
+        if (!targets.has(dir)) targets.set(dir, new Set());
+        targets.get(dir).add(path.basename(p));
+      }
+      for (const [dir, entry] of watchers) if (!targets.has(dir)) {
+        entry.watcher.close();
+        watchers.delete(dir);
+      }
+      for (const [dir, names] of targets) {
+        if (watchers.has(dir)) { watchers.get(dir).names = names; continue; }
+        const watcher = watch(dir, (_ev, filename) => {
+          if (signal.aborted || (filename != null && !watchers.get(dir)?.names.has(String(filename)))) return;
+          clearTimeout(timer);
+          timer = setTimeout(trigger, debounceMs);
+        });
+        watchers.set(dir, { watcher, names });
+        watcher.on('error', (e) => { watchError = e; trigger(); });
+      }
+    }
 
     async function buildOnce() {
+      let r;
       try {
-        const text = readFile(file);
-        const { ok, outputs, metrics, errors, warnings } = await draw(text, options(v), v, plan);
-        if (!ok) {
-          if (v.json) await out(JSON.stringify({ ok: false, event: 'error', errors, warnings }) + '\n');
-          else await diagnostics(stderr, [...errors, ...warnings]);
-          return;
-        }
-        if (v.json) {
-          out(JSON.stringify({ ok: true, event: 'render', outputs, metrics, warnings }) + '\n');
-        } else {
-          const written = Object.values(outputs).filter(Boolean).join(', ');
-          stderr.write(`[${ts()}] rendered ${written}\n`);
-          for (const d of warnings) stderr.write(fmt(d) + '\n');
-        }
+        checkOutputs(inputs, outputs);
+        const text = readFile(file), config = configText(v.config);
+        if (previous?.text === text && previous.config === config && outputs.every((p) => exists(p))) return;
+        r = await draw(text, options(v, config), v, plan, signal);
+        if (signal.aborted) return;
+        previous = r.ok ? { text, config } : undefined;
       } catch (e) {
-        const err = diagnostic(e);
-        if (v.json) out(JSON.stringify({ ok: false, event: 'error', errors: [err], warnings: [] }) + '\n');
-        else stderr.write(`[${ts()}] error: ${err.message}\n`);
+        if (signal.aborted) return;
+        previous = undefined;
+        r = { ok: false, errors: [diagnostic(e)], warnings: [], ...(e.outputs && { outputs: e.outputs }) };
+      }
+      if (v.json) {
+        await writeTo(stdout, JSON.stringify({ ...r, event: r.ok ? 'render' : 'error' }) + '\n', signal);
+      } else {
+        if (r.ok) {
+          const written = Object.values(r.outputs).filter(Boolean).join(', ');
+          await writeTo(stderr, `[${new Date().toTimeString().slice(0, 8)}] rendered ${written}\n`, signal);
+        }
+        if (!signal.aborted) await diagnostics(stderr, [...r.errors, ...r.warnings], signal);
       }
     }
 
-    const specPath = path.resolve(file);
-    const dirTargets = new Map();
-    const addTarget = (p) => {
-      const dir = path.dirname(p), base = path.basename(p);
-      if (!dirTargets.has(dir)) dirTargets.set(dir, new Set());
-      dirTargets.get(dir).add(base);
-    };
-    addTarget(specPath);
-    const cfgPath = path.resolve(v.config ?? 'rtldraw.config.yaml');
-    if ((v.config || existsSync(cfgPath)) && existsSync(path.dirname(cfgPath))) addTarget(cfgPath);
-
-    let timer = null, running = false, pending = false, closed = false, inFlight = null;
-    const trigger = () => {
-      timer = null;
-      if (closed) return;
-      if (running) { pending = true; return; }
-      running = true;
-      inFlight = buildOnce().finally(() => {
-        running = false;
-        inFlight = null;
-        if (pending && !closed) { pending = false; trigger(); }
-      });
-    };
-    const schedule = () => {
-      if (closed) return;
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(trigger, debounceMs);
-    };
-
-    const watchers = [];
-    for (const [dir, names] of dirTargets) {
-      const w = fsWatch(dir, (_ev, filename) => {
-        if (filename == null || names.has(String(filename))) schedule();
-      });
-      w.on('error', (e) => {
-        if (closed) return;
-        if (v.json) out(JSON.stringify({ ok: false, event: 'error', errors: [{ code: 'io-error', message: e.message }], warnings: [] }) + '\n');
-        else stderr.write(`[${ts()}] watch error: ${e.message}\n`);
-      });
-      watchers.push(w);
+    if (deps.signal?.aborted) return 0;
+    process.on('SIGINT', stop);
+    process.on('SIGTERM', stop);
+    deps.signal?.addEventListener('abort', stop, { once: true });
+    try {
+      while (!signal.aborted) {
+        if (!pending) await new Promise((resolve) => { wake = resolve; });
+        if (signal.aborted) break;
+        if (watchError) throw watchError;
+        pending = false;
+        wake = undefined;
+        refreshTargets();
+        await buildOnce();
+      }
+    } finally {
+      clearTimeout(timer);
+      for (const { watcher } of watchers.values()) { try { watcher.close(); } catch {} }
+      process.off('SIGINT', stop);
+      process.off('SIGTERM', stop);
+      deps.signal?.removeEventListener('abort', stop);
     }
-
-    if (!deps.signal?.aborted) trigger();
-
-    await new Promise((resolve) => {
-      const stop = () => {
-        if (closed) return;
-        closed = true;
-        if (timer) { clearTimeout(timer); timer = null; }
-        for (const w of watchers) { try { w.close(); } catch {} }
-        process.off('SIGINT', stop);
-        process.off('SIGTERM', stop);
-        deps.signal?.removeEventListener('abort', stop);
-        if (inFlight) inFlight.finally(() => resolve());
-        else resolve();
-      };
-      if (deps.signal?.aborted) { stop(); return; }
-      process.on('SIGINT', stop);
-      process.on('SIGTERM', stop);
-      deps.signal?.addEventListener('abort', stop, { once: true });
-    });
     return 0;
   }
 
