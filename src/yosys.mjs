@@ -1,4 +1,4 @@
-// Yosys JSON netlist (write_json, word-level cells after `proc; opt`) -> hwdraw spec object.
+// Yosys JSON netlist (write_json, word-level cells after `proc; opt`) -> rtldraw spec object.
 import { REGISTRY } from './registry.mjs';
 
 const CMP = { $eq: '==', $ne: '!=', $lt: '<', $le: '<=', $gt: '>', $ge: '>=' };

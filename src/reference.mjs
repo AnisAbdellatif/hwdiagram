@@ -21,7 +21,7 @@ export function describe() {
     return `- ${x.name} [${side(x.ports)}]${o ? ` opts ${o}` : ''}: ${x.doc}`;
   });
   return [
-    'hwdraw: YAML -> SVG (datapath or FSM). Datapath ports sit on fixed sides (W in, E out); wires auto-route.',
+    'rtldraw: YAML -> SVG (datapath or FSM). Datapath ports sit on fixed sides (W in, E out); wires auto-route.',
     'keys: title, mode? (datapath|fsm), inputs, outputs, blocks, nets, states, transitions, layout, groups, theme, types, clock, modules.',
     'net: "from -> to[, to2] [: width [label]] [{dashed, bidir, thick, color=<c>}]"; slices: a[7:0], blk.q[3]; \\n breaks lines.',
     'fsm (auto on states/transitions): states {name: null|"lbl"|{label?, outputs?, initial?, accepting?, shape?: ellipse|circle|rounded|rect, fill?, stroke?, dash?, layer?}}, transitions ["from -> to [: lbl] [{style}]"]; self-loops & groups supported.',

@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=../schema/hwdraw.schema.json
+# yaml-language-server: $schema=../schema/rtldraw.schema.json
 # Not hardware: a web backend drawn with user-defined types.
 title: order pipeline
 types:

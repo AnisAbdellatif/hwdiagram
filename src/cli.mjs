@@ -12,19 +12,19 @@ import { TEMPLATES, TEMPLATE_NAMES } from './templates.mjs';
 import { validScale } from './measure.mjs';
 import { fromYosys } from './yosys.mjs';
 
-const HELP = `usage: hwdraw init     [file|-] [--template|-t name] [--list] [--force|-f] [--json]
-       hwdraw validate <spec.yaml|-> [--strict] [--fix] [--config file]
-       hwdraw fmt      <spec.yaml|-> [--write|-w] [--check] [--fix] [--json]
-       hwdraw render   <spec.yaml|-> [-o out.svg|out.png|out.pdf|-] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug] [--scale n]
-       hwdraw watch    <spec.yaml> [-o out.svg|out.png|out.pdf] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug] [--scale n] [--debounce ms]
-       hwdraw inspect  <spec.yaml|-> [--strict] [--theme name] [--config file]   resolved model + layout metrics (JSON)
-       hwdraw import   <yosys.json|-> [-o out.yaml] [--top name] [--json]   Yosys write_json netlist -> spec
-       hwdraw types | schema | describe [--json]   language reference (types/schema: JSON; describe: prompt-sized text)
-       hwdraw mcp                                  run MCP server over stdio (JSON-RPC 2.0)
+const HELP = `usage: rtldraw init     [file|-] [--template|-t name] [--list] [--force|-f] [--json]
+       rtldraw validate <spec.yaml|-> [--strict] [--fix] [--config file]
+       rtldraw fmt      <spec.yaml|-> [--write|-w] [--check] [--fix] [--json]
+       rtldraw render   <spec.yaml|-> [-o out.svg|out.png|out.pdf|-] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug] [--scale n]
+       rtldraw watch    <spec.yaml> [-o out.svg|out.png|out.pdf] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug] [--scale n] [--debounce ms]
+       rtldraw inspect  <spec.yaml|-> [--strict] [--theme name] [--config file]   resolved model + layout metrics (JSON)
+       rtldraw import   <yosys.json|-> [-o out.yaml] [--top name] [--json]   Yosys write_json netlist -> spec
+       rtldraw types | schema | describe [--json]   language reference (types/schema: JSON; describe: prompt-sized text)
+       rtldraw mcp                                  run MCP server over stdio (JSON-RPC 2.0)
 
 --scale n multiplies the SVG width/height attrs (default 1.6, max 20); png/pdf are rasterised from them, so it also sets raster resolution
 
-config: hwdraw.config.yaml in the cwd (or --config) may hold 'types:' and 'theme:' defaults; the spec wins
+config: rtldraw.config.yaml in the cwd (or --config) may hold 'types:' and 'theme:' defaults; the spec wins
 
 exit codes: 0 ok, 1 invalid spec, 2 usage/IO error, 3 conversion failure
 `;
@@ -80,7 +80,7 @@ export async function run(argv, deps = {}) {
   } catch (e) {
     const err = e instanceof CliError ? e : new CliError(2, 'io-error', e?.message ?? String(e));
     if (json) out(JSON.stringify({ ok: false, errors: [{ code: err.code, message: err.message }] }, null, 2) + '\n');
-    else stderr.write(`hwdraw: ${err.message}\n`);
+    else stderr.write(`rtldraw: ${err.message}\n`);
     return err.exit;
   }
 
@@ -146,7 +146,7 @@ export async function run(argv, deps = {}) {
       try { res = fromYosys(JSON.parse(file === '-' ? await stdin() : readFile(file)), { top: v.top }); }
       catch (e) { throw new CliError(2, 'io-error', `cannot import ${file}: ${e.message}`); }
       const { spec, warnings } = res;
-      const text = '# yaml-language-server: $schema=https://hwdraw.dev/schema/hwdraw.schema.json\n' + formatSpec(YAML.stringify(spec)).text;
+      const text = '# yaml-language-server: $schema=https://rtldraw.dev/schema/rtldraw.schema.json\n' + formatSpec(YAML.stringify(spec)).text;
       const { errors } = parse(text);
       if (v.output && v.output !== '-') writeFile(v.output, text);
       if (v.json) j({ ok: !errors.length, spec, warnings, errors });
@@ -237,7 +237,7 @@ export async function run(argv, deps = {}) {
   function writeOutputs(plan, svg) {
     const outputs = { svg: null, png: null, pdf: null };
     let svgFile = plan.svg, temp = false;
-    if (!svgFile) { svgFile = path.join(tmpdir(), `hwdraw-${process.pid}-${Date.now()}.svg`); temp = true; }
+    if (!svgFile) { svgFile = path.join(tmpdir(), `rtldraw-${process.pid}-${Date.now()}.svg`); temp = true; }
     try {
       writeFile(svgFile, svg);
       if (!temp) outputs.svg = svgFile;
@@ -307,7 +307,7 @@ export async function run(argv, deps = {}) {
       dirTargets.get(dir).add(base);
     };
     addTarget(specPath);
-    const cfgPath = path.resolve(v.config ?? 'hwdraw.config.yaml');
+    const cfgPath = path.resolve(v.config ?? 'rtldraw.config.yaml');
     if ((v.config || existsSync(cfgPath)) && existsSync(path.dirname(cfgPath))) addTarget(cfgPath);
 
     let timer = null, running = false, pending = false, closed = false, inFlight = null;
@@ -364,7 +364,7 @@ export async function run(argv, deps = {}) {
   }
 
   function loadConfig(explicit) {
-    const p = explicit ?? 'hwdraw.config.yaml';
+    const p = explicit ?? 'rtldraw.config.yaml';
     let text;
     try { text = readFile(p); } catch (e) {
       if (explicit) throw new CliError(2, 'io-error', `cannot read config ${p}: ${e.message}`);

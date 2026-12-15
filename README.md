@@ -1,16 +1,16 @@
-# hwdraw
+# rtldraw
 
 Textbook-style hardware block diagrams from a short YAML spec: ports on fixed block sides, orthogonal auto-routed wires ([ELK](https://github.com/kieler/elkjs)), buses as one thick wire with a width label. Output SVG (PNG/PDF via `rsvg-convert`). Written to be driven by LLM agents.
 
 ```
 npm install
-npx hwdraw render examples/gain_control.yaml --png     # -> .svg + .png next to the spec
+npx rtldraw render examples/gain_control.yaml --png     # -> .svg + .png next to the spec
 ```
 
 ## Spec
 
 ```yaml
-# yaml-language-server: $schema=schema/hwdraw.schema.json
+# yaml-language-server: $schema=schema/rtldraw.schema.json
 title: acc
 inputs:  {a: 16, en: 1}            # name: width
 outputs: {y: 16}
@@ -73,7 +73,7 @@ See [examples/regbank.yaml](examples/regbank.yaml).
 | `split` | W: a; E: o0, o1.. | parts (list or map) | bus splitter bar; `parts: [8, 8]` or `{hi: 8, lo: 8}`, MSB first; a = sum of parts |
 | `concat` | W: in0, in1..; E: y | parts (list or map) | bus concatenation bar; y = sum of parts |
 
-`n` is an integer 1..16. `hwdraw types` prints this table (plus examples) from the live registry.
+`n` is an integer 1..16. `rtldraw types` prints this table (plus examples) from the live registry.
 
 ### Theme
 
@@ -87,7 +87,7 @@ types:
 blocks: {q: {type: queue}}
 ```
 
-`extends` is a built-in or another user type (default `box`); other keys are defaults the block can override. `hwdraw.config.yaml` in the cwd (or `--config file`) may hold `types:` and `theme:` defaults; the spec wins.
+`extends` is a built-in or another user type (default `box`); other keys are defaults the block can override. `rtldraw.config.yaml` in the cwd (or `--config file`) may hold `types:` and `theme:` defaults; the spec wins.
 
 ### Modules
 ```yml
@@ -130,23 +130,23 @@ See [examples/fsm.yaml](examples/fsm.yaml).
 ## CLI
 
 ```
-hwdraw init     [file|-] [--template|-t name] [--list] [--force|-f] [--json]
-hwdraw validate <spec|-> [--strict] [--fix] [--config f]
-hwdraw fmt      <spec|-> [--write|-w] [--check] [--fix] [--json]
-hwdraw render   <spec|-> [-o out.svg|png|pdf|-] [--png] [--pdf] [--json] [--strict] [--theme name] [--config f] [--debug] [--scale n]
-hwdraw watch    <spec> [-o out.svg|png|pdf] [--png] [--pdf] [--json] [--strict] [--theme name] [--config f] [--debug] [--scale n] [--debounce ms]
-hwdraw inspect  <spec|-> [--strict] [--theme name] [--config f]
-hwdraw import   <yosys.json|-> [-o out.yaml] [--top name] [--json]
-hwdraw types | schema | describe [--json]
-hwdraw mcp
+rtldraw init     [file|-] [--template|-t name] [--list] [--force|-f] [--json]
+rtldraw validate <spec|-> [--strict] [--fix] [--config f]
+rtldraw fmt      <spec|-> [--write|-w] [--check] [--fix] [--json]
+rtldraw render   <spec|-> [-o out.svg|png|pdf|-] [--png] [--pdf] [--json] [--strict] [--theme name] [--config f] [--debug] [--scale n]
+rtldraw watch    <spec> [-o out.svg|png|pdf] [--png] [--pdf] [--json] [--strict] [--theme name] [--config f] [--debug] [--scale n] [--debounce ms]
+rtldraw inspect  <spec|-> [--strict] [--theme name] [--config f]
+rtldraw import   <yosys.json|-> [-o out.yaml] [--top name] [--json]
+rtldraw types | schema | describe [--json]
+rtldraw mcp
 ```
 
-- `mcp` starts a zero-dependency Model Context Protocol server over stdio (JSON-RPC 2.0) exposing `hwdraw_describe`, `hwdraw_types`, `hwdraw_schema`, `hwdraw_validate`, `hwdraw_inspect`, and `hwdraw_render`.
+- `mcp` starts a zero-dependency Model Context Protocol server over stdio (JSON-RPC 2.0) exposing `rtldraw_describe`, `rtldraw_types`, `rtldraw_schema`, `rtldraw_validate`, `rtldraw_inspect`, and `rtldraw_render`.
 
 - `init` scaffolds a starter spec (`datapath`, `pipeline`, `fsm`, `system`, `config`; use `--list` to view or `-` for stdout).
 - `fmt` formats specs canonically while preserving comments; `--fix` (on `fmt` or `validate`) applies unambiguous auto-repairs (port lists, side names, YAML net quoting, duplicate ports, 1-edit key typos).
 - `render --debug` overlays node/label bounding boxes, port pins, and layout metrics on the SVG.
-- `--scale n` (default 1.6, max 20) multiplies the SVG `width`/`height`; PNG/PDF are rasterised from those, so it also sets their resolution. Every SVG carries `role="img"` and a `<title>` (the spec title, else "hwdraw diagram") for screen readers.
+- `--scale n` (default 1.6, max 20) multiplies the SVG `width`/`height`; PNG/PDF are rasterised from those, so it also sets their resolution. Every SVG carries `role="img"` and a `<title>` (the spec title, else "rtldraw diagram") for screen readers.
 - `watch` re-renders automatically when the spec or config file changes (`--json` emits NDJSON events).
 - `validate`, `render --json`, `inspect`, `types`, `schema` print JSON. `describe` prints a ~400-token reference for prompts (`--json` for structured).
 - Diagnostics: `{code, severity, message, path, line, col, valid?, suggestion?}`. `--strict` fails on warnings.
@@ -158,7 +158,7 @@ hwdraw mcp
 
 ```
 yosys -p "read_verilog top.v; proc; opt; write_json top.json"   # proc; opt (not synth) keeps word-level cells
-npx hwdraw import top.json -o top.yaml [--top name] [--json]
+npx rtldraw import top.json -o top.yaml [--top name] [--json]
 ```
 
 Ports become inputs/outputs; `$add/$sub/$mul`, compares, gates, `$mux/$pmux`, flops (`reg`, with `clock:` when one input clocks them all) and memories map to built-in types, other cells (and submodule instances) to boxes. Bits are grouped into sliced nets, constants into `const` blocks. Flop polarities and reset values are not kept.
@@ -166,24 +166,24 @@ Ports become inputs/outputs; `$add/$sub/$mul`, compares, gates, `$mux/$pmux`, fl
 ## Library
 
 ```js
-import { render, validate, inspect, describe, schema, format } from 'hwdraw';
+import { render, validate, inspect, describe, schema, format } from 'rtldraw';
 const { svg, errors, warnings, model, metrics } = await render(yamlTextOrObject, { theme: 'dark' }); // svg null on errors
 ```
 
-Also exported: `parse`, `layout`, `renderSvg`, `formatSpec`, `fromYosys`, `REGISTRY`, `TYPES`, `THEMES`, `DEFAULT_THEME`. Types in `types/index.d.ts`. `schema/hwdraw.schema.json` is generated: `npm run schema` (a test fails if it drifts).
+Also exported: `parse`, `layout`, `renderSvg`, `formatSpec`, `fromYosys`, `REGISTRY`, `TYPES`, `THEMES`, `DEFAULT_THEME`. Types in `types/index.d.ts`. `schema/rtldraw.schema.json` is generated: `npm run schema` (a test fails if it drifts).
 
 ## MCP
 
-Run `hwdraw mcp` to start the stdio JSON-RPC 2.0 MCP server (`hwdraw_describe`, `hwdraw_types`, `hwdraw_schema`, `hwdraw_validate`, `hwdraw_inspect`, `hwdraw_render`):
+Run `rtldraw mcp` to start the stdio JSON-RPC 2.0 MCP server (`rtldraw_describe`, `rtldraw_types`, `rtldraw_schema`, `rtldraw_validate`, `rtldraw_inspect`, `rtldraw_render`):
 
-`hwdraw_render` also returns a PNG as an MCP image content block (needs `rsvg-convert`; pass `image: false` to skip, failures surface as `imageError`).
+`rtldraw_render` also returns a PNG as an MCP image content block (needs `rsvg-convert`; pass `image: false` to skip, failures surface as `imageError`).
 
 ```json
 {
   "mcpServers": {
-    "hwdraw": {
+    "rtldraw": {
       "command": "npx",
-      "args": ["hwdraw", "mcp"]
+      "args": ["rtldraw", "mcp"]
     }
   }
 }

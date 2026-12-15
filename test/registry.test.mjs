@@ -70,7 +70,7 @@ test('config defaults merge under the spec (spec wins); --config and --theme on 
   assert.deepEqual([model.blocks.a.shape, model.blocks.a.fill, model.blocks.d.shape], ['rect', undefined, 'cylinder']);
   assert.deepEqual([model.theme.box, model.theme.bg], ['#222', THEMES.dark.bg]);
 
-  const files = { 's.yaml': 'blocks:\n  a: {type: svc}\n', 'hwdraw.config.yaml': 'types:\n  svc: {shape: hexagon}\ntheme: dark\n', 'c.yaml': 'types:\n  svc: {}\n', 'bad.yaml': 'colour: 1\n' };
+  const files = { 's.yaml': 'blocks:\n  a: {type: svc}\n', 'rtldraw.config.yaml': 'types:\n  svc: {shape: hexagon}\ntheme: dark\n', 'c.yaml': 'types:\n  svc: {}\n', 'bad.yaml': 'colour: 1\n' };
   const o = { out: '', err: '' };
   const deps = { stdout: { write: (s) => (o.out += s) }, stderr: { write: (s) => (o.err += s) }, readFile: (p) => { if (p in files) return files[p]; throw new Error('ENOENT'); } };
   assert.equal(await run(['render', 's.yaml', '-o', '-'], deps), 0);

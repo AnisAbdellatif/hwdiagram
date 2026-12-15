@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=../schema/hwdraw.schema.json
+# yaml-language-server: $schema=../schema/rtldraw.schema.json
 # Grouped pipeline stages with multi-line labels and styled nets.
 title: Grouped DSP Pipeline
 layout: {direction: right, density: normal}

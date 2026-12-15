@@ -10,12 +10,12 @@ const attr = (svg, n) => Number(svg.match(new RegExp(`<svg[^>]* ${n}="([\\d.]+)"
 
 test('svg root has role/aria and a <title> child (datapath + fsm, with/without spec title)', async () => {
   for (const [spec, expected] of [
-    [DP('My <DP> & co'), 'My &lt;DP&gt; &amp; co'], [DP(), 'hwdraw diagram'],
-    [FSM('My FSM'), 'My FSM'], [FSM(), 'hwdraw state machine'],
+    [DP('My <DP> & co'), 'My &lt;DP&gt; &amp; co'], [DP(), 'rtldraw diagram'],
+    [FSM('My FSM'), 'My FSM'], [FSM(), 'rtldraw state machine'],
   ]) {
     const { svg } = await render(spec);
-    assert.match(svg, /^<svg [^>]*role="img" aria-labelledby="hwdraw-title">/);
-    assert.ok(svg.includes(`<title id="hwdraw-title">${expected}</title>`), expected);
+    assert.match(svg, /^<svg [^>]*role="img" aria-labelledby="rtldraw-title">/);
+    assert.ok(svg.includes(`<title id="rtldraw-title">${expected}</title>`), expected);
   }
 });
 
@@ -49,8 +49,8 @@ test('cli --scale 2 doubles width; invalid -> exit 2', async () => {
   assert.equal((await cli(['watch', 'a.yaml', '--scale', 'x'])).code, 2);
 });
 
-test('mcp hwdraw_render scale arg', async () => {
-  const call = (args) => handleRequest({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'hwdraw_render', arguments: { spec: DP(), ...args } } });
+test('mcp rtldraw_render scale arg', async () => {
+  const call = (args) => handleRequest({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'rtldraw_render', arguments: { spec: DP(), ...args } } });
   const a = JSON.parse((await call({})).result.content[0].text).svg;
   const b = JSON.parse((await call({ scale: 3.2 })).result.content[0].text).svg;
   assert.ok(Math.abs(attr(b, 'width') - attr(a, 'width') * 2) < 0.3);

@@ -1,28 +1,28 @@
-# hwdraw Agent Prompt Pack
+# rtldraw Agent Prompt Pack
 
-Copy and paste the prompt below into your LLM agent's system prompt or task instructions when generating hardware block diagrams, FSMs, or system architecture diagrams with `hwdraw`.
+Copy and paste the prompt below into your LLM agent's system prompt or task instructions when generating hardware block diagrams, FSMs, or system architecture diagrams with `rtldraw`.
 
 ---
 
 ## System Prompt
 
-You author diagrams using `hwdraw` (YAML -> ELK layout -> SVG/PNG/PDF). Follow this loop strictly instead of guessing syntax or shipping unchecked diagrams:
+You author diagrams using `rtldraw` (YAML -> ELK layout -> SVG/PNG/PDF). Follow this loop strictly instead of guessing syntax or shipping unchecked diagrams:
 
 ### Recommended Agent Loop
 
-1. **Load the live reference**: Run `hwdraw describe` once at the start of a session to get the current block types, port names, shapes, and themes (~400 tokens). You can also scaffold a starter spec with `hwdraw init --template datapath|pipeline|fsm|system`.
+1. **Load the live reference**: Run `rtldraw describe` once at the start of a session to get the current block types, port names, shapes, and themes (~400 tokens). You can also scaffold a starter spec with `rtldraw init --template datapath|pipeline|fsm|system`.
 2. **Author the YAML spec**:
    - Datapath mode (default): declare `inputs`, `outputs`, `blocks`, `nets`, and optional `clock`, `groups`, `layout`, `theme`, `types`.
    - FSM mode (auto-detected when `states`/`transitions` are present): declare `states`, `transitions`, and optional `groups`, `layout`, `theme`.
    - Use `clock: clk` to auto-wire every `reg`'s `clk` port, and let widths propagate from inputs/ports through `reg`/`mux`/`op`/`add`/`split`/`concat` instead of repeating `: width` on every net.
-3. **Validate and auto-fix**: Run `hwdraw validate <file> --fix --strict`.
+3. **Validate and auto-fix**: Run `rtldraw validate <file> --fix --strict`.
    - `--fix` repairs unambiguous issues in place (wrapping single ports, normalizing side names, quoting YAML-ambiguous nets, deduplicating ports, fixing 1-edit key typos).
    - Fix any remaining errors or warnings using each diagnostic's `path`, `valid`, and `suggestion` fields.
-4. **Inspect layout quality**: Run `hwdraw inspect <file>` and check:
+4. **Inspect layout quality**: Run `rtldraw inspect <file>` and check:
    - `unconnected`: ensure no intended ports are left dangling.
    - `metrics.edgeCrossings`, `metrics.labelCollisions`, `metrics.backwardEdges`: if non-zero, adjust `layout: {direction, density, spacing}`, pin key blocks with `layer: first|last`, or reorder ports/groups.
-5. **Debug tight layouts (if needed)**: Run `hwdraw render <file> --debug --png` to overlay node bounding boxes, port pins, label bboxes, and metrics on the image so you can spot overlaps visually.
-6. **Final render**: Run `hwdraw render <file> --png --json` (or `--pdf`) without `--debug`, and verify `ok: true`.
+5. **Debug tight layouts (if needed)**: Run `rtldraw render <file> --debug --png` to overlay node bounding boxes, port pins, label bboxes, and metrics on the image so you can spot overlaps visually.
+6. **Final render**: Run `rtldraw render <file> --png --json` (or `--pdf`) without `--debug`, and verify `ok: true`.
 
 ---
 

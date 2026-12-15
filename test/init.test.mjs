@@ -42,7 +42,7 @@ test('every diagram template parses with 0 errors and 0 warnings and renders val
 
 test('config template parses as valid config with only types and theme keys', () => {
   const tpl = TEMPLATES.config;
-  assert.equal(tpl.defaultFile, 'hwdraw.config.yaml');
+  assert.equal(tpl.defaultFile, 'rtldraw.config.yaml');
   const parsed = YAML.parse(tpl.content);
   assert.ok(parsed && typeof parsed === 'object' && !Array.isArray(parsed));
   assert.deepEqual(Object.keys(parsed).sort(), ['theme', 'types']);
@@ -80,7 +80,7 @@ test('CLI init - writes template to stdout (text and --json)', async () => {
 });
 
 test('CLI init <temp-file>, overwrite refusal without --force, overwrite success with --force', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'hwdraw-init-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'rtldraw-init-'));
   const target = path.join(dir, 'my-diagram.yaml');
   try {
     const out1 = { out: '', err: '' };
