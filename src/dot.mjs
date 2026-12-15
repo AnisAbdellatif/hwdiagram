@@ -21,10 +21,19 @@ export async function layoutDot(model, size, f, dir) {
     : node(model.states[name]);
   const top = [...Object.keys(model.groups ?? {}), ...Object.keys(model.states)].filter((n) => !model.parent?.[n]);
   const rank = (r, pick) => { const ns = Object.values(model.states).filter((s) => !model.parent?.[s.name] && pick(s)).map((s) => q(s.name)); return ns.length ? `{rank=${r}; ${ns.join(' ')}}` : ''; };
-  const edges = model.transitions.map((tr, i) => `${q(tr.from)} -> ${q(tr.to)} [id=${q(`t${i}`)}${tr.label ? ` label=${q(tr.label)}` : ''}];`);
-  const src = `digraph { rankdir=${RANKDIR[dir]} nodesep=0.4 ranksep=0.6 fontname="Helvetica" node [fontname="Helvetica"] edge [fontname="Helvetica" fontsize=${f.bus} arrowhead=none]
+  // rank=min is silently ignored once clusters exist, so lead with the initial state another way:
+  // DFS from it and let back edges (and edges into it) not constrain ranking.
+  const back = new Set(), seen = new Set(), on = new Set(), adj = new Map();
+  model.transitions.forEach((tr, i) => (adj.get(tr.from) ?? adj.set(tr.from, []).get(tr.from)).push([tr.to, i]));
+  const dfs = (n) => { seen.add(n); on.add(n); for (const [m, i] of adj.get(n) ?? []) { if (on.has(m)) back.add(i); else if (!seen.has(m)) dfs(m); } on.delete(n); };
+  const states = Object.values(model.states);
+  for (const s of [...states.filter((s) => s.initial), ...states]) if (!seen.has(s.name)) dfs(s.name);
+  const rev = (i) => back.has(i) || model.states[model.transitions[i].to].initial;
+  const edges = model.transitions.map((tr, i) => (rev(i) && tr.from !== tr.to
+    ? `${q(tr.to)} -> ${q(tr.from)} [dir=back` : `${q(tr.from)} -> ${q(tr.to)} [`) + ` id=${q(`t${i}`)}${tr.label ? ` label=${q(tr.label)}` : ''}];`);
+  const src = `digraph { rankdir=${RANKDIR[dir]} newrank=true remincross=true ordering=out nodesep=0.5 ranksep=0.6 fontname="Helvetica" node [fontname="Helvetica"] edge [fontname="Helvetica" fontsize=${f.bus} arrowhead=none arrowtail=none]
     ${top.map(emit).join('\n')}
-    ${rank('min', (s) => s.layer === 'first' || (!s.layer && s.initial))} ${rank('max', (s) => s.layer === 'last')}
+    ${rank('min', (s) => s.layer === 'first')} ${rank('max', (s) => s.layer === 'last')}
     ${edges.join('\n')} }`;
   const out = JSON.parse(gv.layout(src, 'json', 'dot'));
 
@@ -47,6 +56,8 @@ export async function layoutDot(model, size, f, dir) {
       if (tok.startsWith('e,')) { end = P(...tok.slice(2).split(',')); return []; }
       return tok.startsWith('s,') ? [] : [P(...tok.split(','))];
     });
+    const t = model.transitions[+e.id.slice(1)];
+    if (rev(+e.id.slice(1)) && t.from !== t.to) pts.reverse();   // laid out tail-to-head; draw head-to-tail
     const lp = e.lp && P(...e.lp.split(','));
     return {
       id: e.id, transition: model.transitions[+e.id.slice(1)], curve: pts, tip: end,
