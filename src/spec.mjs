@@ -17,6 +17,9 @@ const okColour = (v) => typeof v === 'string' && /^\s*(?:#(?:[\da-f]{3,4}|[\da-f
 const COLOUR = "a CSS colour like '#dbe9f7', 'red' or 'rgb(20, 40, 60)'";
 const THEME_RANGE = { fontSize: [6, 72], wire: [0, 20], bus: [0, 20] };   // [min, max]; 0 means 'positive'
 const MAX_SIZE = 4000;
+const MAX_VALID = 40;   // longer `valid` name lists are left out of diagnostics (the suggestion stays)
+const BUS = { split: 'a', concat: 'y' };   // the whole-bus port of split/concat
+const noop = () => {};
 
 
 const diag = (code, message, line = null, col = null) => ({ code, severity: 'error', message, path: '', line, col });
@@ -28,7 +31,7 @@ export function parse(input, opts) {
   catch (e) { return { model: null, errors: [diag('internal', `rtldraw could not process this spec: ${e?.message ?? e}`)], warnings: [] }; }
 }
 
-function parseSpec(input, { defaults = {}, theme: forcePreset, _skip } = {}) {
+function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _skip } = {}) {
   const diags = [];
   let doc = null, lc, root = input;
   if (typeof input === 'string') {
@@ -51,11 +54,19 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, _skip } = {}) {
     }
     return { line: null, col: null };
   };
-  const add = (severity) => (code, message, path, extra = {}) => {
+  // cfg: the diagnostic is about the config defaults, not the spec text: no spec location, and `file` when known
+  const add = (severity, cfg) => (code, message, path, extra = {}) => {
     for (const k in extra) if (extra[k] === undefined) delete extra[k];
-    diags.push({ code, severity, message, path: fmt(path), ...where(path), ...extra });
+    diags.push({ code, severity, message, path: fmt(path), ...(cfg ? { line: null, col: null, ...(defaultsFile && { file: defaultsFile }) } : where(path)), ...extra });
   };
-  const err = add('error'), warn = add('warning');
+  const err = add('error'), warn = add('warning'), cfgErr = add('error', true), cfgWarn = add('warning', true);
+  const near = new WeakMap();   // list -> Map(name -> closest): one edit-distance scan per distinct unknown name
+  const hint = (s, list) => {
+    let m = near.get(list);
+    if (!m) near.set(list, (m = new Map()));
+    if (!m.has(s)) m.set(s, closest(s, list));
+    return { valid: list.length <= MAX_VALID ? list : undefined, suggestion: m.get(s) };
+  };
   const fail = () => ({ model: null, errors: diags.filter((d) => d.severity === 'error'), warnings: [] });
 
   const scan = (v, path, seen) => {   // every user string may reach the SVG
@@ -89,20 +100,26 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, _skip } = {}) {
 
   const asTheme = (v) => (typeof v === 'string' ? { preset: v } : isObj(v) ? v : {});
   const themeIn = section('theme', (v) => isObj(v) || typeof v === 'string', `a preset name (${Object.keys(THEMES).join(', ')}) or a mapping`, {});
-  const { preset, ...theme } = { ...asTheme(defaults.theme), ...asTheme(themeIn), ...(forcePreset !== undefined ? { preset: forcePreset } : {}) };
-  const THEME_KEYS = Object.keys(DEFAULT_THEME), PRESETS = Object.keys(THEMES);
-  if (preset !== undefined && !Object.hasOwn(THEMES, preset)) err('bad-theme', `unknown theme preset ${JSON.stringify(preset)}`, typeof root.theme === 'string' ? ['theme'] : ['theme', 'preset'], { valid: PRESETS, suggestion: closest(preset, PRESETS) });
-  for (const [k, v] of Object.entries(theme)) {
-    const tp = ['theme', k], d = Object.hasOwn(DEFAULT_THEME, k) ? DEFAULT_THEME[k] : undefined;
-    if (d === undefined) { warn('unknown-key', `unknown theme key '${k}'`, tp, { valid: ['preset', ...THEME_KEYS], suggestion: closest(k, ['preset', ...THEME_KEYS]) }); delete theme[k]; }
-    else if (typeof d === 'number') {
-      const [lo, hi] = THEME_RANGE[k] ?? [0, 1000];
-      if (!(typeof v === 'number' && v > 0 && v >= lo && v <= hi)) err('bad-theme', `theme.${k} must be a number ${lo ? `from ${lo}` : 'above 0'} up to ${hi}, got ${JSON.stringify(v)}`, tp);
-    }
-    else if (k === 'font') { if (typeof v !== 'string' || !v.trim()) err('bad-theme', `theme.font must be a non-empty font-family string`, tp); }
-    else if (!okColour(v)) err('bad-theme', `theme.${k} must be ${COLOUR}, got ${JSON.stringify(v)}`, tp);
+  const cfgT = asTheme(defaults.theme), specT = asTheme(themeIn), THEME_KEYS = Object.keys(DEFAULT_THEME), PRESETS = Object.keys(THEMES);
+  // spec wins: a preset the spec names (or the caller forces) starts from that preset, so config colours never mix into it
+  const own = forcePreset !== undefined ? forcePreset : specT.preset, preset = own ?? cfgT.preset;
+  if (preset !== undefined && !Object.hasOwn(THEMES, preset)) {
+    (own === undefined ? cfgErr : err)('bad-theme', `unknown theme preset ${JSON.stringify(preset)}`, typeof root.theme === 'string' && forcePreset === undefined ? ['theme'] : ['theme', 'preset'], { valid: PRESETS, suggestion: closest(preset, PRESETS) });
   }
-  if (Object.hasOwn(THEMES, preset ?? '')) Object.assign(theme, { ...THEMES[preset], ...theme });
+  let theme = {};
+  for (const [T, E, W] of own !== undefined ? [[specT, err, warn]] : [[cfgT, cfgErr, cfgWarn], [specT, err, warn]]) for (const [k, v] of Object.entries(T)) {
+    if (k === 'preset') continue;
+    const tp = ['theme', k], d = Object.hasOwn(DEFAULT_THEME, k) ? DEFAULT_THEME[k] : undefined;
+    if (d === undefined) { W('unknown-key', `unknown theme key '${k}'`, tp, { valid: ['preset', ...THEME_KEYS], suggestion: closest(k, ['preset', ...THEME_KEYS]) }); continue; }
+    theme[k] = v;
+    if (typeof d === 'number') {
+      const [lo, hi] = THEME_RANGE[k] ?? [0, 1000];
+      if (!(typeof v === 'number' && v > 0 && v >= lo && v <= hi)) E('bad-theme', `theme.${k} must be a number ${lo ? `from ${lo}` : 'above 0'} up to ${hi}, got ${JSON.stringify(v)}`, tp);
+    }
+    else if (k === 'font') { if (typeof v !== 'string' || !v.trim()) E('bad-theme', `theme.font must be a non-empty font-family string`, tp); }
+    else if (!okColour(v)) E('bad-theme', `theme.${k} must be ${COLOUR}, got ${JSON.stringify(v)}`, tp);
+  }
+  if (Object.hasOwn(THEMES, preset ?? '')) theme = { ...THEMES[preset], ...theme };
 
   // shared helpers for trailing {style}, layout, and groups
   const parseStyle = (str, who, path) => {
@@ -120,6 +137,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, _skip } = {}) {
     return { line, style: style && Object.keys(style).length ? style : null };
   };
   const parseLayout = (nodeCount) => {
+    if (mode === 'datapath' && isObj(root.layout) && root.layout.engine !== undefined) warn('ignored-option', "layout.engine only applies to fsm mode; datapath diagrams are always laid out by ELK", ['layout', 'engine']);
     const lay = section('layout', isObj, 'a mapping like {direction: right, spacing: 56, density: normal}', {}), out = {};
     for (const [k, v] of Object.entries(lay)) {
       const kp = ['layout', k];
@@ -143,7 +161,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, _skip } = {}) {
   };
   const parseGroups = (memberNames, rawNames, dupLabel, memberKind) => {
     const gdefs = section('groups', isObj, 'a mapping of name: {label, members: [names]}', {}), groups = Object.create(null), parent = new Map();
-    const memberSet = new Set(memberNames);
+    const memberSet = new Set(memberNames), groupNames = Object.keys(gdefs), names = [...memberNames, ...groupNames];
     for (const [gn, g] of Object.entries(gdefs)) {
       const gp = ['groups', gn];
       if (badName(gn)) err('bad-name', `'${gn}' is not a valid group name (${BAD_NAME_HINT})`, gp);
@@ -158,9 +176,9 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, _skip } = {}) {
         if (g[k] === undefined) continue;
         if (!Array.isArray(g[k])) { err('bad-structure', `group '${gn}': ${k} must be a list of names`, [...gp, k]); continue; }
         g[k].forEach((m, j) => {
-          const mp = [...gp, k, j], names = [...memberNames, ...Object.keys(gdefs)];
+          const mp = [...gp, k, j];
           const ok = typeof m === 'string' && (k === 'groups' ? Object.hasOwn(gdefs, m) : memberSet.has(m) || Object.hasOwn(gdefs, m));
-          if (!ok) { if (!(typeof m === 'string' && Object.hasOwn(rawNames, m))) err('unknown-member', `group '${gn}': ${JSON.stringify(m)} is not a ${k === 'groups' ? 'group' : memberKind} name`, mp, { valid: k === 'groups' ? Object.keys(gdefs) : names, suggestion: closest(m, k === 'groups' ? Object.keys(gdefs) : names) }); return; }
+          if (!ok) { if (!(typeof m === 'string' && Object.hasOwn(rawNames, m))) err('unknown-member', `group '${gn}': ${JSON.stringify(m)} is not a ${k === 'groups' ? 'group' : memberKind} name`, mp, hint(m, k === 'groups' ? groupNames : names)); return; }
           if (m === gn) { err('bad-group', `group '${gn}' cannot contain itself`, mp); return; }
           if (parent.has(m)) { if (parent.get(m) !== gn) err('member-in-two-groups', `'${m}' is a member of both '${parent.get(m)}' and '${gn}'`, mp); return; }
           parent.set(m, gn); members.push(m);
@@ -226,8 +244,8 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, _skip } = {}) {
       if (!m) return bad();
       const [, from, to, tail = ''] = m;
       const okFrom = Object.hasOwn(states, from), okTo = Object.hasOwn(states, to);
-      if (!okFrom) err('unknown-state', `transition #${i + 1}: unknown state '${from}'`, tp, { valid: stateNames, suggestion: closest(from, stateNames) });
-      if (!okTo) err('unknown-state', `transition #${i + 1}: unknown state '${to}'`, tp, { valid: stateNames, suggestion: closest(to, stateNames) });
+      if (!okFrom) err('unknown-state', `transition #${i + 1}: unknown state '${from}'`, tp, hint(from, stateNames));
+      if (!okTo) err('unknown-state', `transition #${i + 1}: unknown state '${to}'`, tp, hint(to, stateNames));
       if (okFrom && okTo) { connected.add(from); connected.add(to); }
       const label = tail.trim();
       transitions.push({ from, to, label: label ? nl(label) : null, index: i + 1, ...(style && { style }) });
@@ -250,8 +268,10 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, _skip } = {}) {
   const netDefs = section('nets', Array.isArray, 'a list of net strings', []);
 
   // user types: {name: {extends: <type>, ...defaults}}, resolved to a built-in base + merged defaults
-  const tdefs = { ...(isObj(defaults.types) ? defaults.types : {}), ...section('types', isObj, 'a mapping of name: {extends: box, shape, fill, ports, ...}', {}) };
-  const checkFields = (obj, base, path, who, extra = []) => {
+  const specTypes = section('types', isObj, 'a mapping of name: {extends: box, shape, fill, ports, ...}', {});
+  const tdefs = { ...(isObj(defaults.types) ? defaults.types : {}), ...specTypes };
+  const checkFields = (obj, base, path, who, extra = [], err0 = err, warn0 = warn) => {
+    const err = err0, warn = warn0;
     const ent = REGISTRY[base], keys = [...COMMON_KEYS, ...extra, ...Object.keys(ent.options)];
     for (const [k, v] of Object.entries(obj)) {
       const kp = [...path, k], kind = ent.options[k];
@@ -264,6 +284,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, _skip } = {}) {
       else if (kind === 'parts') {
         const ws = Array.isArray(v) ? v : isObj(v) ? Object.values(v) : [];
         if (!ws.length || ws.length > 64 || !ws.every(okWidth) || (isObj(v) && Object.keys(v).some(badName))) err('bad-option', `${who}: ${k} must be a list of widths like [8, 8] or a mapping like {hi: 8, lo: 8}`, kp);
+        else if (isObj(v) && Object.hasOwn(v, BUS[base])) err('bad-option', `${who}: part name '${BUS[base]}' clashes with the ${base} bus port '${BUS[base]}'; rename that part`, [...kp, BUS[base]]);
       }
       else if (kind === 'list') { if (!Array.isArray(v)) err('bad-option', `${who}: ${k} must be a list`, kp); }
       else if (kind === 'shape') { if (!Object.hasOwn(SHAPES, v)) err('unknown-shape', `${who}: unknown shape ${JSON.stringify(v)}`, kp, { valid: Object.keys(SHAPES), suggestion: closest(v, Object.keys(SHAPES)) }); }
@@ -274,9 +295,34 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, _skip } = {}) {
       else if (k === 'size') { if (!(Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === 'number' && Number.isFinite(x) && x > 0 && x <= MAX_SIZE))) err('bad-option', `${who}: size must be [width, height] with numbers above 0 up to ${MAX_SIZE}`, kp); }
     }
   };
+  const parsePorts = (raw, path, who, e) => {   // ports: {side: ['name', 'name:width', {name, width}, {name: width}]}
+    const ports = { W: [], E: [], N: [], S: [] }, seen = new Set(), widths = Object.create(null);
+    if (!isObj(raw)) { e('bad-structure', `${who}: ports must be a mapping of side -> [names]`, path); return { ports, seen, widths }; }
+    for (const [side0, list] of Object.entries(raw)) {
+      const sp = [...path, side0], side = sideOf(side0);
+      if (!side) { e('port-side', `${who}: port side '${side0}' must be W, E, N or S`, sp, { valid: SIDES, suggestion: sideOf(closest(side0, Object.keys(SIDE_ALIAS))) }); continue; }
+      const shape = () => e('bad-structure', `${who}: ports.${side0} must be a list of port names, e.g. [a, 'b:8', {name: c, width: 4}]`, sp);
+      if (!Array.isArray(list)) { shape(); continue; }
+      for (const p0 of list) {
+        let p = p0, w;
+        if (isObj(p0)) [p, w] = typeof p0.name === 'string' ? [p0.name, p0.width] : Object.keys(p0).length === 1 ? Object.entries(p0)[0] : [];
+        else if (typeof p0 === 'string' && p0.includes(':')) [p, w] = [p0.slice(0, p0.indexOf(':')).trim(), Number(p0.slice(p0.indexOf(':') + 1).trim() || NaN)];
+        if (typeof p !== 'string') { shape(); continue; }
+        if (w !== undefined && !okWidth(w)) e('bad-width', `${who}: port '${p}' width must be a positive integer, got ${JSON.stringify(w)}`, sp);
+        else if (w !== undefined) widths[p] = w;
+        if (badName(p)) e('bad-name', `${who}: '${p}' is not a valid port name (${BAD_NAME_HINT})`, sp);
+        if (seen.has(p)) e('duplicate-port', `${who}: port '${p}' is declared more than once`, sp);
+        seen.add(p);
+        ports[side].push(p);
+      }
+    }
+    return { ports, seen, widths };
+  };
   const utypes = Object.create(null);   // name -> { base, def }
+  const err0 = err, warn0 = warn;
   for (const [tn, d] of Object.entries(tdefs)) {
     const tp = ['types', tn], names = [...TYPES, ...Object.keys(tdefs)];
+    const [err, warn] = Object.hasOwn(specTypes, tn) ? [err0, warn0] : [cfgErr, cfgWarn];
     if (Object.hasOwn(REGISTRY, tn)) { err('bad-type-def', `types.${tn}: '${tn}' is a built-in type and cannot be redefined`, tp); continue; }
     if (badName(tn)) err('bad-name', `'${tn}' is not a valid type name (${BAD_NAME_HINT})`, tp);
     if (!isObj(d)) { err('bad-type-def', `types.${tn} must be a mapping like {extends: box, shape: rounded}`, tp); continue; }
@@ -291,7 +337,8 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, _skip } = {}) {
     if (!chain.length) continue;
     let base = tdefs[chain.at(-1)].extends ?? 'box';
     const { extends: _, ...def } = Object.assign({}, ...chain.reverse().map((n) => tdefs[n]));
-    checkFields(d, base, tp, `type '${tn}'`, ['extends']);
+    checkFields(d, base, tp, `type '${tn}'`, ['extends'], err, warn);
+    if (d.ports !== undefined) parsePorts(d.ports, [...tp, 'ports'], `type '${tn}'`, err);
     utypes[tn] = { base, def };
   }
   // modules: a collapsed instance is a box with W = module inputs, E = module outputs (known directions)
@@ -335,7 +382,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, _skip } = {}) {
     if (!isObj(b0)) { err('bad-structure', `block '${name}' must be a mapping with at least 'type'`, bp); continue; }
     const ut = typeof b0.type === 'string' ? utypes[b0.type] : undefined, base = ut ? ut.base : b0.type;
     if (!Object.hasOwn(REGISTRY, base ?? '')) {
-      if (!Object.hasOwn(tdefs, b0.type ?? '')) err('block-type', `block '${name}': unknown type '${b0.type}'`, [...bp, 'type'], { valid: allTypes, suggestion: closest(b0.type, allTypes) });
+      if (!Object.hasOwn(tdefs, b0.type ?? '')) err('block-type', `block '${name}': unknown type '${b0.type}'`, [...bp, 'type'], hint(b0.type, allTypes));
       continue;   // a broken user type is reported on its definition
     }
     checkFields(b0, base, bp, `block '${name}'`, ut?.module ? ['expand'] : []);
@@ -348,33 +395,14 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, _skip } = {}) {
     let raw = custom ? b.ports : ent.ports(args);
     const dm = ut?.dirs && b0.ports === undefined ? ut.dirs : custom ? null : ent.dirs(raw);
     if (dm) dirs.set(name, new Map(Object.entries(dm)));
-    if (!isObj(raw)) { err('bad-structure', `block '${name}': ports must be a mapping of side -> [names]`, [...bp, 'ports']); raw = {}; }
-    const ports = { W: [], E: [], N: [], S: [] }, seen = new Set(), widths = {};
-    for (const [side0, list] of Object.entries(raw)) {
-      const sp = [...bp, 'ports', side0];
-      const side = sideOf(side0);
-      if (!side) { err('port-side', `block '${name}': port side '${side0}' must be W, E, N or S`, sp, { valid: SIDES, suggestion: sideOf(closest(side0, Object.keys(SIDE_ALIAS))) }); continue; }
-      const shape = () => err('bad-structure', `block '${name}': ports.${side0} must be a list of port names, e.g. [a, 'b:8', {name: c, width: 4}]`, sp);
-      if (!Array.isArray(list)) { shape(); continue; }
-      for (const p0 of list) {
-        // 'name', 'name:width', {name, width} or {name: width}
-        let p = p0, w;
-        if (isObj(p0)) [p, w] = 'name' in p0 ? [p0.name, p0.width] : Object.keys(p0).length === 1 ? Object.entries(p0)[0] : [];
-        else if (typeof p0 === 'string' && p0.includes(':')) [p, w] = [p0.slice(0, p0.indexOf(':')).trim(), Number(p0.slice(p0.indexOf(':') + 1).trim() || NaN)];
-        if (typeof p !== 'string') { shape(); continue; }
-        if (w !== undefined && !okWidth(w)) err('bad-width', `block '${name}': port '${p}' width must be a positive integer, got ${JSON.stringify(w)}`, sp);
-        else if (w !== undefined) widths[p] = w;
-        if (badName(p)) err('bad-name', `block '${name}': '${p}' is not a valid port name (${BAD_NAME_HINT})`, sp);
-        if (seen.has(p)) err('duplicate-port', `block '${name}': port '${p}' is declared more than once`, sp);
-        seen.add(p);
-        ports[side].push(p);
-      }
-    }
+    // only ports the block itself spells out are reported here; type ports were checked on the type, the rest are built in
+    const { ports, seen, widths } = parsePorts(raw, [...bp, 'ports'], `block '${name}'`, b0.ports !== undefined ? err : noop);
     const fixed = Object.entries(ent.widths?.(args) ?? {}).filter(([p]) => seen.has(p));
     blocks[name] = { ...b, name, ports, widths: { ...Object.fromEntries(fixed), ...widths }, portDirs: dm, label: typeof b.label === 'string' ? nl(b.label) : ent.label?.(name) ?? base };
   }
 
-  const portSet = (bn) => Object.values(blocks[bn].ports).flat();
+  const ioNames = Object.keys(ios), blockNames = Object.keys(blocks);
+  const plist = new Map(blockNames.map((bn) => [bn, Object.values(blocks[bn].ports).flat()])), pset = new Map([...plist].map(([bn, l]) => [bn, new Set(l)]));
   const nets = [], lines = [];
   netDefs.forEach((line, i) => {
     const np = ['nets', i], bad = () => err('net-syntax', `net #${i + 1} ${JSON.stringify(line)}: expected 'from -> to[, to2] [: width [label]]'`, np);
@@ -386,7 +414,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, _skip } = {}) {
     if (typeof line !== 'string') return bad();
     const { line: stripped, style } = parseStyle(line, `net #${i + 1}`, np);
     const m = /^\s*(\S*?)\s*->\s*((?:[^:[]|\[[^\]]*\])*?)\s*(?::\s*(.*))?$/s.exec(stripped);
-    if (!m) return bad();
+    if (!m) return /\[[^\]]*$/.test(stripped) ? err('bad-slice', `net #${i + 1} ${JSON.stringify(line)}: a slice is missing its closing ']'`, np) : bad();
     const [, from, toList, tail = ''] = m;
     const tm = /^(?:([-+]?\d*\.?\d+)(?=\s|$))?\s*(.*)$/s.exec(tail.trim());
     let width = null;
@@ -396,53 +424,58 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, _skip } = {}) {
     }
     const tos = toList.split(',').map((s) => s.trim());
     if (tos.some((s) => !s)) err('bad-ref', `net #${i + 1}: empty target in '${toList}'`, np);
-    lines.push({ from, tos: tos.filter(Boolean), width, label: tm[2] ? nl(tm[2]) : null, index: i + 1, path: np, style });
+    lines.push({ from, tos: tos.filter(Boolean), width, label: tm[2] ? nl(tm[2]) : null, index: i + 1, who: `net #${i + 1}`, path: np, style });
   });
 
   // clocked blocks: clk: <name> or top-level clock: <name> wires the clk port unless a net already drives it
-  const explicitTo = new Set(lines.flatMap((l) => l.tos));
+  const explicitTo = new Set(lines.flatMap((l) => l.tos.map((t) => t.replace(/\[[^\]]*\]$/, ''))));   // r.clk[0] drives r.clk too
   for (const b of Object.values(blocks)) {
-    if (!('clk' in REGISTRY[b.type].options) || !portSet(b.name).includes('clk')) continue;
+    if (!('clk' in REGISTRY[b.type].options) || !pset.get(b.name).has('clk')) continue;
     const src = typeof b.clk === 'string' ? b.clk : clockName, to = `${b.name}.clk`;
-    if (src && !explicitTo.has(to)) lines.push({ from: src, tos: [to], width: null, label: null, index: `${to} (auto)`, path: typeof b.clk === 'string' ? ['blocks', b.name, 'clk'] : ['clock'] });
+    if (src && !explicitTo.has(to)) lines.push({ from: src, tos: [to], width: null, label: null, index: `${to} (auto)`, who: `auto-clock '${to}'`, path: typeof b.clk === 'string' ? ['blocks', b.name, 'clk'] : ['clock'] });
   }
 
-  const used = new Set(), driven = new Set();
+  const used = new Set(), driven = new Map();
   const resolve = (ref, role, n, report) => {                 // true if the endpoint is valid; strips a [hi:lo] / [bit] slice into n.fs / n.ts
-    const e = report ? err : () => {};
+    const e = report ? err : noop;
     const sm = /^(.*?)\[(\d+)(?::(\d+))?\]$/.exec(ref);
     if (sm) {
       const hi = Number(sm[2]), lo = Number(sm[3] ?? sm[2]);
-      if (!Number.isSafeInteger(hi)) { e('bad-slice', `net #${n.index}: slice index in '${ref}' is too large`, n.path); return false; }
-      if (lo > hi) { e('bad-slice', `net #${n.index}: slice '${ref}' must be [hi:lo] with hi >= lo`, n.path); return false; }
+      if (!Number.isSafeInteger(hi)) { e('bad-slice', `${n.who}: slice index in '${ref}' is too large`, n.path); return false; }
+      if (lo > hi) { e('bad-slice', `${n.who}: slice '${ref}' must be [hi:lo] with hi >= lo`, n.path); return false; }
       ref = sm[1];
       n[role === 'from' ? 'fs' : 'ts'] = { hi, lo, text: sm[3] === undefined ? `[${hi}]` : `[${hi}:${lo}]` };
-    } else if (/[[\]]/.test(ref)) { e('bad-slice', `net #${n.index}: '${ref}' has a malformed slice; use name[7:0] or name[3]`, n.path); return false; }
+    } else if (/[[\]]/.test(ref)) { e('bad-slice', `${n.who}: '${ref}' has a malformed slice; use name[7:0] or name[3]`, n.path); return false; }
     n[role] = ref;
     const parts = ref.split('.');
-    if (parts.length > 2 || parts.some((p) => !p) || /\s|->/.test(ref)) { e('bad-ref', `net #${n.index}: '${ref}' is not 'name' or 'block.port'`, n.path); return false; }
+    if (parts.length > 2 || parts.some((p) => !p) || /\s|->/.test(ref)) { e('bad-ref', `${n.who}: '${ref}' is not 'name' or 'block.port'`, n.path); return false; }
     const [bn, pn] = parts;
     if (pn === undefined) {
       const io = ios[bn];
-      if (!io) { e('unknown-endpoint', `net #${n.index}: '${ref}' is neither a declared input/output nor 'block.port'`, n.path, { valid: Object.keys(ios), suggestion: closest(bn, Object.keys(ios)) }); return false; }
-      if ((role === 'from') !== (io.dir === 'in')) { e('io-direction', `net #${n.index}: '${ref}' is an ${io.dir}put and cannot be a ${role === 'from' ? 'source' : 'target'}`, n.path); return false; }
+      if (!io) { if (report) err('unknown-endpoint', `${n.who}: '${ref}' is neither a declared input/output nor 'block.port'`, n.path, hint(bn, ioNames)); return false; }
+      if ((role === 'from') !== (io.dir === 'in')) { e('io-direction', `${n.who}: '${ref}' is an ${io.dir}put and cannot be a ${role === 'from' ? 'source' : 'target'}`, n.path); return false; }
       used.add(bn);
       return true;
     }
-    if (!blocks[bn]) { e('unknown-block', `net #${n.index}: no block '${bn}'`, n.path, { valid: Object.keys(blocks), suggestion: closest(bn, Object.keys(blocks)) }); return false; }
-    if (!portSet(bn).includes(pn)) { e('unknown-port', `net #${n.index}: block '${bn}' has no port '${pn}'`, n.path, { valid: portSet(bn), suggestion: closest(pn, portSet(bn)) }); return false; }
+    if (!blocks[bn]) {   // a block whose definition failed was already reported there
+      if (report && !Object.hasOwn(bdefs, bn)) err('unknown-block', `${n.who}: no block '${bn}'`, n.path, hint(bn, blockNames));
+      return false;
+    }
+    if (!pset.get(bn).has(pn)) { if (report) err('unknown-port', `${n.who}: block '${bn}' has no port '${pn}'`, n.path, hint(pn, plist.get(bn))); return false; }
     const d = dirs.get(bn)?.get(pn);
-    if (d && d !== (role === 'from' ? 'out' : 'in')) { e('direction', `net #${n.index}: '${ref}' is an ${d}put port and cannot be a ${role === 'from' ? 'source' : 'target'}`, n.path); return false; }
+    if (d && d !== (role === 'from' ? 'out' : 'in')) { e('direction', `${n.who}: '${ref}' is an ${d}put port and cannot be a ${role === 'from' ? 'source' : 'target'}`, n.path); return false; }
     used.add(ref);
     return true;
   };
   for (const l of lines) {
     l.tos.forEach((to, k) => {
-      const n = { from: l.from, to, width: l.width, label: l.label, index: l.index, path: l.path, line: l };
+      const n = { from: l.from, to, width: l.width, label: l.label, index: l.index, who: l.who, path: l.path, line: l };
       const a = resolve(l.from, 'from', n, k === 0), b = resolve(to, 'to', n, true);
-      // shortcut: multi-driver compares refs textually, so overlapping slices (x[7:0], x[3:0]) are not caught
-      if (b && driven.has(to)) err('multi-driver', `net #${n.index}: '${to}' is driven by more than one net`, n.path);
-      if (b) driven.add(to);
+      if (b) {   // driven bit ranges per target; a whole-bus target covers every bit
+        const lo = n.ts?.lo ?? 0, hi = n.ts?.hi ?? Infinity, prev = driven.get(n.to) ?? [], hit = prev.find((d) => d.lo <= hi && lo <= d.hi);
+        if (hit) err('multi-driver', `${n.who}: '${to}' is already driven by '${hit.by}' (${hit.who})`, n.path, { driver: hit.by });
+        driven.set(n.to, [...prev, { lo, hi, by: l.from, who: l.who }]);
+      }
       n.ok = a && b;
       nets.push(n);
     });
@@ -465,7 +498,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, _skip } = {}) {
       }
     }
     for (const b of Object.values(blocks)) for (const g of REGISTRY[b.type].widthGroups?.(b) ?? []) {
-      const refs = g.filter((p) => portSet(b.name).includes(p)).map((p) => `${b.name}.${p}`), k = refs.map((r) => pw.get(r)).find((w) => w != null);
+      const refs = g.filter((p) => pset.get(b.name).has(p)).map((p) => `${b.name}.${p}`), k = refs.map((r) => pw.get(r)).find((w) => w != null);
       for (const r of refs) more = fill(r, k) || more;
     }
   }
@@ -473,16 +506,16 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, _skip } = {}) {
   for (const n of nets) {
     const f = n.ok ? sw(n, 'from') : null, t = n.ok ? sw(n, 'to') : null, x = n.width, ft = n.line.from, tt = n.to + (n.ts?.text ?? '');
     for (const [r, sl, txt] of [[n.from, n.fs, ft], [n.to, n.ts, tt]]) {
-      if (n.ok && sl && pw.has(r) && sl.hi >= pw.get(r)) err('bad-slice', `net #${n.index}: '${txt}' is out of range; '${r}' is ${pw.get(r)} bits wide`, n.path);
+      if (n.ok && sl && pw.has(r) && sl.hi >= pw.get(r)) err('bad-slice', `${n.who}: '${txt}' is out of range; '${r}' is ${pw.get(r)} bits wide`, n.path);
     }
     const msg = x != null && f != null && x !== f ? `'${ft}' is ${f} bits wide but the net says ${x}`
       : x != null && t != null && x !== t ? `'${tt}' is ${t} bits wide but the net says ${x}`
         : f != null && t != null && f !== t ? `'${ft}' is ${f} bits wide but '${tt}' is ${t}` : null;
-    if (msg && !reported.has(msg)) { reported.add(msg); err('width-mismatch', `net #${n.index}: ${msg}`, n.path); }
+    if (msg && !reported.has(`${n.index}\0${msg}`)) { reported.add(`${n.index}\0${msg}`); err('width-mismatch', `${n.who}: ${msg}`, n.path); }
     n.width = x ?? f ?? t;
     if (n.width == null) {
       n.width = 1;
-      if (n.ok && !reported.has(n.line)) { reported.add(n.line); warn('width-unknown', `net #${n.index}: no width is known for '${ft}' -> '${tt}'; assuming 1 (add ': width' or a port width like 'name:8')`, n.path); }
+      if (n.ok && !reported.has(n.line)) { reported.add(n.line); warn('width-unknown', `${n.who}: no width is known for '${ft}' -> '${tt}'; assuming 1 (add ': width' or a port width like 'name:8')`, n.path); }
     }
   }
   const pn = (r) => r.split('.').at(-1);
