@@ -12,10 +12,10 @@ export const MODES = ['datapath', 'fsm'];
 export const STATE_SHAPES = ['ellipse', 'circle', 'rounded', 'rect'];
 const STATE_KEYS = ['label', 'outputs', 'initial', 'accepting', 'shape', 'fill', 'stroke', 'dash', 'layer'];
 const DATAPATH_KEYS = ['inputs', 'outputs', 'blocks', 'nets', 'types', 'clock', 'modules'];
-export const LAYOUT = { direction: ['right', 'down', 'left', 'up'], density: ['compact', 'normal', 'wide'], placement: ['straight', 'compact'], layer: ['first', 'last'] };
+export const LAYOUT = { direction: ['right', 'down', 'left', 'up'], density: ['compact', 'normal', 'wide'], placement: ['straight', 'compact'], engine: ['elk', 'dot'], layer: ['first', 'last'] };
 // Measured: compact (NETWORK_SIMPLEX) placement goes past ~1-2 s above ~60 nodes and up to 15 s at 120.
 export const COMPACT_MAX_NODES = 60;
-const LAYOUT_KEYS = ['direction', 'spacing', 'density', 'placement', 'elk'];
+const LAYOUT_KEYS = ['direction', 'spacing', 'density', 'placement', 'engine', 'elk'];
 export const NET_STYLES = ['dashed', 'bidir', 'thick', 'color=<colour>'];
 const GROUP_KEYS = ['label', 'members', 'groups', 'fill', 'stroke', 'dash'];
 const nl = (s) => s.replace(/\\n/g, '\n');   // a literal backslash-n in a label is a line break too

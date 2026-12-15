@@ -2,6 +2,7 @@
 import ELK from 'elkjs/lib/elk.bundled.js';
 import { DEFAULT_THEME, measure, fonts, extraH } from './measure.mjs';
 import { REGISTRY } from './registry.mjs';
+import { layoutDot } from './dot.mjs';
 
 const SIDE = { W: 'WEST', E: 'EAST', N: 'NORTH', S: 'SOUTH' };
 const DIR = { right: 'RIGHT', down: 'DOWN', left: 'LEFT', up: 'UP' };
@@ -100,6 +101,7 @@ export async function layout(model) {
   const place = (node) => (groupNodes.get(parent[node.id])?.children ?? rootChildren).push(node);
 
   if (model.mode === 'fsm') {
+    if ((lay.engine ?? 'dot') === 'dot') return layoutDot(model, (s) => stateSize(s, f), f, dir);
     const loopStates = new Set(model.transitions.filter((tr) => tr.from === tr.to).map((tr) => tr.from));
     for (const [gn, gnode] of groupNodes) {
       if (gnode.group.members.some((m) => loopStates.has(m))) {

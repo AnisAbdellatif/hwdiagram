@@ -1087,6 +1087,13 @@
             "wide"
           ]
         },
+        "engine": {
+          "enum": [
+            "elk",
+            "dot"
+          ],
+          "description": "fsm only: dot (Graphviz, curved, default) or elk (orthogonal)"
+        },
         "placement": {
           "enum": [
             "straight",

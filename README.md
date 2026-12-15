@@ -106,7 +106,7 @@ A block whose `type` is a module draws it collapsed; `expand: true` replaces it 
 
 ### Layout and groups
 
-- `layout: {direction?: right|down|left|up, density?: compact|normal|wide, placement?: straight|compact, spacing?: px, elk?: {opt: str}}` controls flow direction, spacing, node placement (`straight` aligns edges horizontally by default; `compact` packs tighter), and raw ELK options. Set `layer: first|last` on blocks or states to pin them to the first/last layer. Graphs above 100 nodes drop ELK model order for speed (override via `layout.elk`), and `placement: compact` falls back to `straight` above 60 nodes with a `slow-layout` warning.
+- `layout: {direction?: right|down|left|up, density?: compact|normal|wide, placement?: straight|compact, engine?: dot|elk, spacing?: px, elk?: {opt: str}}` controls flow direction, spacing, node placement (`straight` aligns edges horizontally by default; `compact` packs tighter), and raw ELK options. Set `layer: first|last` on blocks or states to pin them to the first/last layer. Graphs above 100 nodes drop ELK model order for speed (override via `layout.elk`), and `placement: compact` falls back to `straight` above 60 nodes with a `slow-layout` warning. FSM specs lay out with Graphviz dot by default (curved transitions with labels on the arcs, native self-loops, groups as clusters); `engine: elk` switches to orthogonal ELK routing. `density`, `placement`, `spacing` and `elk` apply to the ELK engine only.
 - `groups: {name: {label?, members?, groups?, fill?, stroke?, dash?}}` draws labeled dashed containers around blocks or states (nesting supported via `groups:`). See [examples/groups.yaml](examples/groups.yaml).
 
 ### FSM mode
