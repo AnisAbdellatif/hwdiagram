@@ -119,7 +119,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
     return v;
   };
   let mode = root.states !== undefined || root.transitions !== undefined ? 'fsm'
-    : (root.signals !== undefined || root.time !== undefined || root.markers !== undefined) ? 'timing' : 'datapath';
+    : TIMING_KEYS.some((k) => root[k] !== undefined) ? 'timing' : 'datapath';
   if (root.mode !== undefined) {
     if (MODES.includes(root.mode)) mode = root.mode;
     else err('bad-option', `mode must be one of ${MODES.join(', ')}, got ${JSON.stringify(root.mode)}`, ['mode'], { valid: MODES, suggestion: closest(root.mode, MODES) });
@@ -252,6 +252,8 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
   };
 
   if (mode === 'timing') {
+    if (root.layout !== undefined) warn('ignored-option', 'layout only applies to datapath and fsm modes; use time.width in timing mode', ['layout']);
+    if (root.groups !== undefined) warn('ignored-option', 'groups only apply to datapath and fsm modes', ['groups']);
     const timing = parseTiming(root, { section, err, warn, hint, okColour, okDash, nl });
     return {
       model: { mode: 'timing', title, caption, ...notes, timing, ios: {}, blocks: {}, nets: [], theme, layout: {}, groups: {}, parent: {} },

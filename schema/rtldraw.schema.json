@@ -1732,6 +1732,9 @@
         "bands": {
           "type": "boolean"
         },
+        "lines": {
+          "type": "boolean"
+        },
         "ticks": {
           "type": "boolean"
         },
@@ -1894,6 +1897,82 @@
         }
       }
     },
+    "spans": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "from",
+          "to"
+        ],
+        "properties": {
+          "from": {
+            "type": [
+              "number",
+              "string"
+            ]
+          },
+          "to": {
+            "type": [
+              "number",
+              "string"
+            ]
+          },
+          "label": {
+            "type": [
+              "string",
+              "number"
+            ]
+          },
+          "pos": {
+            "type": "string"
+          },
+          "color": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "arrows": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "from",
+          "to"
+        ],
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "label": {
+            "type": [
+              "string",
+              "number"
+            ]
+          },
+          "color": {
+            "type": "string"
+          },
+          "dash": {
+            "oneOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              {
+                "type": "string"
+              }
+            ]
+          }
+        }
+      }
+    },
     "modules": {
       "type": "object",
       "description": "reusable sub-circuits: a block {type: <module>} draws a box (W inputs, E outputs); expand: true inlines it",
@@ -2001,6 +2080,16 @@
               "required": [
                 "markers"
               ]
+            },
+            {
+              "required": [
+                "spans"
+              ]
+            },
+            {
+              "required": [
+                "arrows"
+              ]
             }
           ]
         }
@@ -2083,6 +2172,16 @@
               "required": [
                 "markers"
               ]
+            },
+            {
+              "required": [
+                "spans"
+              ]
+            },
+            {
+              "required": [
+                "arrows"
+              ]
             }
           ]
         }
@@ -2114,6 +2213,16 @@
           {
             "required": [
               "markers"
+            ]
+          },
+          {
+            "required": [
+              "spans"
+            ]
+          },
+          {
+            "required": [
+              "arrows"
             ]
           }
         ]

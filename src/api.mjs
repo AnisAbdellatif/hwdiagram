@@ -66,7 +66,7 @@ export async function inspect(spec, opts) {
       ...(s.periodNs && { periodNs: s.periodNs }),
       segments: s.segments.length,
     }));
-    return { ok: true, mode: 'timing', errors, warnings, title: model.title, ...(model.caption != null && { caption: model.caption }), time: model.timing.time, signals, markers: model.timing.markers, metrics };
+    return { ok: true, mode: 'timing', errors, warnings, title: model.title, ...(model.caption != null && { caption: model.caption }), time: model.timing.time, signals, markers: model.timing.markers, spans: model.timing.spans, arrows: model.timing.arrows, metrics };
   }
   if (model.mode === 'fsm') {
     const states = Object.values(model.states).map((s) => ({

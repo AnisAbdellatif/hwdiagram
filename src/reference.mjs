@@ -22,12 +22,12 @@ export function describe() {
   });
   return [
     'rtldraw: YAML -> SVG (datapath:ELK, FSM:dot/circular/ELK, timing:multi-rate).',
-    'keys: title, caption?, notes?, mode?(datapath|fsm|timing), inputs, outputs, blocks, nets, states, transitions, time, signals, markers, layout, groups, theme, types, clock, modules.',
+    'keys: title, caption?, notes?, mode?(datapath|fsm|timing), inputs, outputs, blocks, nets, states, transitions, time, signals, markers, spans, arrows, layout, groups, theme, types, clock, modules.',
     'io: {name: width|{width,label?,side?}} (W/E/N/S, west/east/north/south, left/right/top/bottom, in/out).',
     'net: "a->b[,c] [:w [lbl]] [{dashed,bidir,thick,color=<c>}]"; slices a[7:0]->y[7:0]; \\n wraps.',
     'block: label, ports, fill, stroke, dash, size:[w,h], layer:first|last|0..1000, invert/clocks/nc:[ports], notes.',
     'fsm: states {name: null|"lbl"|{label?,outputs?,initial?,accepting?,shape?:ellipse|circle|rounded|rect,fill?,stroke?,dash?,layer?}}, transitions ["a->b [:lbl] [{style}]"].',
-    'timing: time {unit?,duration?,grid?,bands?,ticks?}, signals {name:{freq|period,phase?,duty?,init?,clock?,edge?,start?,bits?|seq?|at?}}, markers [{at,label?,pos?,from?,to?,color?}].',
+    'timing: time {unit?,duration?,grid?,bands?,lines?,ticks?}, signals {name:{freq|period,phase?,duty?,init?,clock?,edge?,start?,bits?|seq?|at?}}, markers/spans/arrows.',
     'layout: {direction?:right|down|left|up, density?:compact|normal|wide, placement?:straight|compact, engine?:auto|dot|circular|elk, spacing?, hops?, alignLabels?, elk?:{k:v}}. groups: {name:{label?,members?,groups?,shape?:rect|ellipse|circle,fill?,stroke?,dash?,layer?}}.',
     'ports: {W/E/N/S: [a, a:8, {name,width}]}. clock: implicit|<name>.',
     'block types:', ...rows,
