@@ -594,3 +594,66 @@ test('CI-23: mixed-direction inout bus preserves both driven output and external
   assert.deepEqual(mp.errors, []);
   assert.deepEqual(mp.warnings, []);
 });
+
+test('CI-23: cached submodule reuse respects parser MAX_DEPTH in both instance orders', async () => {
+  const makeChain = (order) => {
+    const modules = {};
+    for (let i = 1; i <= 8; i++) {
+      modules[`l${i}`] = {
+        ports: { a: { direction: 'input', bits: [2] }, y: { direction: 'output', bits: [3] } },
+        cells: {
+          [`u${i + 1}`]: {
+            type: `l${i + 1}`,
+            port_directions: { a: 'input', y: 'output' },
+            connections: { a: [2], y: [3] },
+          },
+        },
+      };
+    }
+    modules.l9 = {
+      ports: { a: { direction: 'input', bits: [2] }, y: { direction: 'output', bits: [3] } },
+      cells: {
+        inv: { type: '$not', port_directions: { A: 'input', Y: 'output' }, connections: { A: [2], Y: [3] } },
+      },
+    };
+    const cells = {};
+    for (const [inst, mod, outBit] of order) {
+      cells[inst] = { type: mod, port_directions: { a: 'input', y: 'output' }, connections: { a: [2], y: [outBit] } };
+    }
+    modules.top = {
+      attributes: { top: '00000000000000000000000000000001' },
+      ports: {
+        a: { direction: 'input', bits: [2] },
+        y_short: { direction: 'output', bits: [3] },
+        y_long: { direction: 'output', bits: [4] },
+      },
+      cells,
+    };
+    return { modules };
+  };
+
+  // Order 1: shallow l5 first (caches l5..l9 of height 5), then deep l1 (l4 has budget 4 -> l5 falls back to box)
+  const shallowFirst = fromYosys(makeChain([['u_short', 'l5', 3], ['u_long', 'l1', 4]]));
+  assert.deepEqual(shallowFirst.warnings, []);
+  assert.equal(shallowFirst.spec.blocks.u_short.type, 'l5');
+  assert.equal(shallowFirst.spec.blocks.u_long.type, 'l1');
+  assert.equal(shallowFirst.spec.modules.l4.blocks.u5.type, 'box');
+  assert.equal(shallowFirst.spec.modules.l4.blocks.u5.label, 'l5');
+  assert.ok(shallowFirst.spec.modules.l9);
+  const yaml1 = YAML.stringify(shallowFirst.spec);
+  assert.deepEqual(parse(yaml1).errors, []);
+  assert.deepEqual(parse(yaml1).warnings, []);
+  assert.equal(await run(['validate', '--strict', 's1.yaml'], harness({ 's1.yaml': yaml1 }).deps), 0);
+
+  // Order 2: deep l1 first (caches l1..l8 with l9 as box), then shallow l5 (reuses cached l5 of height 4)
+  const deepFirst = fromYosys(makeChain([['u_long', 'l1', 4], ['u_short', 'l5', 3]]));
+  assert.deepEqual(deepFirst.warnings, []);
+  assert.equal(deepFirst.spec.blocks.u_long.type, 'l1');
+  assert.equal(deepFirst.spec.blocks.u_short.type, 'l5');
+  assert.equal(deepFirst.spec.modules.l8.blocks.u9.type, 'box');
+  assert.equal(deepFirst.spec.modules.l9, undefined);
+  const yaml2 = YAML.stringify(deepFirst.spec);
+  assert.deepEqual(parse(yaml2).errors, []);
+  assert.deepEqual(parse(yaml2).warnings, []);
+  assert.equal(await run(['validate', '--strict', 's2.yaml'], harness({ 's2.yaml': yaml2 }).deps), 0);
+});

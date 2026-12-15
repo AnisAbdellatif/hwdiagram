@@ -1,12 +1,13 @@
 // Yosys JSON netlist (write_json, word-level cells after `proc; opt`) -> rtldraw spec object.
 import { REGISTRY } from './registry.mjs';
 import { badName, isObj } from './grammar.mjs';
+import { MAX_DEPTH } from './modules.mjs';
 
 const CMP = { $eq: '==', $ne: '!=', $lt: '<', $le: '<=', $gt: '>', $ge: '>=' };
 const AB = { A: 'a', B: 'b', Y: 'y' };
 const GATE = { A: 'in0', B: 'in1', Y: 'y' };
 const FF = { D: 'd', Q: 'q', CLK: 'clk', EN: 'en', ARST: 'rst', SRST: 'rst' };
-const MAX_MOD_DEPTH = 7;
+const MAX_MOD_DEPTH = MAX_DEPTH;
 
 const has = (o, k) => o != null && Object.hasOwn(o, k);
 const cleanLabel = (s) => String(s).replace(/^[\\$]/, '').replace(/[\x00-\x1f]/g, '') || '_';
@@ -108,9 +109,14 @@ function convertModule(name, mods, ctx) {
   }
 
   const usedModules = new Map();
+  let maxChildHeight = 0;
   const getSubmodule = (t) => {
-    if (!has(mods, t) || ctx.visiting.has(t) || ctx.depth >= MAX_MOD_DEPTH || !hasLogic(mods[t])) return null;
-    if (ctx.subModules.has(t)) return ctx.subModules.get(t);
+    const budget = MAX_MOD_DEPTH - ctx.depth;
+    if (!has(mods, t) || ctx.visiting.has(t) || budget <= 0 || !hasLogic(mods[t])) return null;
+    if (ctx.subModules.has(t)) {
+      const cached = ctx.subModules.get(t);
+      return cached.height <= budget ? cached : null;
+    }
     const modKey = ctx.modNames(t);
     ctx.visiting.add(t);
     const sub = convertModule(t, mods, { ...ctx, isTop: false, depth: ctx.depth + 1 });
@@ -186,6 +192,7 @@ function convertModule(name, mods, ctx) {
         }
         const nc = [...sub.portMap.values()].flatMap((info) => info.slices.map((s) => s.name)).filter((pn) => !connected.has(pn));
         block = { type: sub.modKey, ...(nc.length && { nc }) };
+        if (sub.height > maxChildHeight) maxChildHeight = sub.height;
         for (const [k, v] of sub.usedModules) usedModules.set(k, v);
         usedModules.set(sub.modKey, sub.spec);
         if (!ctx.warnedMods.has(sub.modKey)) {
@@ -375,7 +382,7 @@ function convertModule(name, mods, ctx) {
     c.block.ports = declared;
   }
   for (const k of ['inputs', 'outputs', 'blocks', 'nets']) if (!Object.keys(spec[k]).length) delete spec[k];
-  return { spec, warnings, portMap, usedModules };
+  return { spec, warnings, portMap, usedModules, height: 1 + maxChildHeight };
 }
 
 /** fromYosys(json, {top}) -> { spec, warnings }; throws if no top module can be picked */
