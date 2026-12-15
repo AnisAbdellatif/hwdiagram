@@ -126,7 +126,10 @@ function convertModule(name, mods, ctx) {
       const cached = ctx.subModules.get(t);
       return cached.height <= budget ? cached : null;
     }
-    const modKey = ctx.modNames(t);
+    const rawModName = typeof mods[t]?.attributes?.hdlname === 'string' && mods[t].attributes.hdlname.trim()
+      ? mods[t].attributes.hdlname
+      : t;
+    const modKey = ctx.modNames(rawModName);
     ctx.visiting.add(t);
     const sub = convertModule(t, mods, { ...ctx, isTop: false, depth: ctx.depth + 1 });
     ctx.visiting.delete(t);
@@ -138,7 +141,8 @@ function convertModule(name, mods, ctx) {
   const cells = Object.entries(isObj(m.cells) ? m.cells : {}).map(([cn, c]) => {
     const t = String(c?.type ?? ''), conn = isObj(c?.connections) ? c.connections : {}, pd = isObj(c?.port_directions) ? c.port_directions : {};
     const params = isObj(c?.parameters) ? c.parameters : {};
-    const label = cleanLabel(t);
+    const hdl = has(mods, t) && typeof mods[t]?.attributes?.hdlname === 'string' && mods[t].attributes.hdlname.trim() ? mods[t].attributes.hdlname : null;
+    const label = cleanLabel(hdl ?? t);
     const out = (p) => (has(pd, p) ? pd[p] : (/^[YQ]$/.test(p) ? 'output' : 'input')) === 'output';
     let block, pm, ports, subEntry = null;
     const extraWarns = [];
@@ -183,9 +187,7 @@ function convertModule(name, mods, ctx) {
       };
       pm = FF;
       if (t === '$sdffce') extraWarns.push('$sdffce enable also gates synchronous reset');
-    } else if (Object.keys(conn).every((p) => 'ABY'.includes(p) && p.length === 1) && conn.A?.length && conn.Y?.length && (!conn.B || conn.B.length) && t.startsWith('$') && !/^\$mem/.test(t)) {
-      [block, pm] = [{ type: 'op', label, ...(conn.B?.length && { binary: true }) }, AB];
-    } else {
+    } else if (has(mods, t)) {
       const sub = getSubmodule(t);
       if (sub && Object.entries(conn).every(([p, bits]) => sub.portMap.has(p) && (!Array.isArray(bits) || !bits.length || bits.length === sub.portMap.get(p).width))) {
         subEntry = sub;
@@ -210,6 +212,8 @@ function convertModule(name, mods, ctx) {
           for (const w of sub.warnings) warnings.push(`module '${t}': ${w}`);
         }
       }
+    } else if (Object.keys(conn).every((p) => 'ABY'.includes(p) && p.length === 1) && conn.A?.length && conn.Y?.length && (!conn.B || conn.B.length) && t.startsWith('$') && !/^\$mem/.test(t)) {
+      [block, pm] = [{ type: 'op', label, ...(conn.B?.length && { binary: true }) }, AB];
     }
 
     if (pm && Object.keys(conn).every((p) => has(pm, p) && Array.isArray(conn[p]) && conn[p].length > 0)) {

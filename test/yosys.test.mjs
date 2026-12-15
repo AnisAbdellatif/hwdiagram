@@ -718,3 +718,48 @@ test('CI-23: memory clock polarities decode per-port bits for mixed and uniform 
   const unkPol = makeMem({ WR_CLK_ENABLE: '11', WR_CLK_POLARITY: '1x' });
   assert.ok(unkPol.warnings.some((w) => /u_ram.*WR_CLK.*bit\(s\) 0/.test(w)));
 });
+
+test('CI-23: parameterized $paramod modules with A/Y ports map to modules instead of generic op', async () => {
+  const { spec, warnings } = fromYosys(load('paramod'));
+  assert.deepEqual(warnings, []);
+  assert.equal(spec.blocks.u_inv.type, 'param_leaf');
+  assert.equal(spec.blocks.u_pass.type, 'param_leaf_2');
+  assert.equal(spec.modules.param_leaf.blocks.not.type, 'not');
+  assert.deepEqual(spec.modules.param_leaf_2.nets, ['A -> Y : 1']);
+  assert.ok(spec.nets.includes('a -> u_inv.A : 1'));
+  assert.ok(spec.nets.includes('u_inv.Y -> y_inv : 1'));
+
+  const yaml = YAML.stringify(spec);
+  assert.deepEqual(parse(yaml).errors, []);
+  assert.deepEqual(parse(yaml).warnings, []);
+  assert.equal(await run(['validate', '--strict', 'p.yaml'], harness({ 'p.yaml': yaml }).deps), 0);
+
+  // Expanding u_inv reveals the inverter inside the parameterized module
+  const expanded = structuredClone(spec);
+  expanded.blocks.u_inv.expand = true;
+  const ep = parse(expanded);
+  assert.deepEqual(ep.errors, []);
+  assert.deepEqual(ep.warnings, []);
+  assert.ok(Object.values(ep.model.blocks).some((b) => b.type === 'not'));
+  assert.deepEqual((await render(expanded)).errors, []);
+
+  // A blackbox $paramod with A/Y ports falls back to a generic box (not an op)
+  const bb = fromYosys({
+    modules: {
+      '$paramod\\ext\\W=1': {
+        attributes: { blackbox: '1', hdlname: 'ext' },
+        ports: { A: { direction: 'input', bits: [2] }, Y: { direction: 'output', bits: [3] } },
+      },
+      top: {
+        attributes: { top: '1' },
+        ports: { a: { direction: 'input', bits: [2] }, y: { direction: 'output', bits: [3] } },
+        cells: {
+          u0: { type: '$paramod\\ext\\W=1', port_directions: { A: 'input', Y: 'output' }, connections: { A: [2], Y: [3] } },
+        },
+      },
+    },
+  });
+  assert.equal(bb.spec.blocks.u0.type, 'box');
+  assert.equal(bb.spec.blocks.u0.label, 'ext');
+  assert.deepEqual(parse(bb.spec).errors, []);
+});
