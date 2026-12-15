@@ -90,7 +90,7 @@ test('C-55: expandModules preserves original net indices in netOrigins across va
   assert.equal(res.nets.length, res.netOrigins.length);
   // index 0 vanished, so net 0 in output came from original index 1, net 1 from original index 2, internal net has null
   assert.deepEqual(res.netOrigins, [1, 2, null]);
-  assert.equal(res.nets[0], 'x -> z');
+  assert.equal(res.nets[0], 'x -> z : 8');
   assert.equal(res.nets[1], 'k -> w');
   assert.equal(res.nets[2], 'u/r.q -> u/n.a');
 });
@@ -315,4 +315,235 @@ test('C-53: expanded instance forwards label/fill/stroke/dash/layer and validate
   assert.deepEqual(codes(bad), ['bad-option']);
   assert.equal(bad.errors[0].path, 'blocks.u.fill');
   assert.ok(bad.warnings.some((w) => w.code === 'unknown-key' && w.path === 'blocks.u.lable' && w.suggestion === 'label'));
+});
+
+const netsOf = (r) => r.model.nets.map((n) => `${n.from}${n.fromSlice ?? ''} -> ${n.to}${n.toSlice ?? ''}:${n.width}`).sort();
+
+test('C-14: expanded module input checks width mismatches and infers untyped drivers on all branches', () => {
+  const mod = [
+    'modules:',
+    '  m:',
+    '    inputs: {a: 8}',
+    '    outputs: {y: 8}',
+    '    blocks: {r: {type: reg}}',
+    '    nets: [a -> r.d, r.q -> y]',
+  ].join('\n');
+
+  // 4-bit input into 8-bit module input fails on fast path (no style/label)
+  const fastBad = parse(`${mod}\ninputs: {x: 4}\noutputs: {z: 8}\nblocks: {u: {type: m, expand: true}}\nnets: [x -> u.a, u.y -> z]\n`);
+  assert.deepEqual(codes(fastBad), ['width-mismatch']);
+
+  // Explicit wrong width fails on styled/labelled slow path too
+  const slowBad = parse(`${mod}\ninputs: {x: 4}\noutputs: {z: 8}\nblocks: {u: {type: m, expand: true}}\nnets: ["x -> u.a : 4 din {dashed}", u.y -> z]\n`);
+  assert.deepEqual(codes(slowBad), ['width-mismatch']);
+
+  // Untyped box driver infers 8-bit width across expanded boundary with 0 warnings
+  const inferred = parse(`${mod}\noutputs: {z: 8}\nblocks:\n  src: {type: box, ports: {E: [o]}}\n  u: {type: m, expand: true}\nnets: [src.o -> u.a, u.y -> z]\n`);
+  assert.deepEqual(inferred.errors, []);
+  assert.deepEqual(inferred.warnings, []);
+  assert.equal(inferred.model.blocks.src.widths.o, 8);
+  assert.equal(inferred.model.blocks['u/r'].widths.d, 8);
+
+  // 4-bit input into 8-bit module input that slices a[3:0] inside still reports width-mismatch
+  const slicedIn = parse([
+    'modules:',
+    '  s: {inputs: {a: 8}, outputs: {y: 4}, blocks: {n: {type: not}}, nets: ["a[3:0] -> n.a", n.y -> y]}',
+    'inputs: {x: 4}',
+    'outputs: {z: 4}',
+    'blocks: {u: {type: s, expand: true}}',
+    'nets: [x -> u.a, u.y -> z]',
+  ].join('\n'));
+  assert.deepEqual(codes(slicedIn), ['width-mismatch']);
+});
+
+test('C-15: clk: <module_input> on clocked blocks wires through expanded (and nested) modules', () => {
+  const spec = [
+    'modules:',
+    '  leaf:',
+    '    types: {myreg: {extends: reg, clk: myclk}}',
+    '    inputs: {myclk: 1, d: 8}',
+    '    outputs: {q: 8}',
+    '    blocks:',
+    '      r1: {type: reg, clk: myclk}',
+    '      r2: {type: myreg}',
+    '    nets: [d -> r1.d, r1.q -> r2.d, r2.q -> q]',
+    '  wrap:',
+    '    inputs: {wclk: 1, i: 8}',
+    '    outputs: {o: 8}',
+    '    blocks: {v: {type: leaf, expand: true}}',
+    '    nets: [wclk -> v.myclk, i -> v.d, v.q -> o]',
+    'inputs: {sysclk: 1, myclk: 1, x: 8}',
+    'outputs: {z: 8}',
+    'blocks:',
+    '  u: {type: wrap, expand: true}',
+    '  top_r: {type: reg, clk: myclk}',
+    'nets: [sysclk -> u.wclk, x -> u.i, u.o -> top_r.d, top_r.q -> z]',
+  ].join('\n');
+  const r = parse(spec);
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(r.warnings, []);
+  // sysclk must drive u/v/r1.clk and u/v/r2.clk (NOT top-level myclk!)
+  const clkNets = r.model.nets.filter((n) => n.to.endsWith('.clk')).map((n) => `${n.from} -> ${n.to}`).sort();
+  assert.deepEqual(clkNets, ['myclk -> top_r.clk', 'sysclk -> u/v/r1.clk', 'sysclk -> u/v/r2.clk']);
+});
+
+test('C-52: chained pass-throughs on the same expanded instance resolve cleanly and guard cycles', () => {
+  const spec = [
+    'modules:',
+    '  m:',
+    '    inputs: {a1: 8, a2: 8}',
+    '    outputs: {y1: 8, y2: 8}',
+    '    blocks: {r: {type: reg}}',
+    '    nets: [a1 -> r.d, r.q -> y1, a2 -> y2]',
+    'inputs: {x: 8}',
+    'outputs: {z: 8}',
+    'blocks: {u: {type: m, expand: true}}',
+    'nets: [x -> u.a1, u.y1 -> u.a2, u.y2 -> z]',
+  ].join('\n');
+  const r = parse(spec);
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(netsOf(r), ['u/r.q -> z:8', 'x -> u/r.d:8']);
+
+  // Pure pass-through self-loop terminates cleanly with module-cycle instead of infinite recursion
+  const cyc = parse([
+    'modules:',
+    '  pt: {inputs: {a: 8}, outputs: {y: 8}, nets: [a -> y]}',
+    'outputs: {z: 8}',
+    'blocks: {u: {type: pt, expand: true}}',
+    'nets: [u.y -> u.a, u.y -> z]',
+  ].join('\n'));
+  assert.ok(codes(cyc).includes('module-cycle'));
+});
+
+test('C-54: multi-driver on pass-through module input is caught on expansion; disjoint slices pass', () => {
+  const ptMod = [
+    'modules:',
+    '  pt: {inputs: {a: 8}, outputs: {y: 8}, nets: [a -> y]}',
+  ].join('\n');
+
+  const multi = parse(`${ptMod}\ninputs: {x1: 8, x2: 8}\noutputs: {z: 8}\nblocks: {u: {type: pt, expand: true}}\nnets: [x1 -> u.a, x2 -> u.a, u.y -> z]\n`);
+  assert.ok(codes(multi).includes('multi-driver'));
+
+  const overlap = parse(`${ptMod}\ninputs: {x1: 8, x2: 4}\noutputs: {z: 8}\nblocks: {u: {type: pt, expand: true}}\nnets: ["x1 -> u.a[7:0]", "x2 -> u.a[3:0]", u.y -> z]\n`);
+  assert.ok(codes(overlap).includes('multi-driver'));
+
+  const disjoint = parse(`${ptMod}\ninputs: {lo: 4, hi: 4}\noutputs: {z: 8}\nblocks: {u: {type: pt, expand: true}}\nnets: ["lo -> u.a[3:0]", "hi -> u.a[7:4]", u.y -> z]\n`);
+  assert.deepEqual(disjoint.errors, []);
+  assert.deepEqual(netsOf(disjoint), ['hi -> z[7:4]:4', 'lo -> z[3:0]:4']);
+});
+
+test('vGPT-2: explicit outer width disagreeing with declared module output width fails on expansion', () => {
+  const spec = [
+    'modules:',
+    '  m:',
+    '    inputs: {a: 8}',
+    '    outputs: {y: 8}',
+    '    blocks: {b: {type: box, ports: {W: [i], E: [o]}}}',
+    '    nets: [a -> b.i, b.o -> y]',
+    'inputs: {x: 8}',
+    'outputs: {z: 4}',
+    'blocks: {u: {type: m, expand: true}}',
+    'nets: [x -> u.a, "u.y -> z : 4"]',
+  ].join('\n');
+  const r = parse(spec);
+  assert.deepEqual(codes(r), ['width-mismatch']);
+});
+
+test('vGPT-3: out-of-range slices on expanded module outputs and inputs report bad-slice', () => {
+  const mod = [
+    'modules:',
+    '  m:',
+    '    inputs: {a: 8}',
+    '    outputs: {y: 8}',
+    '    blocks: {b: {type: box, ports: {W: [i], E: [o]}}}',
+    '    nets: [a -> b.i, b.o -> y]',
+  ].join('\n');
+  const badOut = parse(`${mod}\ninputs: {x: 8}\noutputs: {z: 4}\nblocks: {u: {type: m, expand: true}}\nnets: [x -> u.a, "u.y[11:8] -> z"]\n`);
+  assert.deepEqual(codes(badOut), ['bad-slice']);
+
+  const badIn = parse(`${mod}\ninputs: {x: 4}\noutputs: {z: 8}\nblocks: {u: {type: m, expand: true}}\nnets: ["x -> u.a[11:8]", u.y -> z]\n`);
+  assert.deepEqual(codes(badIn), ['bad-slice']);
+});
+
+test('vGPT-4: malformed outer fan-out with empty target is rejected on expansion', () => {
+  const spec = [
+    'modules:',
+    '  m:',
+    '    inputs: {a: 8}',
+    '    outputs: {y: 8}',
+    '    blocks: {b: {type: box, ports: {W: [i], E: [o]}}}',
+    '    nets: [a -> b.i, b.o -> y]',
+    'inputs: {x: 8}',
+    'outputs: {z: 8}',
+    'blocks: {u: {type: m, expand: true}}',
+    'nets: ["x -> u.a,", u.y -> z]',
+  ].join('\n');
+  const r = parse(spec);
+  assert.deepEqual(codes(r), ['bad-ref']);
+});
+
+test('CI-28: slices compose across expanded module inputs, outputs, targets, and pass-throughs', () => {
+  // Source-side input composition: x[15:8] -> u.a with inner a[3:0] -> n.a => x[11:8] -> u/n.a
+  const inComp = parse([
+    'modules:',
+    '  m: {inputs: {a: 8}, outputs: {y: 4}, blocks: {n: {type: not}}, nets: ["a[3:0] -> n.a", n.y -> y]}',
+    'inputs: {x: 16}',
+    'outputs: {z: 4}',
+    'blocks: {u: {type: m, expand: true}}',
+    'nets: ["x[15:8] -> u.a", u.y -> z]',
+  ].join('\n'));
+  assert.deepEqual(inComp.errors, []);
+  assert.deepEqual(netsOf(inComp), ['u/n.y -> z:4', 'x[11:8] -> u/n.a:4']);
+
+  // Output-side source composition: inner r.q[15:8] -> y + outer u.y[3:0] -> z => u/r.q[11:8] -> z
+  const outComp = parse([
+    'modules:',
+    '  m: {inputs: {a: 16}, outputs: {y: 8}, blocks: {r: {type: reg}}, nets: [a -> r.d, "r.q[15:8] -> y"]}',
+    'inputs: {x: 16}',
+    'outputs: {z: 4}',
+    'blocks: {u: {type: m, expand: true}}',
+    'nets: [x -> u.a, "u.y[3:0] -> z"]',
+  ].join('\n'));
+  assert.deepEqual(outComp.errors, []);
+  assert.deepEqual(netsOf(outComp), ['u/r.q[11:8] -> z:4', 'x -> u/r.d:16']);
+
+  // Target-side output composition: inner lo -> y[3:0], hi -> y[7:4] + outer u.y -> z[15:8]
+  const tgtComp = parse([
+    'modules:',
+    '  m:',
+    '    inputs: {a: 4, b: 4}',
+    '    outputs: {y: 8}',
+    '    blocks: {n1: {type: not}, n2: {type: not}}',
+    '    nets: [a -> n1.a, b -> n2.a, "n1.y -> y[3:0]", "n2.y -> y[7:4]"]',
+    'inputs: {lo: 4, hi: 4}',
+    'outputs: {z: 16}',
+    'blocks: {u: {type: m, expand: true}}',
+    'nets: [lo -> u.a, hi -> u.b, "u.y -> z[15:8]"]',
+  ].join('\n'));
+  assert.deepEqual(tgtComp.errors, []);
+  assert.deepEqual(netsOf(tgtComp), ['hi -> u/n2.a:4', 'lo -> u/n1.a:4', 'u/n1.y -> z[11:8]:4', 'u/n2.y -> z[15:12]:4']);
+
+  // Split input drivers meeting inner sub-slice: lo -> u.a[3:0], hi -> u.a[7:4] with inner a[5:4] -> n.a => hi[1:0] -> u/n.a
+  const splitIn = parse([
+    'modules:',
+    '  m: {inputs: {a: 8}, outputs: {y: 2}, blocks: {n: {type: not}}, nets: ["a[5:4] -> n.a", n.y -> y]}',
+    'inputs: {lo: 4, hi: 4}',
+    'outputs: {z: 2}',
+    'blocks: {u: {type: m, expand: true}}',
+    'nets: ["lo -> u.a[3:0]", "hi -> u.a[7:4]", u.y -> z]',
+  ].join('\n'));
+  assert.deepEqual(splitIn.errors, []);
+  assert.deepEqual(netsOf(splitIn), ['hi[1:0] -> u/n.a:2', 'u/n.y -> z:2']);
+
+  // Pass-through slice composition: x[15:8] -> u.a, inner a[7:4] -> y, outer u.y[1:0] -> z => x[13:12] -> z
+  const ptComp = parse([
+    'modules:',
+    '  m: {inputs: {a: 8}, outputs: {y: 4}, nets: ["a[7:4] -> y"]}',
+    'inputs: {x: 16}',
+    'outputs: {z: 2}',
+    'blocks: {u: {type: m, expand: true}}',
+    'nets: ["x[15:8] -> u.a", "u.y[1:0] -> z"]',
+  ].join('\n'));
+  assert.deepEqual(ptComp.errors, []);
+  assert.deepEqual(netsOf(ptComp), ['x[13:12] -> z:2']);
 });

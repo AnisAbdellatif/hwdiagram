@@ -1,6 +1,6 @@
 // Reusable sub-circuits: validate `modules:` and flatten `expand: true` instances into plain blocks, nets and groups.
 import { parse } from './spec.mjs';
-import { MODULE_KEYS, COMMON_KEYS, LAYOUT, isObj, badName, BAD_NAME_HINT, closest } from './grammar.mjs';
+import { MODULE_KEYS, COMMON_KEYS, LAYOUT, isObj, okWidth, badName, BAD_NAME_HINT, closest } from './grammar.mjs';
 import { REGISTRY, SHAPES } from './registry.mjs';
 
 export { MODULE_KEYS };
@@ -11,15 +11,82 @@ export const MAX_EXPANDED_GROUPS = 2000;
 
 const INSTANCE_KEYS = [...COMMON_KEYS, 'shape', 'expand'];
 const NET_RE = /^\s*(\S*?)\s*->\s*((?:[^:[]|\[[^\]]*\])*?)\s*(?::\s*(.*))?$/s;
-const WIDTH_PREFIX_RE = /^[-+]?\d*\.?\d+(?=\s|$)/;
+const SLICE_RE = /^\[(\d+)(?::(\d+))?\]$/;
+const TAIL_WIDTH_RE = /^([-+]?\d*\.?\d+)(?=\s|$)\s*(.*)$/s;
+const EMPTY_TAIL = Object.freeze({ width: null, widthRaw: null, label: '' });
 
 const okColour = (v) => typeof v === 'string' && !!v.trim() && !/["'<>]/.test(v) && !/\burl\s*\(/i.test(v);
 const okDash = (v) => (typeof v === 'number' ? v > 0 && Number.isFinite(v) : typeof v === 'string' && /^\d+(\.\d+)?([ ,]+\d+(\.\d+)?)*$/.test(v));
 const okLayer = (v) => LAYOUT.layer.includes(v) || (Number.isSafeInteger(v) && v >= 0);
 
+function makeSlice(hi, lo) {
+  return { hi, lo, width: hi - lo + 1, text: hi === lo ? `[${hi}]` : `[${hi}:${lo}]` };
+}
+
+function parseSlice(sl) {
+  if (!sl) return null;
+  const m = SLICE_RE.exec(sl);
+  if (!m) return { invalid: 'malformed', text: sl };
+  const hi = Number(m[1]), lo = Number(m[2] ?? m[1]);
+  if (!Number.isSafeInteger(hi) || !Number.isSafeInteger(lo)) return { invalid: 'malformed', text: sl };
+  if (lo > hi) return { invalid: 'reversed', text: sl };
+  return { hi, lo, width: hi - lo + 1, text: m[2] === undefined ? `[${hi}]` : `[${hi}:${lo}]` };
+}
+
+/** Compose an outer slice (or null for whole bus) with a sub-slice relative to bit 0 of the outer slice. */
+function composeSlice(base, sub) {
+  if (!sub) return base;
+  if (!base) return sub;
+  if (base.invalid) return base;
+  if (sub.invalid) return sub;
+  return makeSlice(base.lo + sub.hi, base.lo + sub.lo);
+}
+
+/** Effective bit range [hi:lo] of a port of width `portWidth` with optional valid slice `sl`. */
+function portRange(sl, portWidth) {
+  if (sl && !sl.invalid) return sl;
+  return okWidth(portWidth) ? makeSlice(portWidth - 1, 0) : null;
+}
+
 function parseEndpoint(s) {
-  const m = /^(.*?)(\[[^\]]*\])?$/s.exec(s.trim());
-  return { ref: m[1], sl: m[2] ?? '' };
+  const trimmed = s.trim();
+  const idx = trimmed.search(/[[\]]/);
+  if (idx === -1) return { ref: trimmed, sl: null };
+  return { ref: trimmed.slice(0, idx), sl: parseSlice(trimmed.slice(idx)) };
+}
+
+function formatEndpoint(ep) {
+  return ep.sl ? `${ep.ref}${ep.sl.text}` : ep.ref;
+}
+
+function parseTail(raw) {
+  const trimmed = raw.trim();
+  if (!trimmed) return EMPTY_TAIL;
+  const m = TAIL_WIDTH_RE.exec(trimmed);
+  if (!m) return { width: null, widthRaw: null, label: trimmed };
+  const w = Number(m[1]);
+  return { width: okWidth(w) ? w : null, widthRaw: m[1], label: m[2].trim() };
+}
+
+function formatTail(tail) {
+  const w = tail.width != null ? String(tail.width) : tail.widthRaw;
+  if (w && tail.label) return `${w} ${tail.label}`;
+  return w ?? tail.label ?? '';
+}
+
+function withWidth(tail, w) {
+  if (!okWidth(w) || tail.widthRaw != null) return tail;
+  return { width: w, widthRaw: String(w), label: tail.label };
+}
+
+// a slice at a module port changes the net width, so only the labels of the joined nets carry over
+function joinTails(outerTail, innerTail, sliced) {
+  const label = outerTail.label || innerTail.label;
+  if (sliced) return label ? { width: null, widthRaw: null, label } : EMPTY_TAIL;
+  const widthRaw = outerTail.widthRaw ?? innerTail.widthRaw;
+  const width = outerTail.widthRaw != null ? outerTail.width : innerTail.width;
+  if (widthRaw == null && !label) return EMPTY_TAIL;
+  return { width, widthRaw, label };
 }
 
 function parseNet(line) {
@@ -33,29 +100,27 @@ function parseNet(line) {
   const stripped = line.replace(/\s*(\{[^{}]*\})\s*$/, (_, s) => { style = s; return ''; });
   const m = NET_RE.exec(stripped);
   if (!m) return null;
-  const tos = m[2].split(',').map((s) => s.trim()).filter(Boolean).map(parseEndpoint);
-  return { from: parseEndpoint(m[1]), tos, tail: (m[3] ?? '').trim(), style };
+  const rawToList = m[2];
+  const rawTos = rawToList.split(',').map((s) => s.trim());
+  const hasEmptyTarget = rawTos.some((s) => !s);
+  const tos = rawTos.filter(Boolean).map(parseEndpoint);
+  return { from: parseEndpoint(m[1]), tos, tail: parseTail(m[3] ?? ''), style, rawToList, hasEmptyTarget };
 }
 
 function formatNet(n) {
-  const tos = n.tos.map((t) => t.ref + t.sl).join(', ');
-  return `${n.from.ref}${n.from.sl} -> ${tos}${n.tail ? ` : ${n.tail}` : ''}${n.style ? ` ${n.style}` : ''}`;
+  const tos = n.tos.map(formatEndpoint).join(', ');
+  const tail = formatTail(n.tail);
+  return `${formatEndpoint(n.from)} -> ${tos}${tail ? ` : ${tail}` : ''}${n.style ? ` ${n.style}` : ''}`;
 }
 
-function withWidth(tail, w) {
-  return w && !WIDTH_PREFIX_RE.test(tail) ? `${w}${tail ? ` ${tail}` : ''}` : tail;
-}
-
-// a slice at a module port changes the net width, so only the labels of the joined nets carry over
-function joinTail(outerTail, innerTail, sliced) {
-  if (!sliced) return outerTail || innerTail;
-  return [outerTail, innerTail].map((t) => t.replace(/^[-+]?\d*\.?\d+(?=\s|$)\s*/, '')).find(Boolean) ?? '';
-}
-
-function ioWidth(defs, k) {
-  if (!isObj(defs) || !Object.hasOwn(defs, k)) return undefined;
-  const v = defs[k];
-  return isObj(v) ? v.width : v;
+function ioWidthMap(defs) {
+  const map = new Map();
+  if (!isObj(defs)) return map;
+  for (const [k, v] of Object.entries(defs)) {
+    const w = isObj(v) ? v.width : v;
+    map.set(k, okWidth(w) ? w : null);
+  }
+  return map;
 }
 
 function unfmtPath(s) {
@@ -95,6 +160,38 @@ function indexNetForInstances(net, slotIdx, expandedSet, byInst) {
     const tp = instancePrefixOf(t.ref);
     if (tp !== null && expandedSet.has(tp)) mapPush(byInst, tp, slotIdx);
   }
+}
+
+/** Resolve the effective `clk: <name>` string option on a clocked block (including inherited user types). */
+function resolveBlockClk(v, mTypes, rootTypes) {
+  if (!isObj(v) || typeof v.type !== 'string') return null;
+  let cur = v.type;
+  let effClk = v.clk;
+  let effPorts = v.ports;
+  const seen = new Set();
+  while (!Object.hasOwn(REGISTRY, cur)) {
+    if (seen.has(cur)) return null;
+    seen.add(cur);
+    const def = (isObj(mTypes) && Object.hasOwn(mTypes, cur) ? mTypes[cur] : null)
+      ?? (Object.hasOwn(rootTypes, cur) ? rootTypes[cur] : null);
+    if (!isObj(def)) return null;
+    if (effClk === undefined && def.clk !== undefined) effClk = def.clk;
+    if (effPorts === undefined && def.ports !== undefined) effPorts = def.ports;
+    cur = typeof def.extends === 'string' ? def.extends : 'box';
+  }
+  if (!('clk' in REGISTRY[cur].options) || typeof effClk !== 'string') return null;
+  if (effPorts !== undefined) {
+    const hasClk = isObj(effPorts) && Object.values(effPorts).some(
+      (list) => Array.isArray(list) && list.some((p) => {
+        const name = isObj(p)
+          ? (typeof p.name === 'string' ? p.name : Object.keys(p)[0])
+          : typeof p === 'string' ? p.split(':')[0].trim() : null;
+        return name === 'clk';
+      }),
+    );
+    if (!hasClk) return null;
+  }
+  return effClk;
 }
 
 /** Validate options on an expanded module instance (which is removed before spec.mjs checks block fields). */
@@ -309,84 +406,286 @@ function indexInnerNets(innerNets, ins, outs) {
       else tos.push(t);
     }
     if (!tos.length) continue;
-    if (isIn) mapPush(fan, n.from.ref, { sl: n.from.sl, tos, tail: n.tail, style: n.style });
+    if (isIn) mapPush(fan, n.from.ref, { fromSl: n.from.sl, tos, tail: n.tail, style: n.style });
     else internal.push({ raw: null, n: { ...n, tos }, i: null, touched: true });
   }
   return { fan, drv, internal };
 }
 
-function collectOuterDrivers(slotIndices, slots, portAt) {
+function validatePortSlice(ep, portWidth, num, path, quiet, report) {
+  const sl = ep.sl;
+  if (!sl) return true;
+  if (sl.invalid === 'reversed') {
+    if (!quiet) report('bad-slice', `net #${num}: slice '${formatEndpoint(ep)}' must be [hi:lo] with hi >= lo`, path);
+    return false;
+  }
+  if (sl.invalid === 'malformed') {
+    if (!quiet) report('bad-slice', `net #${num}: '${formatEndpoint(ep)}' has a malformed slice; use name[7:0] or name[3]`, path);
+    return false;
+  }
+  if (okWidth(portWidth) && sl.hi >= portWidth) {
+    if (!quiet) report('bad-slice', `net #${num}: '${formatEndpoint(ep)}' is out of range; '${ep.ref}' is ${portWidth} bits wide`, path);
+    return false;
+  }
+  return true;
+}
+
+/** Collect all outer drivers of `u.<in>`, validating input slices and detecting bit-overlapping multi-drivers (C-54). */
+function collectOuterDrivers(slotIndices, slots, portAt, ins, quiet, report) {
   const outerDrv = new Map();
+  const drivenRanges = new Map();
+  const badTargets = new Set();
+
   for (const slotIdx of slotIndices) {
     for (const entry of slots[slotIdx]) {
       const n = entry.n;
       if (!n) continue;
+      const path = ['nets', entry.i];
+      const num = entry.i + 1;
       for (const t of n.tos) {
         const a = portAt(t);
-        if (a !== null) outerDrv.set(a, { from: n.from, ts: t.sl, tail: n.tail, style: n.style });
+        if (a === null || !ins.has(a)) continue;
+        const wIn = ins.get(a);
+        if (!validatePortSlice(t, wIn, num, path, quiet, report)) {
+          badTargets.add(t);
+          continue;
+        }
+        const rng = portRange(t.sl, wIn);
+        const existing = drivenRanges.get(a) ?? [];
+        const overlaps = rng && existing.some((r) => r.lo <= rng.hi && rng.lo <= r.hi);
+        if (overlaps) {
+          if (!quiet) report('multi-driver', `net #${num}: '${formatEndpoint(t)}' is driven by more than one net`, path);
+          badTargets.add(t);
+          continue;
+        }
+        if (rng) mapPush(drivenRanges, a, rng);
+        mapPush(outerDrv, a, { from: n.from, ts: t.sl, range: rng, tail: n.tail, style: n.style, i: entry.i });
       }
     }
   }
-  return outerDrv;
+  return { outerDrv, badTargets };
+}
+
+/** Resolve all drivers of output port `y` (with optional read slice), recursing through chained pass-throughs (C-52, CI-28). */
+function resolveOutputDrivers(y, readSlice, visiting, ctx, meta) {
+  const { u, ins, outs, drv, outerDrv, portAt, quiet, report, cycleReported } = ctx;
+  const wOut = outs.get(y);
+  const S = portRange(readSlice, wOut);
+  const out = [];
+
+  for (const d of drv.get(y) ?? []) {
+    const T = portRange(d.ws, wOut);
+    if (!T || !S) continue;
+    const ovLo = Math.max(T.lo, S.lo);
+    const ovHi = Math.min(T.hi, S.hi);
+    if (ovLo > ovHi) continue;
+
+    const drvSub = ovLo === T.lo && ovHi === T.hi ? null : makeSlice(ovHi - T.lo, ovLo - T.lo);
+    const reqSub = ovLo === S.lo && ovHi === S.hi ? null : makeSlice(ovHi - S.lo, ovLo - S.lo);
+    const outSliced = Boolean(d.ws || readSlice);
+
+    if (d.isIn) {
+      const a = d.src.ref;
+      const wIn = ins.get(a);
+      const aReadSl = composeSlice(d.src.sl, drvSub);
+      const Sa = portRange(aReadSl, wIn);
+      if (!Sa) continue;
+
+      for (const o of outerDrv.get(a) ?? []) {
+        const Ta = o.range;
+        if (!Ta) continue;
+        const ovALo = Math.max(Ta.lo, Sa.lo);
+        const ovAHi = Math.min(Ta.hi, Sa.hi);
+        if (ovALo > ovAHi) continue;
+
+        const oSrcSub = ovALo === Ta.lo && ovAHi === Ta.hi ? null : makeSlice(ovAHi - Ta.lo, ovALo - Ta.lo);
+        const oDstSub = ovALo === Sa.lo && ovAHi === Sa.hi ? null : makeSlice(ovAHi - Sa.lo, ovALo - Sa.lo);
+        const targetSub = composeSlice(reqSub, oDstSub);
+        const ptSliced = outSliced || Boolean(o.ts || aReadSl);
+        const prevY = portAt(o.from);
+
+        if (prevY !== null) {
+          if (!outs.has(prevY)) continue;
+          if (visiting.has(prevY)) {
+            if (!quiet && !cycleReported.has(prevY)) {
+              cycleReported.add(prevY);
+              report('module-cycle', `net #${meta.num}: combinational pass-through cycle through '${u}.${prevY}'`, meta.path);
+            }
+            continue;
+          }
+          const prevReadSl = o.from.sl?.invalid ? o.from.sl : composeSlice(o.from.sl, oSrcSub);
+          if (prevReadSl?.invalid) continue;
+          const nextVisiting = new Set(visiting);
+          nextVisiting.add(prevY);
+          for (const up of resolveOutputDrivers(prevY, prevReadSl, nextVisiting, ctx, meta)) {
+            const upSliced = up.sliced || ptSliced;
+            const combinedTsl = composeSlice(targetSub, up.tsl);
+            const combinedTail = joinTails(o.tail, joinTails(d.tail, up.tail, upSliced), upSliced);
+            const portWidth = !upSliced && !combinedTsl && !up.from.sl ? (up.portWidth ?? wOut) : null;
+            out.push({ from: up.from, tsl: combinedTsl, tail: combinedTail, style: o.style || d.style || up.style, portWidth, sliced: upSliced });
+          }
+        } else {
+          const fromSl = o.from.sl?.invalid ? o.from.sl : composeSlice(o.from.sl, oSrcSub);
+          const portWidth = !ptSliced && !targetSub && !fromSl ? wOut : null;
+          out.push({
+            from: { ref: o.from.ref, sl: fromSl },
+            tsl: targetSub,
+            tail: joinTails(o.tail, d.tail, ptSliced),
+            style: o.style || d.style,
+            portWidth,
+            sliced: ptSliced,
+          });
+        }
+      }
+      continue;
+    }
+
+    const fromSl = composeSlice(d.src.sl, drvSub);
+    const srcEp = prefixEp(u, d.src);
+    const portWidth = !outSliced && !fromSl && !reqSub ? wOut : null;
+    out.push({ from: { ref: srcEp.ref, sl: fromSl }, tsl: reqSub, tail: d.tail, style: d.style, portWidth, sliced: outSliced });
+  }
+  return out;
 }
 
 function rewriteNetForInstance(entry, ctx) {
-  const { u, mn, M, ins, outs, fan, drv, outerDrv, portAt, quiet, report } = ctx;
+  const { u, mn, ins, outs, fan, badTargets, portAt, parentInputs, parentOutputs, quiet, report } = ctx;
   const n = entry.n;
   if (!n || (portAt(n.from) === null && !n.tos.some((t) => portAt(t) !== null))) return [entry];
 
   const path = ['nets', entry.i];
-  const fail = (msg) => {
-    if (!quiet) report('module-slice', `net #${entry.i + 1}: ${msg} at instance '${u}' (composing slices is not supported)`, path);
-  };
-  const oneSlice = (...s) => (s.filter(Boolean).length > 1 ? (fail('two slices meet'), undefined) : s.find(Boolean) ?? '');
+  const num = entry.i + 1;
+  if (!quiet) {
+    if (n.hasEmptyTarget) report('bad-ref', `net #${num}: empty target in '${n.rawToList}'`, path);
+    if (!n.from.ref) {
+      report('bad-ref', `net #${num}: '' is not 'name' or 'block.port'`, path);
+      return [];
+    }
+  } else if (!n.from.ref) {
+    return [];
+  }
+
   const unknown = (p, dir, list) => {
-    if (!quiet) report('unknown-port', `net #${entry.i + 1}: module instance '${u}' (${mn}) has no ${dir} port '${p}'`, path, { valid: list });
+    if (!quiet) report('unknown-port', `net #${num}: module instance '${u}' (${mn}) has no ${dir} port '${p}'`, path, { valid: list, suggestion: closest(p, list) });
   };
 
   const y = portAt(n.from);
   let srcs;
+  let fromExplicitMismatch = false;
+  let knownSrcW = null;
+
   if (y === null) {
-    srcs = [{ from: n.from, tsl: '', tail: n.tail, style: n.style }];
+    srcs = [{ from: n.from, tsl: null, tail: n.tail, style: n.style, portWidth: null, sliced: false }];
+    if (n.from.sl && !n.from.sl.invalid) knownSrcW = n.from.sl.width;
+    else if (!quiet && !n.from.ref.includes('.') && parentInputs.has(n.from.ref)) knownSrcW = parentInputs.get(n.from.ref);
   } else if (!outs.has(y)) {
-    unknown(y, 'output', [...outs]);
+    unknown(y, 'output', [...outs.keys()]);
     return [];
   } else {
-    srcs = (drv.get(y) ?? []).flatMap((d) => {
-      if (d.isIn) {
-        const o = outerDrv.get(d.src.ref);
-        if (!o) return [];
-        if (o.ts || d.src.sl || d.ws || n.from.sl) { fail('a slice on a pass-through port'); return []; }
-        return [{ from: o.from, tsl: '', tail: n.tail || o.tail || d.tail, style: n.style || o.style || d.style }];
-      }
-      const fsl = oneSlice(d.src.sl, n.from.sl);
-      if (fsl === undefined) return [];
-      const srcEp = prefixEp(u, d.src);
-      const tail = withWidth(joinTail(n.tail, d.tail, d.ws || n.from.sl), !fsl && !d.ws && ioWidth(M.outputs, y));
-      return [{ from: { ref: srcEp.ref, sl: fsl }, tsl: d.ws, tail, style: n.style || d.style }];
+    const wOut = outs.get(y);
+    if (!validatePortSlice(n.from, wOut, num, path, quiet, report)) return [];
+    const effOutW = n.from.sl ? n.from.sl.width : wOut;
+    knownSrcW = effOutW;
+    if (n.tail.width != null && okWidth(effOutW) && n.tail.width !== effOutW) {
+      if (!quiet) report('width-mismatch', `net #${num}: '${formatEndpoint(n.from)}' is ${effOutW} bits wide but the net says ${n.tail.width}`, path);
+      fromExplicitMismatch = true;
+    }
+    const resolved = resolveOutputDrivers(y, n.from.sl, new Set([y]), ctx, { num, path });
+    srcs = resolved.map((s) => {
+      const sliced = s.sliced || Boolean(n.from.sl || s.tsl);
+      let tail = joinTails(n.tail, s.tail, sliced);
+      if (!sliced && !fromExplicitMismatch && okWidth(s.portWidth)) tail = withWidth(tail, s.portWidth);
+      return { from: s.from, tsl: s.tsl, tail, style: n.style || s.style };
     });
+    // If output has no internal driver, still check declared width against known outer targets
+    if (!srcs.length && !quiet && !fromExplicitMismatch && n.tail.width == null && okWidth(effOutW)) {
+      for (const t of n.tos) {
+        if (portAt(t) !== null) continue;
+        const dstW = t.sl && !t.sl.invalid ? t.sl.width : !t.ref.includes('.') && parentOutputs.has(t.ref) ? parentOutputs.get(t.ref) : null;
+        if (okWidth(dstW) && dstW !== effOutW) {
+          report('width-mismatch', `net #${num}: '${formatEndpoint(n.from)}' is ${effOutW} bits wide but '${formatEndpoint(t)}' is ${dstW}`, path);
+        }
+      }
+    }
+  }
+
+  // Pre-validate module-input targets once per net (avoiding duplicate errors when srcs has multiple drivers)
+  const targetMeta = new Map();
+  for (const t of n.tos) {
+    const a = portAt(t);
+    if (a === null) continue;
+    if (!ins.has(a)) {
+      unknown(a, 'input', [...ins.keys()]);
+      targetMeta.set(t, { skip: true });
+      continue;
+    }
+    if (badTargets.has(t)) {
+      targetMeta.set(t, { skip: true });
+      continue;
+    }
+    const wIn = ins.get(a);
+    const effInW = t.sl ? t.sl.width : wIn;
+    let explicitMismatch = fromExplicitMismatch;
+    if (n.tail.width != null && okWidth(effInW) && n.tail.width !== effInW) {
+      if (!quiet && !explicitMismatch) {
+        report('width-mismatch', `net #${num}: '${formatEndpoint(t)}' is ${effInW} bits wide but the net says ${n.tail.width}`, path);
+      }
+      explicitMismatch = true;
+    }
+    const fanList = fan.get(a) ?? [];
+    const checkedByEmittedWidth = !t.sl && srcs.some((s) => !s.tsl && fanList.some((f) => !f.fromSl));
+    if (!quiet && !explicitMismatch && n.tail.width == null && !checkedByEmittedWidth && okWidth(knownSrcW) && okWidth(effInW) && knownSrcW !== effInW) {
+      report('width-mismatch', `net #${num}: '${formatEndpoint(n.from)}' is ${knownSrcW} bits wide but '${formatEndpoint(t)}' is ${effInW}`, path);
+    }
+    targetMeta.set(t, { skip: false, a, wIn, fanList, explicitMismatch });
   }
 
   const out = [];
   for (const s of srcs) {
-    const base = { from: s.from, tos: [], tail: s.tail, style: s.style };
+    const base = { from: s.from, tos: [], tail: s.tail, style: s.style, rawToList: '', hasEmptyTarget: false };
+    let baseWidth = base.tail.width;
     for (const t of n.tos) {
       const a = portAt(t);
       if (a === null) {
-        const sl = oneSlice(t.sl, s.tsl);
-        if (sl !== undefined) base.tos.push({ ref: t.ref, sl });
+        const sl = t.sl?.invalid ? t.sl : composeSlice(t.sl, s.tsl);
+        base.tos.push({ ref: t.ref, sl });
         continue;
       }
-      if (!ins.has(a)) { unknown(a, 'input', [...ins]); continue; }
-      for (const f of fan.get(a) ?? []) {
-        if (t.sl && f.sl) { fail('slices on both sides of a module port'); continue; }
-        const fsl = oneSlice(s.from.sl, f.sl);
-        const tos = f.tos.map((it) => ({ ref: prefixEp(u, it).ref, sl: oneSlice(it.sl, t.sl, s.tsl) }));
-        if (fsl === undefined || tos.some((it) => it.sl === undefined)) continue;
-        if (!f.sl && !t.sl && !s.tsl && !f.tail && !f.style) base.tos.push(...tos);
-        else {
-          const tail = withWidth(joinTail(s.tail, f.tail, f.sl || t.sl || s.tsl), !f.sl && !t.sl && ioWidth(M.inputs, a));
-          out.push({ from: { ref: s.from.ref, sl: fsl }, tos, tail, style: s.style || f.style });
+      const meta = targetMeta.get(t);
+      if (!meta || meta.skip) continue;
+
+      const TaBase = portRange(t.sl, meta.wIn);
+      const Ta = composeSlice(TaBase, s.tsl);
+      if (!Ta) continue;
+
+      for (const f of meta.fanList) {
+        const Sa = portRange(f.fromSl, meta.wIn);
+        if (!Sa) continue;
+        const ovLo = Math.max(Ta.lo, Sa.lo);
+        const ovHi = Math.min(Ta.hi, Sa.hi);
+        if (ovLo > ovHi) continue;
+
+        const srcSub = ovLo === Ta.lo && ovHi === Ta.hi ? null : makeSlice(ovHi - Ta.lo, ovLo - Ta.lo);
+        const dstSub = ovLo === Sa.lo && ovHi === Sa.hi ? null : makeSlice(ovHi - Sa.lo, ovLo - Sa.lo);
+        const fsl = s.from.sl?.invalid ? s.from.sl : composeSlice(s.from.sl, srcSub);
+        const tos = f.tos.map((it) => ({ ref: prefixEp(u, it).ref, sl: composeSlice(it.sl, dstSub) }));
+
+        const sliced = Boolean(f.fromSl || t.sl || s.tsl);
+        const joinedTail = joinTails(s.tail, f.tail, sliced);
+        const attachW = !sliced && !meta.explicitMismatch && okWidth(meta.wIn) ? meta.wIn : null;
+        const finalTail = attachW != null ? withWidth(joinedTail, attachW) : joinedTail;
+        const finalStyle = s.style || f.style;
+
+        const canMergeIntoBase = !srcSub && !f.style && !f.tail.label && f.tail.widthRaw == null
+          && (attachW == null || baseWidth == null || baseWidth === attachW);
+        if (canMergeIntoBase) {
+          if (attachW != null && base.tail.widthRaw == null) {
+            base.tail = withWidth(base.tail, attachW);
+            baseWidth = attachW;
+          }
+          base.tos.push(...tos);
+        } else {
+          out.push({ from: { ref: s.from.ref, sl: fsl }, tos, tail: finalTail, style: finalStyle, rawToList: '', hasEmptyTarget: false });
         }
       }
     }
@@ -407,6 +706,9 @@ export function expandModules(root, report, { defaults = {}, skip } = {}) {
   // short-circuit when every declared module is skipped (e.g., standalone interface-summary validation)
   if (skip && Object.keys(mods).every((k) => bad.has(k))) return root;
   if (!isObj(root.blocks) || (root.nets !== undefined && !Array.isArray(root.nets))) return root;   // parse reports the bad structure
+
+  const rootTypes = copyIntoNullProto(defaults.types);
+  if (isObj(root.types)) for (const [k, v] of Object.entries(root.types)) rootTypes[k] = v;
 
   // Per-module scoped types: lazily initialized even when root.types is absent (C-13) and scoped per module (CI-22)
   let mergedTypes = isObj(root.types) ? copyIntoNullProto(root.types) : root.types;
@@ -446,33 +748,50 @@ export function expandModules(root, report, { defaults = {}, skip } = {}) {
   const flattenModule = (mn) => {
     if (flatCache.has(mn)) return flatCache.get(mn);
     const M = mods[mn];
+    const ins = ioWidthMap(M.inputs);
+    const outs = ioWidthMap(M.outputs);
     const localTypes = registerModuleTypes(mn, M.types);
 
-    // Rewrite direct block type references to this module's scoped type names before flattening nested sub-modules
     const rawBlocks = isObj(M.blocks) ? M.blocks : {};
-    const scopedBlocks = Object.create(null);
-    for (const [k, v] of Object.entries(rawBlocks)) {
-      if (!expandedModuleName(v, mods, bad) && isObj(v) && typeof v.type === 'string' && localTypes.has(v.type)) {
-        scopedBlocks[k] = { ...v, type: localTypes.get(v.type) };
-      } else {
-        scopedBlocks[k] = v;
-      }
+    const rawNets = Array.isArray(M.nets) ? M.nets : [];
+    const explicitTargets = new Set();
+    for (const line of rawNets) {
+      const parsed = parseNet(line);
+      if (parsed) for (const t of parsed.tos) explicitTargets.add(t.ref);
     }
 
-    const inner = flattenScope(scopedBlocks, Array.isArray(M.nets) ? M.nets : [], true, null);
+    // Rewrite direct block type references to scoped type names and synthesize clk: <module_input> nets (C-15)
+    const scopedBlocks = Object.create(null);
+    const modNets = [...rawNets];
+    for (const [k, v] of Object.entries(rawBlocks)) {
+      if (expandedModuleName(v, mods, bad) || !isObj(v)) {
+        scopedBlocks[k] = v;
+        continue;
+      }
+      let copy = v;
+      if (typeof v.type === 'string' && localTypes.has(v.type)) {
+        copy = { ...copy, type: localTypes.get(v.type) };
+      }
+      const effClk = resolveBlockClk(v, M.types, rootTypes);
+      if (effClk !== null && ins.has(effClk)) {
+        copy = { ...copy, clk: true };
+        if (!explicitTargets.has(`${k}.clk`)) modNets.push(`${effClk} -> ${k}.clk`);
+      }
+      scopedBlocks[k] = copy;
+    }
+
+    const inner = flattenScope(scopedBlocks, modNets, true, null, ins, outs);
     const groups = mergeAuthoredGroups(M.groups, inner.blocks, inner.groups);
     const childMembers = new Set();
     for (const d of Object.values(groups)) for (const m of d.members) childMembers.add(m);
     const topMembers = [...Object.keys(inner.blocks), ...Object.keys(groups)].filter((m) => !childMembers.has(m));
-    const ins = new Set(isObj(M.inputs) ? Object.keys(M.inputs) : []);
-    const outs = new Set(isObj(M.outputs) ? Object.keys(M.outputs) : []);
     const { fan, drv, internal } = indexInnerNets(inner.nets, ins, outs);
     const cached = { M, blocks: inner.blocks, groups, topMembers, ins, outs, fan, drv, internal };
     flatCache.set(mn, cached);
     return cached;
   };
 
-  const flattenScope = (blocks0, nets0, quiet, budget) => {
+  const flattenScope = (blocks0, nets0, quiet, budget, parentInputs, parentOutputs) => {
     const blocks = Object.create(null);
     const groups = Object.create(null);
     const extra = [];
@@ -541,8 +860,12 @@ export function expandModules(root, report, { defaults = {}, skip } = {}) {
       if (!touchedSlots.length) continue;
 
       const portAt = (e) => (e.ref.startsWith(`${u}.`) ? e.ref.slice(u.length + 1) : null);
-      const outerDrv = collectOuterDrivers(touchedSlots, slots, portAt);
-      const ctx = { u, mn, M: mod.M, ins: mod.ins, outs: mod.outs, fan: mod.fan, drv: mod.drv, outerDrv, portAt, quiet, report };
+      const { outerDrv, badTargets } = collectOuterDrivers(touchedSlots, slots, portAt, mod.ins, quiet, report);
+      const ctx = {
+        u, mn, ins: mod.ins, outs: mod.outs, fan: mod.fan, drv: mod.drv,
+        outerDrv, badTargets, portAt, parentInputs, parentOutputs, quiet, report,
+        cycleReported: new Set(),
+      };
 
       let hitNetLimit = false;
       for (const slotIdx of touchedSlots) {
@@ -584,7 +907,9 @@ export function expandModules(root, report, { defaults = {}, skip } = {}) {
     nets: (root.nets ?? []).length,
     groups: isObj(root.groups) ? Object.keys(root.groups).length : 0,
   };
-  const res = flattenScope(root.blocks, root.nets ?? [], false, initialBudget);
+  const rootInputs = ioWidthMap(root.inputs);
+  const rootOutputs = ioWidthMap(root.outputs);
+  const res = flattenScope(root.blocks, root.nets ?? [], false, initialBudget, rootInputs, rootOutputs);
   let groups = root.groups;
   if (Object.keys(res.groups).length && (groups === undefined || isObj(groups))) {
     groups = copyIntoNullProto(root.groups);
