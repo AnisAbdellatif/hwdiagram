@@ -72,7 +72,7 @@ test('config defaults merge under the spec (spec wins); --config and --theme on 
 
   const files = { 's.yaml': 'blocks:\n  a: {type: svc}\n', 'rtldraw.config.yaml': 'types:\n  svc: {shape: hexagon}\ntheme: dark\n', 'c.yaml': 'types:\n  svc: {}\n', 'bad.yaml': 'colour: 1\n' };
   const o = { out: '', err: '' };
-  const deps = { stdout: { write: (s) => (o.out += s) }, stderr: { write: (s) => (o.err += s) }, readFile: (p) => { if (p in files) return files[p]; throw new Error('ENOENT'); } };
+  const deps = { stdout: { write: (s) => (o.out += s) }, stderr: { write: (s) => (o.err += s) }, readFile: (p) => { if (p in files) return files[p]; throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); } };
   assert.equal(await run(['render', 's.yaml', '-o', '-'], deps), 0);
   assert.match(o.out, /<path d="M[^"]+H[^"]+L[^"]+Z"/);   // hexagon from the cwd config
   assert.match(o.out, new RegExp(`fill="${THEMES.dark.bg}"`));

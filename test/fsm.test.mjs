@@ -241,7 +241,7 @@ test('examples/fsm.yaml parses clean, renders well-formed SVG, and passes CLI va
       deps: {
         stdout: { write: (s) => (o.out += s) },
         stderr: { write: (s) => (o.err += s) },
-        readFile: (p) => files[p] ?? (() => { throw new Error('ENOENT'); })(),
+        readFile: (p) => files[p] ?? (() => { throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); })(),
         writeFile() {},
         spawn: () => ({ status: 0 }),
       },

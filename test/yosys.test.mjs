@@ -53,7 +53,7 @@ function harness(files) {
   return {
     o, w, deps: {
       stdout: { write: (s) => (o.out += s) }, stderr: { write: (s) => (o.err += s) },
-      readFile: (p) => { if (p in files) return files[p]; throw new Error('ENOENT: ' + p); },
+      readFile: (p) => { if (p in files) return files[p]; throw Object.assign(new Error('ENOENT: ' + p), { code: 'ENOENT' }); },
       writeFile: (p, d) => { w[p] = d; },
     },
   };

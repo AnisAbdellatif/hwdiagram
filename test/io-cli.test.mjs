@@ -249,3 +249,25 @@ test('strict errors are batched instead of one write per diagnostic', async () =
   assert.equal(chunks.join('').match(/unused-io/g).length, 500);
   assert.ok(chunks.length > 1 && chunks.length < 10);
 });
+
+test('validate --fix keeps its fixes on disk even when another error remains', async (t) => {
+  const p = workspace(t);
+  writeFileSync(p('s.yaml'), 'inputs: {a: 1}\noutputs: {q: 1}\nblocks: {r: {typ: reg}}\nnets: ["a -> r.d", "r.q -> zz"]\n');
+  const r = await cli(['validate', p('s.yaml'), '--fix', '--json']);
+  assert.equal(r.exit, 1);
+  assert.equal(r.json().fixed, true);
+  assert.match(readFileSync(p('s.yaml'), 'utf8'), /type: reg/);
+});
+
+test('import writes a $schema header only inside the package', async (t) => {
+  const os = await import('node:os');
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'rtldraw-io-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(path.join(dir, 'n.json'), netlist());
+  assert.equal((await cli(['import', path.join(dir, 'n.json'), '-o', path.join(dir, 'x.yaml')])).exit, 0);
+  assert.doesNotMatch(readFileSync(path.join(dir, 'x.yaml'), 'utf8'), /\$schema/);
+  const p = workspace(t);
+  writeFileSync(p('n.json'), netlist());
+  await cli(['import', p('n.json'), '-o', p('x.yaml')]);
+  assert.match(readFileSync(p('x.yaml'), 'utf8'), /^# yaml-language-server: \$schema=\.\.\/schema\/rtldraw\.schema\.json\n/);
+});

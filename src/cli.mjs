@@ -227,9 +227,7 @@ export async function run(argv, deps = {}) {
     const file = explicit ?? DEFAULT_CONFIG;
     try { return readFile(file); }
     catch (e) {
-      // Some injected readers use a bare ENOENT message without a system code.
-      const missing = e.code === 'ENOENT' || (deps.readFile && !e.code && /^ENOENT(:|$)/.test(e.message));
-      if (!explicit && missing) return '';
+      if (!explicit && e.code === 'ENOENT') return '';
       throw new CliError(2, 'io-error', `cannot read config ${file}: ${e.message}`, { file });
     }
   }
@@ -272,11 +270,14 @@ export async function run(argv, deps = {}) {
     const { spec, warnings } = res;
     let text;
     if (dest || !v.json) {
-      const schemaPath = fileURLToPath(new URL('../schema/rtldraw.schema.json', import.meta.url));
-      const relative = path.relative(dest ? path.dirname(dest) : '.', schemaPath).split(path.sep).join('/');
+      // the $schema header only when the output lives inside this package (a path that survives a commit or move)
+      // shortcut: no header for specs outside the package, until the schema has a published URL
+      const pkg = fileURLToPath(new URL('..', import.meta.url)), base = path.resolve(dest ? path.dirname(dest) : '.');
+      const inside = !path.relative(pkg, base).startsWith('..') && !path.isAbsolute(path.relative(pkg, base));
+      const relative = path.relative(base, path.join(pkg, 'schema', 'rtldraw.schema.json')).split(path.sep).join('/');
       const formatted = formatSpec(YAML.stringify(spec));
       if (!formatted.ok) throw new CliError(1, 'import-failed', formatted.errors[0].message);
-      text = `# yaml-language-server: $schema=${relative}\n` + formatted.text;
+      text = (inside ? `# yaml-language-server: $schema=${relative}\n` : '') + formatted.text;
     }
     const { errors } = parse(text ?? spec);
     if (dest && !errors.length) writeFile(dest, text);
@@ -322,7 +323,7 @@ export async function run(argv, deps = {}) {
         else if (cmd === 'validate') {
           r = validateWithFix(text, { ...opts, fix: v.fix });
           if (file !== '-') {
-            if (r.ok && r.fixed) replaceSpec(file, r.text);
+            if (r.fixed) replaceSpec(file, r.text);   // fixes are kept even when other errors remain
             delete r.text;
           }
         } else r = await draw(text, opts, v, plans[i]);

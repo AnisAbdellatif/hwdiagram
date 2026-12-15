@@ -1,6 +1,7 @@
 // Programmatic API: validate / render / inspect over a spec (YAML text or object).
 import { parse } from './spec.mjs';
 import { formatSpec } from './format.mjs';
+import { validScale } from './measure.mjs';
 export { formatSpec, formatSpec as format };
 
 let layoutModule, drawing;
@@ -11,6 +12,10 @@ export async function layout(model) {
 
 /** Lay out and draw a parsed model. Keep engine failures separate from I/O errors. */
 export async function renderModel(model, opts = {}) {
+  // a bad caller option is not a layout failure of the spec
+  if (opts.scale !== undefined && !validScale(opts.scale)) {
+    return { svg: null, metrics: null, errors: [{ code: 'bad-option', severity: 'error', message: `scale must be a finite number > 0 and <= 20 (got ${String(opts.scale)})`, path: 'opts.scale', line: null, col: null }] };
+  }
   try {
     const g = await layout(model), info = {};
     const [{ renderSvg }, { computeMetrics }] = await (drawing ??= Promise.all([import('./render.mjs'), import('./metrics.mjs')]));

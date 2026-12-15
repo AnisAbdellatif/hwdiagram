@@ -28,6 +28,7 @@ test('opts.scale sets width/height; default stays 1.6; invalid scale returns a d
     assert.ok(Math.abs(attr(s.svg, 'width') - w * 2) < 0.2 && Math.abs(attr(s.svg, 'height') - h * 2) < 0.2);
     assert.ok(Math.abs(attr(d.svg, 'width') - vb(d.svg)[0] * 1.6) < 0.2);
     for (const bad of [0, -1, NaN, 21, '2']) assert.match((await render(spec, { scale: bad })).errors[0].message, /scale must be/);
+    assert.equal((await render(spec, { scale: 0 })).errors[0].code, 'bad-option');
   }
 });
 
