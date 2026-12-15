@@ -33,39 +33,33 @@ export function renderSvg(g, model, info = {}, opts = {}) {
   const nodeBoxes = g.children.map((n) => ({ x0: n.x - 2, y0: n.y - 2, x1: n.x + n.width + 2, y1: n.y + n.height + 2 }));
   const allSegs = [], seenSeg = new Set(), arrowBoxes = [];
   const overlaps = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
-  // uniform-grid index: query() returns overlapping-cell items once, in insertion order (keeps score summation order)
+  // uniform-grid index: query() returns overlapping-cell items once, in insertion order (keeps score summation order).
+  // A box spanning more than MAX_CELLS cells (a huge multi-line label) is kept in a list every query checks, and such a
+  // query scans all items, so work stays linear in the box count instead of growing with the box area.
+  const MAX_CELLS = 256;
   const grid = (cell = 64) => {
-    const cells = new Map(), items = [], rng = (b) => [Math.floor(b.x0 / cell), Math.floor(b.x1 / cell), Math.floor(b.y0 / cell), Math.floor(b.y1 / cell)];
+    const cells = new Map(), items = [], big = [], rng = (b) => [Math.floor(b.x0 / cell), Math.floor(b.x1 / cell), Math.floor(b.y0 / cell), Math.floor(b.y1 / cell)];
+    const huge = ([a, c, d, e]) => (c - a + 1) * (e - d + 1) > MAX_CELLS;
     return {
       add(b) {
-        const i = items.push(b) - 1, [a, c, d, e] = rng(b);
+        const i = items.push(b) - 1, r = rng(b), [a, c, d, e] = r;
+        if (huge(r)) { big.push(i); return; }
         for (let x = a; x <= c; x++) for (let y = d; y <= e; y++) { const k = x + ',' + y; (cells.get(k) ?? cells.set(k, []).get(k)).push(i); }
       },
       query(b) {
-        const [a, c, d, e] = rng(b), ids = new Set();
+        const r = rng(b), [a, c, d, e] = r;
+        if (huge(r)) return items;
+        const ids = new Set(big);
         for (let x = a; x <= c; x++) for (let y = d; y <= e; y++) for (const i of cells.get(x + ',' + y) ?? []) ids.add(i);
         return [...ids].sort((p, q) => p - q).map((i) => items[i]);
       },
     };
   };
-  let slices = '';
-  const sliceBoxes = [];
-  const slice = (x, y, str, a, dy = -1) => {
-    const w = measure(str, f.mux), l = a === 'end' ? x - w : x, step = dy * (f.mux * 1.3 + 1);
-    let box = { x0: l, x1: l + w, y0: y - f.mux, y1: y + f.mux * 0.3, str };
-    // slices of one bus endpoint share an anchor: stack their labels away from the wire instead of overprinting;
-    // the same slice going to several sinks keeps one label
-    for (let i = 0, hit; i < 64 && (hit = sliceBoxes.find((o) => overlaps(o, box))); i++) {
-      if (hit.str === str) return;
-      y += step; box = { ...box, y0: box.y0 + step, y1: box.y1 + step };
-    }
-    sliceBoxes.push(box); info.labels.push(box); slices += text(x, y, str, { a, sz: f.mux, halo: true });
-  };
   const wires = [], hops = opts.hops ?? model.layout?.hops;   // every wire segment with its style, for hops
   for (const e of g.edges) {
     const bus = e.net.width > 1, segs = [], muted = !!e.net.role, st = e.net.style;
     const stKey = st ? `${st.color ?? ''}|${st.dashed ? 1 : 0}|${st.thick ? 1 : 0}|${st.bidir ? 1 : 0}` : '';
-    let d = '', last = null, branch = null;   // branch: first segment not shared with an earlier edge (where a slice label goes)
+    let d = '', last = null;
     for (const s of e.sections ?? []) {
       const pts = [s.startPoint, ...(s.bendPoints ?? []), s.endPoint];
       for (const p of pts) ext(p.x, p.y);
@@ -77,7 +71,6 @@ export function renderSvg(g, model, info = {}, opts = {}) {
           seenSeg.add(segKey);
           allSegs.push({ x0: Math.min(a.x, b.x) - 3, y0: Math.min(a.y, b.y) - 3, x1: Math.max(a.x, b.x) + 3, y1: Math.max(a.y, b.y) + 3, key: segKey });
         }
-        if (!branch && !drawn.has(k)) branch = [a, b];
         if (drawn.has(k) && i + 2 < pts.length && !(st?.bidir && i === 0)) continue;   // keep the last segment so the arrowhead is drawn
         drawn.add(k);
         if (last !== pk(a)) d += S`M${a.x} ${a.y}`;
@@ -93,20 +86,72 @@ export function renderSvg(g, model, info = {}, opts = {}) {
     const nn = `${e.net.from}${e.net.fromSlice ?? ''} -> ${e.net.to}${e.net.toSlice ?? ''}`;
     if (d) body += `<path d="${d}" fill="none" ${style}${mStart} marker-end="url(#${marker(col)})" id="${idOf('net', e.id)}" class="rtldraw-net" data-name="${esc(nn)}"><title>${esc(nn)}</title></path>`;
     for (const j of e.junctionPoints ?? []) if (!dots.has(pk(j))) { dots.add(pk(j)); body += S`<circle cx="${j.x}" cy="${j.y}" r="3.2" fill="${col}"/>`; }
-    if (e.net.fromSlice && branch) {
-      const [a, b] = branch, hz = Math.abs(a.y - b.y) < 0.5;
-      slice(hz ? a.x + 4 : a.x + 5, hz ? a.y - 5 : a.y + (b.y > a.y ? f.mux + 4 : -6), e.net.fromSlice, 'start', !hz && b.y > a.y ? 1 : -1);
-    }
     const end = e.sections?.at(-1)?.endPoint;
     if (end) arrowBoxes.push({ x0: end.x - 10, y0: end.y - 7, x1: end.x + 10, y1: end.y + 7 });
     if (st?.bidir) {
       const start = e.sections?.[0]?.startPoint;
       if (start) arrowBoxes.push({ x0: start.x - 10, y0: start.y - 7, x1: start.x + 10, y1: start.y + 7 });
     }
-    if (e.net.toSlice && end) slice(end.x - 10, end.y - 5, e.net.toSlice, 'end');
     if (bus || e.net.label) {
       const key = `${e.net.from}${e.net.fromSlice ?? ''}|${e.net.width}|${e.net.label ?? ''}`;
       (groups.get(key) ?? groups.set(key, { net: e.net, segs: [] }).get(key)).segs.push(...segs);
+    }
+  }
+
+  // slice labels: one per bus endpoint, slice and end (source/sink), at the net's tap, where it leaves the wires it
+  // shares with the endpoint's other slices. A label that still collides moves away from its tap and keeps a leader to it.
+  // shortcut: taps compare every slice pair of an endpoint and the collision search scans all slice labels, fine for
+  // hand-sized buses; index them if 1000-slice buses show up
+  const poly = (e) => (e.sections ?? []).flatMap((sc, i) => [...(i ? [] : [sc.startPoint]), ...(sc.bendPoints ?? []), sc.endPoint]);
+  const ends = new Map();   // 'from|a' / 'to|r.d' -> [{ e, p (polyline from that endpoint), sl }]
+  for (const e of g.edges) {
+    const p = poly(e);
+    if (p.length < 2) continue;
+    for (const [role, at, sl, pp] of [['from', e.net.from, e.net.fromSlice, p], ['to', e.net.to, e.net.toSlice, [...p].reverse()]]) {
+      const k = `${role}|${at}`;
+      (ends.get(k) ?? ends.set(k, []).get(k)).push({ e, p: pp, sl, role });
+    }
+  }
+  const len1 = (a, b) => Math.abs(b.x - a.x) + Math.abs(b.y - a.y);
+  const dirOf = (a, b) => `${Math.sign(Math.round(b.x - a.x))},${Math.sign(Math.round(b.y - a.y))}`;
+  // how far q runs along p from their shared start: { i (p's last vertex passed), pt, d (distance along p) }
+  const along = (p, q) => {
+    let i = 0, j = 0, pt = p[0], d = 0;
+    if (pk(p[0]) !== pk(q[0])) return { i, pt, d };
+    while (i + 1 < p.length && j + 1 < q.length) {
+      const lp = len1(pt, p[i + 1]), lq = len1(pt, q[j + 1]);
+      if (lp < 0.5) { i++; continue; }
+      if (lq < 0.5) { j++; continue; }
+      if (dirOf(pt, p[i + 1]) !== dirOf(pt, q[j + 1])) break;
+      const step = Math.min(lp, lq), to = lp <= lq ? p[i + 1] : q[j + 1];
+      if (lp <= lq + 0.5) i++;
+      if (lq <= lp + 0.5) j++;
+      pt = to; d += step;
+    }
+    return { i, pt, d };
+  };
+  const sliceBoxes = [], done = new Set();
+  let slices = '';
+  for (const list of ends.values()) {
+    for (const { e, p, sl, role } of list) {
+      if (!sl || done.has(`${role}|${role === 'from' ? e.net.from : e.net.to}|${sl}`)) continue;
+      done.add(`${role}|${role === 'from' ? e.net.from : e.net.to}|${sl}`);
+      let tap = { i: 0, pt: p[0], d: 0 };
+      for (const o of list) if (o.sl !== sl) { const t = along(p, o.p); if (t.d > tap.d) tap = t; }
+      const { pt } = tap, nx = p[Math.min(tap.i + 1, p.length - 1)], hz = Math.abs(nx.y - pt.y) < 0.5;
+      const sx = Math.sign(nx.x - pt.x) || 1, down = nx.y > pt.y, off = role === 'to' && !tap.d ? 10 : 4;   // clear the arrowhead
+      // a vertical branch is labelled beside it, clear of the junction and on the side the shared trunk doesn't come from
+      const from = tap.i > 0 && pk(p[tap.i]) === pk(pt) ? p[tap.i - 1] : p[tap.i], left = !hz && from.x > pt.x + 0.5;
+      const a = (hz && sx < 0) || left ? 'end' : 'start', w = measure(sl, f.mux);
+      const x = hz ? pt.x + sx * off : pt.x + (left ? -5 : 5);
+      const dist = Math.max(off + f.mux * 0.65, Math.min(len1(pt, nx) / 2, 2 * f.mux + 8));
+      let y = hz ? pt.y - 5 : pt.y + (down ? dist : -dist) + f.mux * 0.35;
+      const l = a === 'end' ? x - w : x, step = (!hz && down ? 1 : -1) * (f.mux * 1.3 + 1), y0 = y;
+      let box = { x0: l, x1: l + w, y0: y - f.mux, y1: y + f.mux * 0.3 };
+      // moves one way only, so it always ends on a free spot
+      while (sliceBoxes.some((o) => overlaps(o, box)) || nodeBoxes.some((o) => overlaps(o, box))) { y += step; box = { ...box, y0: box.y0 + step, y1: box.y1 + step }; }
+      if (y !== y0) slices += line(pt.x, pt.y, a === 'end' ? box.x1 + 1 : box.x0 - 1, (box.y0 + box.y1) / 2, 0.6);
+      sliceBoxes.push(box); info.labels.push(box); slices += text(x, y, sl, { a, sz: f.mux, halo: true });
     }
   }
 
@@ -132,10 +177,12 @@ export function renderSvg(g, model, info = {}, opts = {}) {
   // cells grow with the drawing so huge blocks (size: [1e6, 1e6]) don't index millions of cells
   const cell = Math.max(64, (bb.x1 - bb.x0) / 256, (bb.y1 - bb.y0) / 256);
   const nodeGrid = grid(cell), arrowGrid = grid(cell), segGrid = grid(cell), labelGrid = grid(cell);
-  for (const b of nodeBoxes) nodeGrid.add(b);
-  for (const b of arrowBoxes) arrowGrid.add(b);
-  for (const b of allSegs) segGrid.add(b);
-  for (const b of info.labels) labelGrid.add(b);
+  if (groups.size) {
+    for (const b of nodeBoxes) nodeGrid.add(b);
+    for (const b of arrowBoxes) arrowGrid.add(b);
+    for (const b of allSegs) segGrid.add(b);
+    for (const b of info.labels) labelGrid.add(b);
+  }
   let slashes = '', labels = '';
   for (const { net, segs } of groups.values()) {
     if (!segs.length) { info.dropped++; continue; }

@@ -303,3 +303,79 @@ test('I/O label is drawn and sizes the node; I/O side picks the diagram side (C-
   const e = g2.edges.find((x) => x.net.from === 's_tready'), pts = e.sections.flatMap((sc) => [sc.startPoint, sc.endPoint]);
   assert.ok(Math.abs(pts[0].x - (io.x + io.ports[0].x)) < 1, 'wire still starts at the input (drawn source -> sink)');
 });
+
+const fail = (r) => r.errors.filter((e) => e.severity !== 'warning');
+const pt = (p) => `${Math.round(p.x)},${Math.round(p.y)}`;
+
+test('ELK: a pinned group with connected members lays out, in both modes and at both extremes (CI-4 review #2)', async () => {
+  for (const l of ['first', 'last']) {
+    const r = await render(`inputs: {x: 1}\nblocks: {a: {type: reg}, b: {type: reg}, z: {type: reg}}\ngroups: {g: {members: [a, b], layer: ${l}}}\nnets: [x -> a.d, a.q -> b.d, b.q -> z.d]\n`);
+    assert.deepEqual(fail(r), []);
+    const { x } = await laid(`blocks: {a: {type: reg}, b: {type: reg}, z: {type: reg}}\ngroups: {g: {members: [a, b], layer: ${l}}}\nnets: [a.q -> b.d, b.q -> z.d]\n`);
+    assert.ok(l === 'first' ? Math.max(x.a, x.b) < x.z : Math.min(x.a, x.b) > x.z, `${l} ${JSON.stringify(x)}`);
+    const { x: s } = await laid(`states: {a: {}, b: {}, z: {}}\ngroups: {g: {members: [a, b], layer: ${l}}}\ntransitions: [a -> b, b -> z]\nlayout: {engine: elk}\n`);
+    assert.ok(l === 'first' ? Math.max(s.a, s.b) < s.z : Math.min(s.a, s.b) > s.z, `fsm ${l} ${JSON.stringify(s)}`);
+  }
+});
+
+test('ELK: mixed first/last members and an external predecessor keep the first member first (C-64 review #5)', async () => {
+  const { x } = await laid('blocks: {a: {type: reg, layer: first}, b: {type: reg}, c: {type: reg, layer: last}, d: {type: reg}}\ngroups: {g: {members: [a, b, c]}}\nnets: [d.q -> a.d, a.q -> b.d, b.q -> c.d]\n');
+  assert.ok(x.a < Math.min(x.b, x.c, x.d) && x.b < x.c, JSON.stringify(x));
+  const { x: s } = await laid('states: {a: {layer: first}, b: {}, c: {layer: last}, d: {}}\ngroups: {g: {members: [a, b, c]}}\ntransitions: [d -> a, a -> b, b -> c]\nlayout: {engine: elk}\n');
+  assert.ok(s.a < Math.min(s.b, s.c, s.d) && s.b < s.c, JSON.stringify(s));
+});
+
+test('ELK: integer stages inside a group hold against descending and ascending edges (CI-4 review #6)', async () => {
+  for (const [a, c] of [[2, 0], [0, 2]]) {
+    const { x } = await laid(`states: {a: {layer: ${a}}, b: {layer: 1}, c: {layer: ${c}}}\ngroups: {g: {members: [a, b, c]}}\ntransitions: [a -> b, b -> c]\nlayout: {engine: elk}\n`);
+    assert.ok(a > c ? x.c < x.b && x.b < x.a : x.a < x.b && x.b < x.c, `${a},${c} ${JSON.stringify(x)}`);
+    const { g, x: r } = await laid(`blocks: {a: {type: reg, layer: ${a}}, b: {type: reg, layer: 1}, c: {type: reg, layer: ${c}}}\ngroups: {g: {members: [a, b, c]}}\nnets: [a.q -> b.d, b.q -> c.d]\n`);
+    assert.ok(a > c ? r.c < r.a : r.a < r.c, `regs ${a},${c} ${JSON.stringify(r)}`);
+    // reversed for ELK, drawn source -> sink again
+    const e = g.edges.find((e) => e.net.from === 'a.q');
+    assert.deepEqual([e.sources, e.targets], [['a.q'], ['b.d']]);
+  }
+});
+
+test('ELK: same-side I/O pass-through renders as one wire (CI-11 review #3)', async () => {
+  for (const spec of ['inputs: {i: {width: 1, side: E}}\noutputs: {o: 1}\nnets: [i -> o]\n', 'inputs: {i: 1}\noutputs: {o: {width: 1, side: W}}\nnets: [i -> o]\n',
+    'inputs: {i: {width: 1, side: E}, j: 1}\noutputs: {o: 1, q: 1, p: {width: 1, side: W}}\nblocks: {r: {type: reg, layer: first}}\nnets: [i -> o, j -> p, j -> r.d, r.q -> q]\n']) {
+    const r = await render(spec);
+    assert.deepEqual(fail(r), [], spec);
+    const { g } = await laid(spec);
+    assert.ok(!g.children.some((c) => !c.io && !c.block), 'turn point is not a node');
+    const io = Object.fromEntries(g.children.map((c) => [c.id, c]));
+    for (const e of g.edges) {
+      assert.equal(e.sections.length, 1);
+      const [s] = e.sections, port = (n) => io[n] && { x: io[n].x + io[n].ports[0].x, y: io[n].y + io[n].ports[0].y };
+      if (io[e.net.from]) assert.equal(pt(s.startPoint), pt(port(e.net.from)), 'starts at the source');
+      if (io[e.net.to]) assert.equal(pt(s.endPoint), pt(port(e.net.to)), 'ends at the sink');
+      assert.deepEqual(e.junctionPoints?.filter((j) => (s.bendPoints ?? []).slice(1).some((b) => pt(b) === pt(j))) ?? [], [], 'no junction at the turn');
+    }
+  }
+});
+
+test('ELK: a cross-flow I/O side moves the wire to that face (CI-11 review #8)', async () => {
+  for (const [dir, side, face] of [['right', 'N', 'y1'], ['right', 'S', 'y0'], ['down', 'W', 'x1'], ['down', 'E', 'x0']]) {
+    const { g } = await laid(`inputs: {i: {width: 1, side: ${side}, label: Input label}}\noutputs: {o: 1}\nblocks: {r: {type: reg}}\nnets: [i -> r.d, r.q -> o]\nlayout: {direction: ${dir}}\n`);
+    const i = g.children.find((c) => c.id === 'i'), s = g.edges.find((e) => e.net.from === 'i').sections[0].startPoint;
+    const want = { x0: i.x, x1: i.x + i.width, y0: i.y, y1: i.y + i.height }[face];
+    assert.ok(Math.abs((face[0] === 'x' ? s.x : s.y) - want) < 1, `${dir}/${side}: wire leaves the ${face} face ${pt(s)} ${JSON.stringify(i)}`);
+  }
+});
+
+test('ELK: flipped edges keep source/target and section metadata (CI-11 review #15)', async () => {
+  const { g } = await laid('inputs: {i: {width: 1, side: E}}\noutputs: {o: 1}\nblocks: {r: {type: reg}}\nnets: [i -> r.d, r.q -> o]\n');
+  const e = g.edges.find((e) => e.net.from === 'i'), [s] = e.sections;
+  assert.deepEqual([e.sources, e.targets, s.incomingShape, s.outgoingShape], [['i:io'], ['r.d'], 'i:io', 'r.d']);
+  const i = g.children.find((c) => c.id === 'i');
+  assert.ok(Math.abs(s.startPoint.x - (i.x + i.ports[0].x)) < 1);
+});
+
+test('ELK: a layer constraint ELK still rejects is dropped instead of failing the layout', async () => {
+  const { elkLayout } = await import('../src/layout.mjs');
+  const n = (id) => ({ id, width: 20, height: 20, layoutOptions: { 'elk.layered.layering.layerConstraint': 'FIRST' } });
+  const byId = new Map([['a', n('a')], ['b', n('b')]]);
+  const out = await elkLayout({ id: 'root', layoutOptions: { 'elk.algorithm': 'layered' }, children: [...byId.values()], edges: [{ id: 'e', sources: ['a'], targets: ['b'] }] }, byId);
+  assert.ok(out.children.length === 2 && [...byId.values()].some((v) => !v.layoutOptions['elk.layered.layering.layerConstraint']));
+});

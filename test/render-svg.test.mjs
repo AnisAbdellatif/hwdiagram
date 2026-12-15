@@ -42,6 +42,17 @@ test('ids: per-diagram default prefix, opts.idPrefix, unique ids, no unused FSM 
   assert.match((await render(DP, { idPrefix: '' })).svg, /<title id="rtldraw-title">/);
 });
 
+test('ids: wide default digest and injective idPrefix encoding (C-62 review #11)', async () => {
+  const pre = async (spec, o) => /aria-labelledby="([^"]+)rtldraw-title"/.exec((await render(spec, o)).svg)[1];
+  const io = 'inputs: {i: 1}\noutputs: {o: 1}\nnets: [i -> o]\n';
+  // these two collided under the old 32-bit FNV digest
+  assert.notEqual(await pre(io + 'theme: {stroke: "#0003f8"}\n'), await pre(io + 'theme: {stroke: "#00a7a1"}\n'));
+  assert.match(await pre(io), /^r[0-9a-z]{21}-$/);
+  const ps = await Promise.all(['page 1-', 'page/1-', 'page_1-'].map((p) => pre(io, { idPrefix: p })));
+  assert.equal(new Set(ps).size, 3, ps.join(' '));
+  for (const p of ps) assert.match(p, /^[A-Za-z0-9._-]+$/);
+});
+
 test('per-element id/class/data-name and <title> tooltips', async () => {
   const { svg } = await render('inputs: {"a_b": 8}\noutputs: {y: 8}\nblocks: {r1: {type: reg}}\ngroups: {g: {label: Stage, members: [r1]}}\nnets: [a_b -> r1.d, r1.q -> y]\n', { idPrefix: 'p-' });
   assert.match(svg, /<g id="p-block-r1" class="rtldraw-block" data-name="r1" data-type="reg"><title>r1<\/title>/);
@@ -75,6 +86,16 @@ test('huge blocks render quickly: the label grid scales its cells with the drawi
   assert.ok(performance.now() - t0 < 3000, `${performance.now() - t0} ms`);
 });
 
+test('a huge multi-line net label costs bounded grid work (C-10 review #1)', async () => {
+  const { parse } = await import('../src/spec.mjs'), { layout } = await import('../src/layout.mjs'), { renderSvg } = await import('../src/render.mjs');
+  const { model } = parse('inputs: {a: 1}\noutputs: {b: 1}\nnets: ["a -> b: ' + 'W'.repeat(3000) + '\\nx'.repeat(3000) + '"]\n');
+  const g = await layout(model), get = Map.prototype.get;
+  let calls = 0;
+  Map.prototype.get = function (k) { calls++; return get.call(this, k); };
+  try { renderSvg(g, model, {}); } finally { Map.prototype.get = get; }
+  assert.ok(calls < 10000, `${calls} Map.get calls`);   // was ~11M
+});
+
 test('several slice labels on one bus endpoint are stacked, a repeated slice is labelled once (C-63)', async () => {
   for (const spec of [
     'inputs: {a: 4, b: 4, c: 4}\noutputs: {y: 12}\nnets: ["a -> y[3:0]", "b -> y[7:4]", "c -> y[11:8]"]\n',
@@ -88,13 +109,61 @@ test('several slice labels on one bus endpoint are stacked, a repeated slice is 
   assert.equal(svg.split('>[1]<').length - 1, 1);
 });
 
-test('measure: per-glyph ASCII widths, average for other glyphs, double for wide ones (CI-29)', async () => {
+const sliceTexts = (svg, str) => [...svg.matchAll(/<text x="([\d.-]+)" y="([\d.-]+)"[^>]*>(\[[^<]*\])<\/text>/g)].filter((m) => !str || m[3] === str).map((m) => ({ x: +m[1], y: +m[2], s: m[3] }));
+const netPts = (svg, name) => {
+  const d = new RegExp(`<path d="([^"]*)"[^>]*data-name="${name.replace(/[[\]]/g, '\\$&').replace('->', '-&gt;')}"`).exec(svg)[1];
+  return [...d.matchAll(/[ML]([\d.-]+) ([\d.-]+)/g)].map((m) => ({ x: +m[1], y: +m[2] }));
+};
+const segDist = (p, pts) => Math.min(...pts.slice(1).map((b, i) => {
+  const a = pts[i], t = Math.max(0, Math.min(1, ((p.x - a.x) * (b.x - a.x) + (p.y - a.y) * (b.y - a.y)) / ((b.x - a.x) ** 2 + (b.y - a.y) ** 2 || 1)));
+  return Math.hypot(p.x - a.x - t * (b.x - a.x), p.y - a.y - t * (b.y - a.y));
+}));
+
+test('slice labels: one per endpoint, slice and end; same slice string on different endpoints both shown (C-63 review #9)', async () => {
+  const r = await render('theme: {fontSize: 25}\ninputs: {a: 1, b: 1}\nblocks: {r: {type: box, ports: {W: [a:2, b:2]}}}\nnets: ["a -> r.a[0]", "b -> r.b[0]"]\n');
+  assert.deepEqual(r.errors, []);
+  assert.equal(sliceTexts(r.svg, '[0]').length, 2);
+  assert.equal(r.metrics.labelCollisions, 0);
+});
+
+test('slice labels sit at their net\'s tap and never overprint, however many share an endpoint (C-63, CI-27 review #10)', async () => {
+  const r = await render('inputs: {y: 12}\noutputs: {a: 4, b: 4, c: 4}\nnets: ["y[3:0] -> a", "y[7:4] -> b", "y[11:8] -> c"]\n');
+  for (const [s, to] of [['[3:0]', 'a'], ['[7:4]', 'b'], ['[11:8]', 'c']]) {
+    const [t] = sliceTexts(r.svg, s), mid = { x: t.x + 12, y: t.y - 4 };
+    const own = segDist(mid, netPts(r.svg, `y${s} -> ${to}`));
+    for (const o of ['a', 'b', 'c'].filter((o) => o !== to)) {
+      // the label is nearer its own wire than the other branches (the shared trunk is common to all)
+      assert.ok(own <= segDist(mid, netPts(r.svg, `y${['[3:0]', '[7:4]', '[11:8]'][['a', 'b', 'c'].indexOf(o)]} -> ${o}`)) + 0.5, `${s} at ${JSON.stringify(t)}`);
+    }
+  }
+  const n = 66, many = await render(`inputs: {${[...Array(n)].map((_, k) => `i${k}: 1`).join(', ')}}\noutputs: {q: ${n}}\nblocks: {r: {type: reg, ports: {W: ["d:${n}"], E: ["q:${n}"]}}}\nnets: [${[...Array(n)].map((_, k) => `"i${k} -> r.d[${k}]"`).join(', ')}, r.q -> q]\n`);
+  assert.deepEqual(many.errors, []);
+  const ts = sliceTexts(many.svg);
+  assert.equal(ts.length, n);
+  assert.equal(new Set(ts.map((t) => `${t.x},${t.y}`)).size, n, 'no two slice labels at one spot');
+  assert.equal(many.metrics.labelCollisions, 0);
+});
+
+test('measure: per-glyph ASCII widths, conservative widths for other glyphs, wide ones wider (CI-29)', async () => {
   const { measure } = await import('../src/measure.mjs');
   assert.ok(measure('WWWWWW', 10) > 3 * measure('iiiiii', 10));
   assert.ok(measure('MAX_DATA', 10) > measure('max_data', 10));
-  assert.equal(measure('é', 10), 5.8);
+  assert.equal(measure('é', 10), 7.5);
+  assert.equal(measure('Ж', 10), 9.5);
+  assert.equal(measure('e\u0301', 10), measure('e', 10), 'combining marks add no width');
   assert.equal(measure('漢', 10), 11.6);
   assert.equal(measure('ab\nW', 10), measure('W', 10) > measure('ab', 10) ? measure('W', 10) : measure('ab', 10));
+});
+
+test('non-ASCII I/O labels are not clipped (CI-29 review #12)', async () => {
+  for (const l of ['Ж'.repeat(18), 'Ω'.repeat(18), 'ж'.repeat(18)]) {
+    const r = await render(`inputs: {i: {width: 1, label: "${l}"}}\noutputs: {o: 1}\nnets: [i -> o]\n`);
+    assert.deepEqual(r.errors, []);
+    const vb = /viewBox="([\d.-]+) /.exec(r.svg)[1], t = /<text x="([\d.-]+)"[^>]*text-anchor="end"[^>]*>([^<]*)<\/text>/.exec(r.svg);
+    // real Liberation Sans advance widths (em): Ж 0.923, Ω 0.748, ж 0.669; 12 px default font
+    const real = { Ж: 0.923, Ω: 0.748, ж: 0.669 }[l[0]] * 18 * 12;
+    assert.ok(+t[1] - real >= +vb, `${l[0]}: text starts at ${+t[1] - real}, canvas at ${vb}`);
+  }
 });
 
 test('opts.hops draws one hop per crossing of different sources; off by default (CI-30)', async () => {
