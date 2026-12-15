@@ -18,7 +18,7 @@ export const LINE = 1.2;   // line height in em
 /** height a multi-line text adds over a single line */
 export const extraH = (str, fontSize) => (String(str ?? '').split('\n').length - 1) * fontSize * LINE;
 
-const CLOCKED = new Set(['reg', 'dff', 'counter']);
+import { CLOCKED } from './grammar.mjs';
 
 /** font sizes of each text role, derived from theme.fontSize */
 /** box/reg vertical bands: N-port label row, header (N row + title) and bottom (S labels + clock) */

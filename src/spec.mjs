@@ -4,45 +4,17 @@ import { DEFAULT_THEME } from './measure.mjs';
 import { REGISTRY, TYPES, SHAPES } from './registry.mjs';
 import { THEMES } from './themes.mjs';
 import { expandModules } from './modules.mjs';
+import { COMMON_KEYS, TOP_KEYS, MODES, STATE_SHAPES, STATE_KEYS, DATAPATH_KEYS, LAYOUT, LAYOUT_KEYS, GROUP_KEYS, NET_STYLES, isObj, okWidth, badName, lev, closest, fmtPath as fmt } from './grammar.mjs';
 
 export { TYPES };
-const COMMON_KEYS = ['type', 'label', 'ports', 'fill', 'stroke', 'dash', 'size', 'layer'];   // allowed on every block / type def
-const TOP_KEYS = ['title', 'mode', 'inputs', 'outputs', 'blocks', 'nets', 'states', 'transitions', 'theme', 'types', 'clock', 'layout', 'groups', 'modules'];
-export const MODES = ['datapath', 'fsm'];
-export const STATE_SHAPES = ['ellipse', 'circle', 'rounded', 'rect'];
-const STATE_KEYS = ['label', 'outputs', 'initial', 'accepting', 'shape', 'fill', 'stroke', 'dash', 'layer'];
-const DATAPATH_KEYS = ['inputs', 'outputs', 'blocks', 'nets', 'types', 'clock', 'modules'];
-export const LAYOUT = { direction: ['right', 'down', 'left', 'up'], density: ['compact', 'normal', 'wide'], placement: ['straight', 'compact'], engine: ['elk', 'dot'], layer: ['first', 'last'] };
+export { MODES, STATE_SHAPES, LAYOUT, NET_STYLES, badName } from './grammar.mjs';
 // Measured: compact (NETWORK_SIMPLEX) placement goes past ~1-2 s above ~60 nodes and up to 15 s at 120.
 export const COMPACT_MAX_NODES = 60;
-const LAYOUT_KEYS = ['direction', 'spacing', 'density', 'placement', 'engine', 'elk'];
-export const NET_STYLES = ['dashed', 'bidir', 'thick', 'color=<colour>'];
-const GROUP_KEYS = ['label', 'members', 'groups', 'fill', 'stroke', 'dash'];
-const nl = (s) => s.replace(/\\n/g, '\n');   // a literal backslash-n in a label is a line break too
 const SIDE_ALIAS = { west: 'W', east: 'E', north: 'N', south: 'S' };
-const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
-const okWidth = (w) => Number.isSafeInteger(w) && w > 0;
-export const badName = (s) => !s || /[\s.,:[\]]|->/.test(s);
+const nl = (s) => s.replace(/\\n/g, '\n');   // a literal backslash-n in a label is a line break too
 const okDash = (v) => (typeof v === 'number' ? v > 0 && Number.isFinite(v) : /^\d+(\.\d+)?([ ,]+\d+(\.\d+)?)*$/.test(String(v)));
 const okColour = (v) => typeof v === 'string' && !!v.trim() && !/["'<>]/.test(v);
 
-const lev = (a, b) => {
-  let p = Array.from({ length: b.length + 1 }, (_, j) => j);
-  for (let i = 1; i <= a.length; i++) {
-    const c = [i];
-    for (let j = 1; j <= b.length; j++) c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-    p = c;
-  }
-  return p[b.length];
-};
-/** closest candidate within distance 2 (and not a total rewrite), else undefined */
-const closest = (s, list) => {
-  s = String(s).toLowerCase();
-  let best, bd = 3;
-  for (const v of list) { const d = lev(s, String(v).toLowerCase()); if (d < bd && d < s.length) { bd = d; best = v; } }
-  return best;
-};
-const fmt = (p) => p.map((k, i) => (typeof k === 'number' ? `[${k}]` : i ? `.${k}` : k)).join('');
 
 /** parse(spec, { defaults: { types, theme }, theme: presetName }): defaults merge under the spec (spec wins); `theme` forces a preset */
 export function parse(input, { defaults = {}, theme: forcePreset, _skip } = {}) {

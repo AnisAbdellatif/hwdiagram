@@ -1445,6 +1445,9 @@
           },
           "types": {
             "$ref": "#/properties/types"
+          },
+          "groups": {
+            "$ref": "#/properties/groups"
           }
         }
       }

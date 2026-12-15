@@ -1,10 +1,10 @@
 // Reusable sub-circuits: validate `modules:` and flatten `expand: true` instances into plain blocks, nets and groups.
-import { parse, badName } from './spec.mjs';
+import { parse } from './spec.mjs';
+import { MODULE_KEYS, isObj, badName } from './grammar.mjs';
 import { REGISTRY } from './registry.mjs';
 
-export const MODULE_KEYS = ['inputs', 'outputs', 'blocks', 'nets', 'types'];
+export { MODULE_KEYS };
 const MAX_DEPTH = 8;
-const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const NET = /^\s*(\S*?)\s*->\s*((?:[^:[]|\[[^\]]*\])*?)\s*(?::\s*(.*))?$/s;
 const ep = (s) => { const m = /^(.*?)(\[[^\]]*\])?$/s.exec(s.trim()); return { ref: m[1], sl: m[2] ?? '' }; };
 const parseNet = (line) => {

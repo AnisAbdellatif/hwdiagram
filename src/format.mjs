@@ -2,27 +2,11 @@
 // Mutates the yaml Document AST in place so comments and quoting are preserved.
 import YAML from 'yaml';
 import { REGISTRY } from './registry.mjs';
+import { TOP_ORDER, LAYOUT_KEYS, GROUP_KEYS, STATE_KEYS, COMMON_KEYS, TYPE_COMMON_KEYS, SIDES, lev, fmtPath } from './grammar.mjs';
 
-const TOP_ORDER = ['title', 'mode', 'theme', 'clock', 'layout', 'types', 'modules', 'inputs', 'outputs', 'blocks', 'nets', 'states', 'transitions', 'groups'];
-const LAYOUT_KEYS = ['direction', 'spacing', 'density', 'elk'];
-const GROUP_KEYS = ['label', 'members', 'groups', 'fill', 'stroke', 'dash'];
-const STATE_KEYS = ['label', 'outputs', 'initial', 'accepting', 'shape', 'fill', 'stroke', 'dash', 'layer'];
-const COMMON_KEYS = ['type', 'label', 'ports', 'fill', 'stroke', 'dash', 'size', 'layer'];
-const TYPE_COMMON_KEYS = ['extends', 'label', 'ports', 'fill', 'stroke', 'dash', 'size', 'layer'];
-const SIDE_ORDER = ['W', 'E', 'N', 'S'];
+const SIDE_ORDER = SIDES;
 const SIDE_MAP = { w: 'W', west: 'W', e: 'E', east: 'E', n: 'N', north: 'N', s: 'S', south: 'S' };
 
-const lev = (a, b) => {
-  let p = Array.from({ length: b.length + 1 }, (_, j) => j);
-  for (let i = 1; i <= a.length; i++) {
-    const c = [i];
-    for (let j = 1; j <= b.length; j++) c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-    p = c;
-  }
-  return p[b.length];
-};
-
-const fmtPath = (p) => p.map((k, i) => (typeof k === 'number' ? `[${k}]` : i ? `.${k}` : k)).join('');
 const scalarKey = (pair) => (YAML.isScalar(pair.key) && typeof pair.key.value === 'string' ? pair.key.value : null);
 const getPair = (map, key) => map.items.find((p) => scalarKey(p) === key);
 

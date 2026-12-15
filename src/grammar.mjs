@@ -1,0 +1,53 @@
+// Single source of the spec grammar shared by the parser (spec.mjs), formatter/fixer (format.mjs), modules and schema.
+// Leaf module: imports nothing from src/, so any module may import it without cycles.
+
+export const MODES = ['datapath', 'fsm'];
+export const STATE_SHAPES = ['ellipse', 'circle', 'rounded', 'rect'];
+export const LAYOUT = { direction: ['right', 'down', 'left', 'up'], density: ['compact', 'normal', 'wide'], placement: ['straight', 'compact'], engine: ['elk', 'dot'], layer: ['first', 'last'] };
+export const LAYOUT_KEYS = ['direction', 'spacing', 'density', 'placement', 'engine', 'elk'];
+
+// allowed on every block / type def (type defs use `extends` instead of `type`)
+// invert: active-low ports drawn with a bubble; clocks: ports drawn and routed as clocks; nc: ports intentionally left unconnected
+export const COMMON_KEYS = ['type', 'label', 'ports', 'fill', 'stroke', 'dash', 'size', 'layer', 'invert', 'clocks', 'nc'];
+export const TYPE_COMMON_KEYS = ['extends', ...COMMON_KEYS.slice(1)];
+export const TOP_KEYS = ['title', 'mode', 'inputs', 'outputs', 'blocks', 'nets', 'states', 'transitions', 'theme', 'types', 'clock', 'layout', 'groups', 'modules'];
+// canonical key order used by `fmt`
+export const TOP_ORDER = ['title', 'mode', 'theme', 'clock', 'layout', 'types', 'modules', 'inputs', 'outputs', 'blocks', 'nets', 'states', 'transitions', 'groups'];
+export const DATAPATH_KEYS = ['inputs', 'outputs', 'blocks', 'nets', 'types', 'clock', 'modules'];
+export const FSM_KEYS = ['states', 'transitions'];
+export const STATE_KEYS = ['label', 'outputs', 'initial', 'accepting', 'shape', 'fill', 'stroke', 'dash', 'layer'];
+export const GROUP_KEYS = ['label', 'members', 'groups', 'fill', 'stroke', 'dash', 'layer'];
+export const IO_KEYS = ['width', 'label', 'side'];   // object form of an inputs:/outputs: entry
+export const MODULE_KEYS = ['inputs', 'outputs', 'blocks', 'nets', 'types', 'groups'];
+export const NET_STYLES = ['dashed', 'bidir', 'thick', 'color=<colour>'];
+
+export const SIDES = ['W', 'E', 'N', 'S'];
+// lower-cased spelling -> canonical side; in/out follow the default datapath flow (inputs west, outputs east)
+export const SIDE_ALIAS = { w: 'W', west: 'W', left: 'W', in: 'W', e: 'E', east: 'E', right: 'E', out: 'E', n: 'N', north: 'N', top: 'N', s: 'S', south: 'S', bottom: 'S' };
+export const sideOf = (s) => (typeof s === 'string' ? SIDE_ALIAS[s.trim().toLowerCase()] : undefined);
+
+// block types drawn with a clock triangle and auto-wired by `clock:`
+export const CLOCKED = new Set(['reg', 'dff', 'counter']);
+
+export const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+export const okWidth = (w) => Number.isSafeInteger(w) && w > 0;
+export const badName = (s) => !s || /[\s.,:[\]\\]|->/.test(s) || Object.hasOwn(Object.prototype, s);
+export const BAD_NAME_HINT = "no whitespace, '.', ',', ':', '[', ']', '\\', '->' or Object.prototype names like 'constructor'";
+
+export const lev = (a, b) => {
+  let p = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const c = [i];
+    for (let j = 1; j <= b.length; j++) c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    p = c;
+  }
+  return p[b.length];
+};
+/** closest candidate within distance 2 (and not a total rewrite), else undefined */
+export const closest = (s, list) => {
+  s = String(s).toLowerCase();
+  let best, bd = 3;
+  for (const v of list) { const d = lev(s, String(v).toLowerCase()); if (d < bd && d < s.length) { bd = d; best = v; } }
+  return best;
+};
+export const fmtPath = (p) => p.map((k, i) => (typeof k === 'number' ? `[${k}]` : i ? `.${k}` : k)).join('');

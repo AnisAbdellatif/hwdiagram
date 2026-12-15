@@ -34,7 +34,7 @@ export const SHAPES = {
   },
 };
 
-const CLOCKED = new Set(['reg', 'dff', 'counter']);
+import { CLOCKED } from './grammar.mjs';
 const OP_BOX = new Set(['adder', 'decoder']);
 
 function boxSize(b, { fs, f }) {
