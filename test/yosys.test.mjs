@@ -172,34 +172,52 @@ test('C-42: repeated anonymous cells scale linearly and respect pre-existing suf
   assert.ok(dt < 500, `expected linear-time import for ${n} cells, got ${dt.toFixed(1)}ms`);
 });
 
-test('C-43: Object.prototype keys (__proto__, constructor, toString) do not collide or corrupt output', () => {
-  const json = {
-    modules: {
-      top: {
-        ports: {
-          __proto__: { direction: 'input', bits: [2] },
-          toString: { direction: 'output', bits: [5] },
+test('C-43: Object.prototype keys (__proto__, constructor, toString) do not collide or corrupt output', async () => {
+  const json = JSON.parse(`{
+    "modules": {
+      "top": {
+        "ports": {
+          "__proto__": { "direction": "input", "bits": [2] },
+          "toString": { "direction": "output", "bits": [5] }
         },
-        cells: {
-          c1: {
-            type: 'constructor',
-            port_directions: { A: 'input', toString: 'input', Y: 'output' },
-            connections: { A: [2], toString: [2], Y: [3] },
+        "cells": {
+          "c1": {
+            "type": "constructor",
+            "port_directions": { "A": "input", "toString": "input", "Y": "output" },
+            "connections": { "A": [2], "toString": [2], "Y": [3] }
           },
-          '$add$1': {
-            type: '$add',
-            port_directions: { A: 'input', B: 'input', toString: 'input', Y: 'output' },
-            connections: { A: [3], B: [2], toString: [2], Y: [5] },
-          },
-        },
-      },
-    },
-  };
-  const { spec } = fromYosys(json);
+          "$add$1": {
+            "type": "$add",
+            "port_directions": { "A": "input", "B": "input", "toString": "input", "Y": "output" },
+            "connections": { "A": [3], "B": [2], "toString": [2], "Y": [5] }
+          }
+        }
+      }
+    }
+  }`);
+  assert.ok(Object.hasOwn(json.modules.top.ports, '__proto__'));
+  const { spec, warnings } = fromYosys(json);
+  assert.deepEqual(warnings, []);
+  assert.equal(spec.inputs.__proto___, 1);
+  assert.ok(!Object.hasOwn(spec.inputs, '__proto__'));
+  assert.equal(spec.outputs.toString_, 1);
+  assert.deepEqual([...spec.nets].sort(), [
+    '__proto___ -> add.B : 1',
+    '__proto___ -> add.toString_ : 1',
+    '__proto___ -> c1.A : 1',
+    '__proto___ -> c1.toString_ : 1',
+    'add.Y -> toString_ : 1',
+    'c1.Y -> add.A : 1',
+  ]);
   const yaml = YAML.stringify(spec);
   assert.ok(!yaml.includes('function toString'));
-  assert.deepEqual(parse(spec).errors, []);
-  assert.deepEqual(parse(yaml).errors, []);
+  const ps = parse(spec);
+  assert.deepEqual(ps.errors, []);
+  assert.deepEqual(ps.warnings, []);
+  const py = parse(yaml);
+  assert.deepEqual(py.errors, []);
+  assert.deepEqual(py.warnings, []);
+  assert.equal(await run(['validate', '--strict', 'proto.yaml'], harness({ 'proto.yaml': yaml }).deps), 0);
   assert.equal(spec.blocks.c1.type, 'box');
   assert.equal(spec.blocks.c1.label, 'constructor');
 });
