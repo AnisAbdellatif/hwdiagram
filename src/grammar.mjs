@@ -6,8 +6,8 @@ export const STATE_SHAPES = ['ellipse', 'circle', 'rounded', 'rect'];
 // layer: also a stage index 0..MAX_LAYER on blocks, states and groups (checked by okLayer)
 export const MAX_LAYER = 1000;
 export const okLayer = (v) => LAYOUT.layer.includes(v) || (Number.isSafeInteger(v) && v >= 0 && v <= MAX_LAYER);
-export const LAYOUT = { direction: ['right', 'down', 'left', 'up'], density: ['compact', 'normal', 'wide'], placement: ['straight', 'compact'], engine: ['elk', 'dot'], layer: ['first', 'last'] };
-export const LAYOUT_KEYS = ['direction', 'spacing', 'density', 'placement', 'engine', 'elk'];
+export const LAYOUT = { direction: ['right', 'down', 'left', 'up'], density: ['compact', 'normal', 'wide'], placement: ['straight', 'compact'], engine: ['elk', 'dot'], hops: [true, false], layer: ['first', 'last'] };
+export const LAYOUT_KEYS = ['direction', 'spacing', 'density', 'placement', 'engine', 'elk', 'hops'];
 
 // allowed on every block / type def (type defs use `extends` instead of `type`)
 // invert: active-low ports drawn with a bubble; clocks: ports drawn and routed as clocks; nc: ports intentionally left unconnected

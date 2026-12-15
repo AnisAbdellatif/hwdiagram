@@ -1162,6 +1162,10 @@
           "additionalProperties": {
             "type": "string"
           }
+        },
+        "hops": {
+          "type": "boolean",
+          "description": "datapath only: draw a hop where wires of different nets cross (API option hops overrides)"
         }
       }
     },

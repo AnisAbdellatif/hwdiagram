@@ -188,6 +188,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
         }
       }
     }
+    if (mode === 'fsm' && (lay.engine ?? 'dot') === 'dot') for (const k of ['placement', 'elk']) if (lay[k] !== undefined) warn('ignored-option', `layout.${k} only applies to the elk engine; this state machine is laid out by dot (set layout.engine: elk to use it)`, ['layout', k]);
     if (out.placement === 'compact' && nodeCount > COMPACT_MAX_NODES) {
       warn('slow-layout', `layout.placement 'compact' is slow above ${COMPACT_MAX_NODES} nodes (this diagram has ${nodeCount}); using 'straight'`, ['layout', 'placement'], { suggestion: 'straight' });
       out.placement = 'straight';

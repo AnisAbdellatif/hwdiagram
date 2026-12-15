@@ -75,3 +75,16 @@ test('braces after a label are text unless they hold a style word (CI-34)', () =
   assert.ok(codes(parse('inputs: {a: 8}\noutputs: {z: 8}\nnets: ["a -> z {dashd}"]')).includes('bad-net-style'));
   assert.ok(codes(parse('inputs: {a: 8}\noutputs: {z: 8}\nnets: ["a[7:0] -> z {dashd}"]')).includes('bad-net-style'));
 });
+
+test('layout.hops is a boolean (CI-30)', () => {
+  const io = 'inputs: {a: 1}\noutputs: {z: 1}\nnets: [a -> z]\n';
+  assert.equal(parse(`${io}layout: {hops: true}`).model.layout.hops, true);
+  assert.deepEqual(parse(`${io}layout: {hops: yes}`).errors.map((e) => [e.code, e.path]), [['bad-layout', 'layout.hops']]);
+});
+
+test('placement/elk under the fsm dot engine warn ignored-option; elk engine keeps them (PAR-13)', () => {
+  const fsm = (lay) => parse(`mode: fsm\nstates: [a, b]\ntransitions: [a -> b]\nlayout: ${lay}`).warnings.filter((w) => w.code === 'ignored-option').map((w) => w.path);
+  assert.deepEqual(fsm("{placement: compact, elk: {'elk.direction': DOWN}}"), ['layout.placement', 'layout.elk']);
+  assert.deepEqual(fsm('{engine: dot, placement: compact}'), ['layout.placement']);
+  assert.deepEqual(fsm('{engine: elk, placement: compact}'), []);
+});
