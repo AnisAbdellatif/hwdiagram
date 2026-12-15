@@ -100,3 +100,51 @@ test('indexed inherited types resolve deep forward chains and cache cycles safel
   assert.equal(doc.blocks.b.binary, true);
   assert.deepEqual(doc.blocks.c.labels, ['safe']);
 });
+
+test('fix-only aliases, input lists, object nets, arrows, case and slices compose', () => {
+  const src = `inputs: [a, en]
+outputs: {y: 1}
+types: {ff: {extends: flipflop, enable: true}}
+blocks:
+  r: {type: register, enable: true}
+  m: {type: multiplexer, inputs: 3}
+  f: {type: ff}
+  b: {type: box, ports: {in: [data:8], out: [res:8]}}
+nets:
+  - A => R.D
+  - {from: en, to: [r.EN, f.en], width: 1, label: valid}
+  - "b.RES[0:7] -> b.DATA[0:7] : 8"
+  - r.Q -> Y
+  - a -> m.IN2
+`;
+  assert.deepEqual(YAML.parse(formatSpec(src).text), YAML.parse(src));
+  const { doc, fixes, text } = repair(src);
+  assert.deepEqual(doc.inputs, { a: 1, en: 1 });
+  assert.deepEqual(doc.types.ff, { extends: 'dff', en: true });
+  assert.deepEqual(doc.blocks.r, { type: 'reg', en: true });
+  assert.deepEqual(doc.blocks.m, { type: 'mux', n: 3 });
+  assert.deepEqual(doc.blocks.b.ports, { W: ['data:8'], E: ['res:8'] });
+  assert.deepEqual(doc.nets, ['a -> r.d', 'en -> r.en, f.en : 1 valid', 'b.res[7:0] -> b.data[7:0] : 8', 'r.q -> y', 'a -> m.in2']);
+  for (const code of ['input-list', 'type-alias', 'option-alias', 'normalize-side', 'object-net', 'fix-arrow', 'endpoint-case', 'reverse-slice']) {
+    assert.ok(fixes.some(f => f.code === code && f.path && f.message), code);
+  }
+  assert.deepEqual(parse(text).errors, []);
+});
+
+test('ambiguous and already valid spellings and lossy repairs stay untouched', () => {
+  const src = `inputs: [a, a]
+types: {register: {extends: box}}
+blocks:
+  r: {type: register, ports: {W: [Data, DATA]}}
+  f: {type: reg, en: false, enable: true}
+nets:
+  - a -> r.data
+  - "a -> r.Data : 1 x => y"
+  - {from: a, to: b, style: thick}
+  - {from: a, to: b, label: '8'}
+  - a => b => c
+`;
+  const { doc, fixes } = repair(src);
+  assert.deepEqual(doc, YAML.parse(src));
+  assert.deepEqual(fixes, []);
+});
