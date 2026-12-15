@@ -75,6 +75,16 @@ test('huge blocks render quickly: the label grid scales its cells with the drawi
   assert.ok(performance.now() - t0 < 3000, `${performance.now() - t0} ms`);
 });
 
+test('a huge multi-line net label costs bounded grid work (C-10 review #1)', async () => {
+  const { parse } = await import('../src/spec.mjs'), { layout } = await import('../src/layout.mjs'), { renderSvg } = await import('../src/render.mjs');
+  const { model } = parse('inputs: {a: 1}\noutputs: {b: 1}\nnets: ["a -> b: ' + 'W'.repeat(3000) + '\\nx'.repeat(3000) + '"]\n');
+  const g = await layout(model), get = Map.prototype.get;
+  let calls = 0;
+  Map.prototype.get = function (k) { calls++; return get.call(this, k); };
+  try { renderSvg(g, model, {}); } finally { Map.prototype.get = get; }
+  assert.ok(calls < 10000, `${calls} Map.get calls`);   // was ~11M
+});
+
 test('several slice labels on one bus endpoint are stacked, a repeated slice is labelled once (C-63)', async () => {
   for (const spec of [
     'inputs: {a: 4, b: 4, c: 4}\noutputs: {y: 12}\nnets: ["a -> y[3:0]", "b -> y[7:4]", "c -> y[11:8]"]\n',

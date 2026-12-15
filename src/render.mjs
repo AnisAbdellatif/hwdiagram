@@ -33,16 +33,23 @@ export function renderSvg(g, model, info = {}, opts = {}) {
   const nodeBoxes = g.children.map((n) => ({ x0: n.x - 2, y0: n.y - 2, x1: n.x + n.width + 2, y1: n.y + n.height + 2 }));
   const allSegs = [], seenSeg = new Set(), arrowBoxes = [];
   const overlaps = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
-  // uniform-grid index: query() returns overlapping-cell items once, in insertion order (keeps score summation order)
+  // uniform-grid index: query() returns overlapping-cell items once, in insertion order (keeps score summation order).
+  // A box spanning more than MAX_CELLS cells (a huge multi-line label) is kept in a list every query checks, and such a
+  // query scans all items, so work stays linear in the box count instead of growing with the box area.
+  const MAX_CELLS = 256;
   const grid = (cell = 64) => {
-    const cells = new Map(), items = [], rng = (b) => [Math.floor(b.x0 / cell), Math.floor(b.x1 / cell), Math.floor(b.y0 / cell), Math.floor(b.y1 / cell)];
+    const cells = new Map(), items = [], big = [], rng = (b) => [Math.floor(b.x0 / cell), Math.floor(b.x1 / cell), Math.floor(b.y0 / cell), Math.floor(b.y1 / cell)];
+    const huge = ([a, c, d, e]) => (c - a + 1) * (e - d + 1) > MAX_CELLS;
     return {
       add(b) {
-        const i = items.push(b) - 1, [a, c, d, e] = rng(b);
+        const i = items.push(b) - 1, r = rng(b), [a, c, d, e] = r;
+        if (huge(r)) { big.push(i); return; }
         for (let x = a; x <= c; x++) for (let y = d; y <= e; y++) { const k = x + ',' + y; (cells.get(k) ?? cells.set(k, []).get(k)).push(i); }
       },
       query(b) {
-        const [a, c, d, e] = rng(b), ids = new Set();
+        const r = rng(b), [a, c, d, e] = r;
+        if (huge(r)) return items;
+        const ids = new Set(big);
         for (let x = a; x <= c; x++) for (let y = d; y <= e; y++) for (const i of cells.get(x + ',' + y) ?? []) ids.add(i);
         return [...ids].sort((p, q) => p - q).map((i) => items[i]);
       },
@@ -132,10 +139,12 @@ export function renderSvg(g, model, info = {}, opts = {}) {
   // cells grow with the drawing so huge blocks (size: [1e6, 1e6]) don't index millions of cells
   const cell = Math.max(64, (bb.x1 - bb.x0) / 256, (bb.y1 - bb.y0) / 256);
   const nodeGrid = grid(cell), arrowGrid = grid(cell), segGrid = grid(cell), labelGrid = grid(cell);
-  for (const b of nodeBoxes) nodeGrid.add(b);
-  for (const b of arrowBoxes) arrowGrid.add(b);
-  for (const b of allSegs) segGrid.add(b);
-  for (const b of info.labels) labelGrid.add(b);
+  if (groups.size) {
+    for (const b of nodeBoxes) nodeGrid.add(b);
+    for (const b of arrowBoxes) arrowGrid.add(b);
+    for (const b of allSegs) segGrid.add(b);
+    for (const b of info.labels) labelGrid.add(b);
+  }
   let slashes = '', labels = '';
   for (const { net, segs } of groups.values()) {
     if (!segs.length) { info.dropped++; continue; }
