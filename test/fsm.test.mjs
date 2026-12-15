@@ -113,6 +113,7 @@ test('FSM layout: sizing, initial FIRST layer, self-loops, groups', async () => 
     groups: {
       mid: { label: 'Middle', members: ['S1', 'S3'] },
     },
+    layout: { engine: 'elk' },
   };
   const { model, errors } = parse(spec);
   assert.deepEqual(errors, []);
@@ -155,6 +156,7 @@ test('FSM SVG rendering: initial arrow, double ring, Moore divider, self-loops, 
     groups: {
       core: { label: 'Core', members: ['WORK', 'END'] },
     },
+    layout: { engine: 'elk' },
   };
   const r = await render(spec);
   assert.deepEqual(r.errors, []);

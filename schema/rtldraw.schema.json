@@ -1092,7 +1092,7 @@
             "elk",
             "dot"
           ],
-          "description": "fsm only: elk (orthogonal, default) or dot (Graphviz, curved)"
+          "description": "fsm only: dot (Graphviz, curved, default) or elk (orthogonal)"
         },
         "placement": {
           "enum": [
