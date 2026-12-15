@@ -304,7 +304,7 @@ function validateModules(mods, root, defaults, report) {
     }
   }
 
-  // instance references (collapsed or expanded) must form a DAG no deeper than MAX_DEPTH
+  // instance references (collapsed or expanded) must form a DAG no deeper than MAX_DEPTH (iterative DFS avoids stack overflow)
   const directDeps = new Map();
   const depsOf = (mn) => {
     let list = directDeps.get(mn);
@@ -316,24 +316,52 @@ function validateModules(mods, root, defaults, report) {
     return list;
   };
   const depth = new Map();
-  const visit = (mn, stack) => {
-    if (stack.includes(mn)) {
-      const cyc = [...stack.slice(stack.indexOf(mn)), mn];
-      report('module-cycle', `module '${mn}' instantiates itself: ${cyc.join(' -> ')}`, ['modules', mn]);
-      for (const x of cyc) bad.add(x);
-      return Infinity;
-    }
-    if (!depth.has(mn)) {
-      const d = 1 + Math.max(0, ...depsOf(mn).map((x) => visit(x, [...stack, mn])));
-      if (d > MAX_DEPTH && d !== Infinity) {
-        report('module-depth', `module '${mn}': modules nest ${d} levels deep (max ${MAX_DEPTH})`, ['modules', mn]);
-        bad.add(mn);
+  const visitState = new Map();   // 1 = active on stack, 2 = done
+  const stack = [];
+  const stackPos = new Map();
+  for (const start of Object.keys(mods)) {
+    if (!isObj(mods[start]) || visitState.get(start) === 2) continue;
+    const frames = [{ mn: start, deps: depsOf(start), idx: 0, maxChild: 0 }];
+    visitState.set(start, 1);
+    stackPos.set(start, stack.length);
+    stack.push(start);
+    while (frames.length) {
+      const top = frames[frames.length - 1];
+      if (top.idx < top.deps.length) {
+        const child = top.deps[top.idx++];
+        if (!isObj(mods[child])) continue;
+        const st = visitState.get(child) ?? 0;
+        if (st === 1) {
+          const cyc = [...stack.slice(stackPos.get(child)), child];
+          report('module-cycle', `module '${child}' instantiates itself: ${cyc.join(' -> ')}`, ['modules', child]);
+          for (const x of cyc) bad.add(x);
+          top.maxChild = Infinity;
+        } else if (st === 2) {
+          top.maxChild = Math.max(top.maxChild, depth.get(child));
+        } else {
+          visitState.set(child, 1);
+          stackPos.set(child, stack.length);
+          stack.push(child);
+          frames.push({ mn: child, deps: depsOf(child), idx: 0, maxChild: 0 });
+        }
+      } else {
+        frames.pop();
+        stack.pop();
+        stackPos.delete(top.mn);
+        visitState.set(top.mn, 2);
+        const d = 1 + top.maxChild;
+        if (d > MAX_DEPTH && d !== Infinity) {
+          report('module-depth', `module '${top.mn}': modules nest ${d} levels deep (max ${MAX_DEPTH})`, ['modules', top.mn]);
+          bad.add(top.mn);
+        }
+        depth.set(top.mn, d);
+        if (frames.length) frames[frames.length - 1].maxChild = Math.max(frames[frames.length - 1].maxChild, d);
       }
-      depth.set(mn, d);
     }
-    return depth.get(mn);
-  };
-  for (const mn of Object.keys(mods)) if (isObj(mods[mn])) visit(mn, []);
+  }
+
+  // Share one _skip Set across all sub-parses so spec.mjs's IFACES WeakMap reuses computed interface summaries (CI-42)
+  const skipAll = new Set(Object.keys(summaries));
 
   // validate each module once against interface summaries only (no recursive flattening of collapsed hierarchies)
   for (const [mn] of [...depth].sort((a, b) => a[1] - b[1])) {
@@ -359,13 +387,18 @@ function validateModules(mods, root, defaults, report) {
       ...(mg !== undefined && { groups: mg }),
       ...(refKeys.length > 0 && { modules: refMods }),
     };
-    const r = parse(specObj, { defaults: { types: rootTypes }, _skip: refKeys.length ? new Set(refKeys) : undefined, _nested: true });
+    const r = parse(specObj, { defaults: { types: rootTypes }, _skip: skipAll, _nested: true });
     for (const d of r.errors) {
-      report(d.code, `module '${mn}': ${d.message}`, ['modules', mn, ...unfmtPath(d.path)], { valid: d.valid, suggestion: d.suggestion });
+      report(d.code, `module '${mn}': ${d.message}`, ['modules', mn, ...unfmtPath(d.path)], { valid: d.valid, suggestion: d.suggestion, driver: d.driver });
+    }
+    for (const d of r.warnings) {
+      if (d.code === 'unknown-key' || d.code === 'empty-group') {
+        report(d.code, `module '${mn}': ${d.message}`, ['modules', mn, ...unfmtPath(d.path)], { severity: 'warning', valid: d.valid, suggestion: d.suggestion });
+      }
     }
     if (r.errors.length) bad.add(mn);
   }
-  return bad;
+  return { bad, summaries, skipAll };
 }
 
 /** Bottom-up DP size estimate for expanding a module (without allocating any blocks/nets/groups). */
@@ -702,7 +735,8 @@ export function expandModules(root, report, { defaults = {}, skip } = {}) {
     if (!skip) report('bad-structure', "'modules' must be a mapping of name: {inputs, outputs, blocks, nets}", ['modules']);
     return root;
   }
-  const bad = skip ?? validateModules(mods, root, defaults, report);
+  const validated = skip ? { bad: skip, summaries: null, skipAll: skip } : validateModules(mods, root, defaults, report);
+  const { bad } = validated;
   // short-circuit when every declared module is skipped (e.g., standalone interface-summary validation)
   if (skip && Object.keys(mods).every((k) => bad.has(k))) return root;
   if (!isObj(root.blocks) || (root.nets !== undefined && !Array.isArray(root.nets))) return root;   // parse reports the bad structure
@@ -786,7 +820,7 @@ export function expandModules(root, report, { defaults = {}, skip } = {}) {
     for (const d of Object.values(groups)) for (const m of d.members) childMembers.add(m);
     const topMembers = [...Object.keys(inner.blocks), ...Object.keys(groups)].filter((m) => !childMembers.has(m));
     const { fan, drv, internal } = indexInnerNets(inner.nets, ins, outs);
-    const cached = { M, blocks: inner.blocks, groups, topMembers, ins, outs, fan, drv, internal };
+    const cached = { blocks: inner.blocks, groups, topMembers, ins, outs, fan, drv, internal };
     flatCache.set(mn, cached);
     return cached;
   };
