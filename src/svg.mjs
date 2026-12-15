@@ -67,11 +67,24 @@ export function svgContext(model, info) {
   };
 
   const groups = (g) => (g.groups ?? []).map((gn) => {
-    ext(gn.x, gn.y); ext(gn.x + gn.width, gn.y + gn.height);
     const fill = gn.group.fill != null ? esc(gn.group.fill) : t.groupFill;
     const stroke = gn.group.stroke != null ? esc(gn.group.stroke) : t.groupStroke;
     const dash = gn.group.dash != null ? esc(gn.group.dash) : '6 4';
-    return el('group', gn.group.name, S`<rect x="${gn.x}" y="${gn.y}" width="${gn.width}" height="${gn.height}" rx="10" fill="${fill}" stroke="${stroke}" stroke-width="1.4" stroke-dasharray="${dash}"/>`
+    const shape = gn.group.shape ?? 'rect';
+    const common = S`fill="${fill}" stroke="${stroke}" stroke-width="1.4" stroke-dasharray="${dash}"`;
+    if (shape === 'circle' || shape === 'ellipse') {
+      const cx = gn.x + gn.width / 2, cy = gn.y + gn.height / 2;
+      const rx = shape === 'circle' ? Math.hypot(gn.width, gn.height) / 2 + 6 : gn.width / Math.SQRT2;
+      const ry = shape === 'circle' ? rx : gn.height / Math.SQRT2;
+      ext(cx - rx, cy - ry); ext(cx + rx, cy + ry);
+      const outline = shape === 'circle'
+        ? S`<circle cx="${cx}" cy="${cy}" r="${rx}" ${common}/>`
+        : S`<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" ${common}/>`;
+      const ly = cy - ry + f.title + 10 + extraH(gn.group.label, f.title) / 2;
+      return el('group', gn.group.name, outline + text(cx, ly, gn.group.label, { a: 'middle', sz: f.title, bold: true }), gn.group.label);
+    }
+    ext(gn.x, gn.y); ext(gn.x + gn.width, gn.y + gn.height);
+    return el('group', gn.group.name, S`<rect x="${gn.x}" y="${gn.y}" width="${gn.width}" height="${gn.height}" rx="10" ${common}/>`
       + text(gn.x + 10, gn.y + f.title + 5 + extraH(gn.group.label, f.title) / 2, gn.group.label, { a: 'start', sz: f.title, bold: true }), gn.group.label);
   }).join('');
 

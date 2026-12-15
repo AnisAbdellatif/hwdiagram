@@ -3,10 +3,11 @@
 
 export const MODES = ['datapath', 'fsm'];
 export const STATE_SHAPES = ['ellipse', 'circle', 'rounded', 'rect'];
+export const GROUP_SHAPES = ['rect', 'ellipse', 'circle'];
 // layer: also a stage index 0..MAX_LAYER on blocks, states and groups (checked by okLayer)
 export const MAX_LAYER = 1000;
 export const okLayer = (v) => LAYOUT.layer.includes(v) || (Number.isSafeInteger(v) && v >= 0 && v <= MAX_LAYER);
-export const LAYOUT = { direction: ['right', 'down', 'left', 'up'], density: ['compact', 'normal', 'wide'], placement: ['straight', 'compact'], engine: ['elk', 'dot'], hops: [true, false], layer: ['first', 'last'] };
+export const LAYOUT = { direction: ['right', 'down', 'left', 'up'], density: ['compact', 'normal', 'wide'], placement: ['straight', 'compact'], engine: ['auto', 'dot', 'circular', 'elk'], hops: [true, false], layer: ['first', 'last'] };
 export const LAYOUT_KEYS = ['direction', 'spacing', 'density', 'placement', 'engine', 'elk', 'hops'];
 
 // allowed on every block / type def (type defs use `extends` instead of `type`)
@@ -21,7 +22,7 @@ export const TOP_ORDER = ['title', 'notes', 'mode', 'theme', 'clock', 'layout', 
 export const DATAPATH_KEYS = ['inputs', 'outputs', 'blocks', 'nets', 'types', 'clock', 'modules'];
 export const FSM_KEYS = ['states', 'transitions'];
 export const STATE_KEYS = ['label', 'outputs', 'initial', 'accepting', 'shape', 'fill', 'stroke', 'dash', 'layer'];
-export const GROUP_KEYS = ['label', 'members', 'groups', 'fill', 'stroke', 'dash', 'layer'];
+export const GROUP_KEYS = ['label', 'members', 'groups', 'shape', 'fill', 'stroke', 'dash', 'layer'];
 export const IO_KEYS = ['width', 'label', 'side'];   // object form of an inputs:/outputs: entry
 export const MODULE_KEYS = ['inputs', 'outputs', 'blocks', 'nets', 'types', 'groups'];
 export const NET_STYLES = ['dashed', 'bidir', 'thick', 'color=<colour>'];

@@ -8,9 +8,13 @@ export function renderFsmSvg(g, model, info = {}, opts = {}) {
 
   // 2. States
   const dir = model.layout?.direction ?? 'right';
+  const circular = g.engine === 'circular';
+  const nodes = g.children ?? [];
+  const gx = nodes.length ? nodes.reduce((a, n) => a + n.x + n.width / 2, 0) / nodes.length : 0;
+  const gy = nodes.length ? nodes.reduce((a, n) => a + n.y + n.height / 2, 0) / nodes.length : 0;
   let outer = '';
   const looped = new Set((g.selfLoops ?? []).map((l) => l.stateId));
-  for (const n of g.children ?? []) {
+  for (const n of nodes) {
     const { x, y, width: w, height: h, state: s } = n;
     const cx = x + w / 2, cy = y + h / 2;
     ext(x, y); ext(x + w, y + h);
@@ -32,11 +36,24 @@ export function renderFsmSvg(g, model, info = {}, opts = {}) {
     }
 
     if (s.initial) {
-      // ELK self-loops sit on top of the state: with direction down the arrow comes from the left instead
-      const [sx, sy, ex, ey] = dir === 'down' && !looped.has(s.name) ? [cx, y - 24, cx, y]
-        : dir === 'left' ? [x + w + 24, cy, x + w, cy]
-          : dir === 'up' ? [cx, y + h + 24, cx, y + h]
-            : [x - 24, cy, x, cy];
+      let sx, sy, ex, ey;
+      if (circular && nodes.length > 1) {
+        // point radially inward from outside the ring (away from the graph centroid)
+        const dx = cx - gx, dy = cy - gy, dist = Math.hypot(dx, dy);
+        const ux = dist > 1e-3 ? dx / dist : -1, uy = dist > 1e-3 ? dy / dist : 0;
+        let t;
+        if (s.shape === 'circle') t = Math.min(w, h) / 2;
+        else if (s.shape === 'rounded' || s.shape === 'rect') t = Math.min(ux ? (w / 2) / Math.abs(ux) : Infinity, uy ? (h / 2) / Math.abs(uy) : Infinity);
+        else t = 1 / Math.hypot(ux / (w / 2), uy / (h / 2));
+        ex = cx + ux * t; ey = cy + uy * t;
+        sx = ex + ux * 24; sy = ey + uy * 24;
+      } else {
+        // ELK self-loops sit on top of the state: with direction down the arrow comes from the left instead
+        [sx, sy, ex, ey] = dir === 'down' && !looped.has(s.name) ? [cx, y - 24, cx, y]
+          : dir === 'left' ? [x + w + 24, cy, x + w, cy]
+            : dir === 'up' ? [cx, y + h + 24, cx, y + h]
+              : [x - 24, cy, x, cy];
+      }
       ext(sx - 3, sy - 3); ext(sx + 3, sy + 3);
       body += S`<circle cx="${sx}" cy="${sy}" r="3" fill="${t.stroke}"/>`;
       body += S`<line x1="${sx}" y1="${sy}" x2="${ex}" y2="${ey}" stroke="${t.stroke}" stroke-width="${Number(t.wire)}" marker-end="url(#${marker(t.stroke)})"/>`;

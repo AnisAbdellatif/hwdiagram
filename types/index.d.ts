@@ -2,6 +2,7 @@ export type Side = 'W' | 'E' | 'N' | 'S';
 export type Mode = 'datapath' | 'fsm';
 export type Layer = 'first' | 'last' | number;
 export type StateShape = 'ellipse' | 'circle' | 'rounded' | 'rect';
+export type GroupShape = 'rect' | 'ellipse' | 'circle';
 export type ThemePreset = 'light' | 'dark' | 'mono' | 'print' | 'blueprint';
 
 export interface Theme {
@@ -118,7 +119,7 @@ export interface LayoutConfig {
   direction?: 'right' | 'down' | 'left' | 'up';
   density?: 'compact' | 'normal' | 'wide';
   placement?: 'straight' | 'compact';
-  engine?: 'elk' | 'dot';
+  engine?: 'auto' | 'dot' | 'circular' | 'elk';
   spacing?: number;
   elk?: Record<string, string>;
   hops?: boolean;
@@ -128,6 +129,7 @@ export interface ModelGroup {
   name: string;
   label: string;
   members: string[];
+  shape?: GroupShape;
   fill?: string;
   stroke?: string;
   dash?: number | string;

@@ -2,7 +2,7 @@
 import { REGISTRY, SHAPES } from './registry.mjs';
 import { THEMES } from './themes.mjs';
 import { DEFAULT_THEME } from './measure.mjs';
-import { DATAPATH_KEYS, FSM_KEYS, LAYOUT, MAX_LAYER, MODES, MODULE_KEYS, SIDES, STATE_SHAPES } from './grammar.mjs';
+import { DATAPATH_KEYS, FSM_KEYS, GROUP_SHAPES, LAYOUT, MAX_LAYER, MODES, MODULE_KEYS, SIDES, STATE_SHAPES } from './grammar.mjs';
 
 const width = { type: 'integer', minimum: 1 };
 const optSchema = (kind) => ({
@@ -154,7 +154,7 @@ export function schema() {
         properties: {
           direction: { enum: LAYOUT.direction },
           density: { enum: LAYOUT.density },
-          engine: { enum: LAYOUT.engine, description: 'fsm only: dot (Graphviz, curved, default) or elk (orthogonal)' },
+          engine: { enum: LAYOUT.engine, description: 'fsm only: auto (default; circular for cyclic FSMs, dot otherwise), dot (layered), circular (ring/radial), or elk (orthogonal)' },
           placement: { enum: LAYOUT.placement },
           spacing: { type: 'number', exclusiveMinimum: 0, maximum: 1000 },
           elk: { type: 'object', additionalProperties: { type: 'string' } },
@@ -170,6 +170,7 @@ export function schema() {
             label: { type: 'string' },
             members: { type: 'array', items: { type: 'string' } },
             groups: { type: 'array', items: { type: 'string' } },
+            shape: { enum: GROUP_SHAPES, description: 'group outline shape: rect (default rounded rectangle), ellipse, or circle' },
             fill: { type: 'string' },
             stroke: { type: 'string' },
             dash: dashSchema,

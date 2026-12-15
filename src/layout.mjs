@@ -81,7 +81,7 @@ function stateSize(s, f) {
 export async function layout(model) {
   const fs = Number({ ...DEFAULT_THEME, ...model.theme }.fontSize), f = fonts(fs);
   const lay = model.layout ?? {}, dir = DIR[lay.direction] ?? 'RIGHT', inSide = IN_SIDE[dir];
-  if (model.mode === 'fsm' && (lay.engine ?? 'dot') === 'dot') return layoutDot(model, (s) => stateSize(s, f), f, dir);   // no ELK options needed
+  if (model.mode === 'fsm' && (lay.engine ?? 'auto') !== 'elk') return layoutDot(model, (s) => stateSize(s, f), f, dir);   // no ELK options needed
   const sp = DENSITY[lay.density] ?? DENSITY.normal;
   const placementOpts = PLACEMENT[lay.placement] ?? PLACEMENT.straight;
   const spacingOpts = {
@@ -237,6 +237,7 @@ export async function layout(model) {
     const byState = new Map(out.children.map((c) => [c.id, c]));
     const loopCount = new Map();
     out.mode = 'fsm';
+    out.engine = 'elk';
     out.selfLoops = rawLoops.map((tr) => {
       const idx = loopCount.get(tr.from) ?? 0;
       loopCount.set(tr.from, idx + 1);
