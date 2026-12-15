@@ -139,11 +139,11 @@ test('net styles: dashed, bidir, thick, color and custom markers', async () => {
   assert.deepEqual(r.errors, []);
   wellFormed(r.svg);
   assert.match(r.svg, /stroke="#c00"[^>]*stroke-dasharray="4 3"/);
-  assert.match(r.svg, /stroke="#06c" stroke-width="4\.5"[^>]*marker-start="url\(#arrc\d+_s\)" marker-end="url\(#arrc\d+\)"/);
+  assert.match(r.svg, /stroke="#06c" stroke-width="4\.5"[^>]*marker-start="url\(#r\w+-arrc\d+_s\)" marker-end="url\(#r\w+-arrc\d+\)"/);
   assert.match(r.svg, /orient="auto-start-reverse"/);
-  assert.match(r.svg, /<marker id="arrc\d+"[^>]*><path[^>]*fill="#c00"\/>/);
-  assert.match(r.svg, /<marker id="arrc\d+_s"[^>]*orient="auto-start-reverse"><path[^>]*fill="#06c"\/>/);
-  assert.match(r.svg, /marker-start="url\(#arr_s\)"/);
+  assert.match(r.svg, /<marker id="r\w+-arrc\d+"[^>]*><path[^>]*fill="#c00"\/>/);
+  assert.match(r.svg, /<marker id="r\w+-arrc\d+_s"[^>]*orient="auto-start-reverse"><path[^>]*fill="#06c"\/>/);
+  assert.match(r.svg, /marker-start="url\(#r\w+-arr_s\)"/);
 });
 
 test('flat and nested groups: layout alignment, SVG order, and inspect()', async () => {

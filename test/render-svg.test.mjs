@@ -1,0 +1,69 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { render } from '../src/index.mjs';
+import { esc, num } from '../src/svg.mjs';
+
+const DP = 'inputs: {a: 8}\noutputs: {y: 8}\nblocks: {r: {type: reg}}\nnets: [a -> r.d, r.q -> y]\n';
+const FSM = 'states: {A: {initial: true}, B: {}}\ntransitions: [A -> B, B -> A]\n';
+const ids = (svg) => [...svg.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
+
+test('esc strips XML-illegal control characters and lone surrogates; num never prints Infinity', async () => {
+  assert.equal(esc('a\u0007b\u0000c\td￿\ud800<'), 'abc\td�&lt;');
+  assert.throws(() => num(1e308), /non-finite/);
+  assert.equal(num(1.25), '1.3');
+  const { svg } = await render('title: "bad\\a title"\n' + DP);
+  assert.ok(!/[\x00-\x08]/.test(svg));
+  assert.match(svg, />bad title</);
+});
+
+test('multi-line title sits above the diagram (last baseline 10px over the top)', async () => {
+  const { svg } = await render('title: "one\\ntwo\\nthree"\n' + DP);
+  const ys = [...svg.matchAll(/<tspan x="[^"]+" y="([^"]+)">/g)].slice(0, 3).map((m) => +m[1]);
+  assert.equal(ys.length, 3);
+  const reg = /<g id="[^"]+block-r"[^>]*>.*?<rect x="[^"]+" y="([^"]+)"/.exec(svg);
+  assert.ok(reg, 'block group present');
+  assert.ok(ys[2] <= +reg[1] - 9.9, `last title line ${ys[2]} above block top ${reg[1]}`);
+});
+
+test('ids: per-diagram default prefix, opts.idPrefix, unique ids, no unused FSM marker', async () => {
+  const a = (await render(DP)).svg, b = (await render(DP.replace('a: 8', 'a: 4'))).svg, f = (await render(FSM)).svg;
+  const pa = /aria-labelledby="(\w+)-rtldraw-title"/.exec(a)[1], pb = /aria-labelledby="(\w+)-rtldraw-title"/.exec(b)[1];
+  assert.notEqual(pa, pb);
+  assert.equal(/aria-labelledby="(\w+)-rtldraw-title"/.exec((await render(DP)).svg)[1], pa, 'stable for the same input');
+  for (const svg of [a, b, f]) {
+    const all = ids(svg);
+    assert.equal(new Set(all).size, all.length, 'ids unique within a diagram');
+    for (const [, ref] of svg.matchAll(/url\(#([^)]+)\)/g)) assert.ok(all.includes(ref), `dangling url(#${ref})`);
+  }
+  assert.ok(!ids(a).some((i) => ids(f).includes(i)), 'datapath and fsm ids never collide');
+  assert.ok(!f.includes('arrm'), 'FSM svg has no unused muted marker');
+  const own = (await render(DP, { idPrefix: 'x1-' })).svg;
+  assert.match(own, /aria-labelledby="x1-rtldraw-title"/);
+  assert.match(own, /<marker id="x1-arr"/);
+  assert.match((await render(DP, { idPrefix: '' })).svg, /<title id="rtldraw-title">/);
+});
+
+test('per-element id/class/data-name and <title> tooltips', async () => {
+  const { svg } = await render('inputs: {"a_b": 8}\noutputs: {y: 8}\nblocks: {r1: {type: reg}}\ngroups: {g: {label: Stage, members: [r1]}}\nnets: [a_b -> r1.d, r1.q -> y]\n', { idPrefix: 'p-' });
+  assert.match(svg, /<g id="p-block-r1" class="rtldraw-block" data-name="r1" data-type="reg"><title>r1<\/title>/);
+  assert.match(svg, /<g id="p-io-a_5f_b" class="rtldraw-io" data-name="a_b"><title>a_b<\/title>/);
+  assert.match(svg, /<g id="p-group-g" class="rtldraw-group" data-name="g"><title>Stage<\/title>/);
+  assert.match(svg, /class="rtldraw-net" data-name="a_b -&gt; r1.d"><title>a_b -&gt; r1.d<\/title><\/path>/);
+  const f = (await render(FSM.replace('A -> B,', 'A -> B: go,'), { idPrefix: 'q-' })).svg;
+  assert.match(f, /<g id="q-state-A" class="rtldraw-state" data-name="A"><title>A<\/title>/);
+  assert.match(f, /id="q-transition-1" class="rtldraw-transition" data-name="A -&gt; B: go"/);
+});
+
+test('tiny scale keeps a positive root size', async () => {
+  const { svg } = await render(DP, { scale: 0.00001 });
+  const [, w, h] = /<svg [^>]*width="([^"]+)" height="([^"]+)"/.exec(svg);
+  assert.ok(+w > 0 && +h > 0, `${w}x${h}`);
+});
+
+test('ELK direction down: initial arrow of a self-looping state comes from the left, clear of the loop', async () => {
+  const { svg } = await render('states: {A: {initial: true}, B: {}}\ntransitions: [A -> A, A -> B]\nlayout: {engine: elk, direction: down}\n');
+  const st = /<g id="[^"]+state-A"[^>]*>.*?<ellipse cx="([^"]+)" cy="([^"]+)" rx="([^"]+)"/.exec(svg);
+  const dot = /<circle cx="([^"]+)" cy="([^"]+)" r="3"/.exec(svg);
+  assert.equal(+dot[2], +st[2], 'arrow at the state centre line');
+  assert.ok(+dot[1] < +st[1] - +st[3], 'arrow starts left of the state');
+});
