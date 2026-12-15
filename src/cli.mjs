@@ -364,7 +364,8 @@ export async function run(argv, deps = {}) {
         signal?.throwIfAborted();
       } catch (e) {
         if (!(e instanceof ConvertError)) throw e;
-        const failure = new CliError(3, 'convert-failed', `${kind}: ${e.message}`, { format: kind, cause: e.code });
+        const prepared = Object.keys(plan).filter((k) => Object.hasOwn(buffers, k));
+        const failure = new CliError(3, 'convert-failed', `${kind}: ${e.message}`, { format: kind, cause: e.code, prepared });
         failure.outputs = result.outputs;
         throw failure;
       }

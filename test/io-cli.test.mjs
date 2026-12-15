@@ -139,6 +139,7 @@ test('late PDF failure preserves all siblings and reports cause and published pa
   });
   assert.equal(r.exit, 3);
   assert.equal(r.json().errors[0].format, 'pdf');
+  assert.deepEqual(r.json().errors[0].prepared, ['svg', 'png']);
   assert.match(r.json().errors[0].message, /bad PDF/);
   assert.doesNotMatch(r.json().errors[0].message, /install/);
   assert.deepEqual(r.json().outputs, { svg: null, png: null, pdf: null });

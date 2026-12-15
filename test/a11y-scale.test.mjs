@@ -14,8 +14,9 @@ test('svg root has role/aria and a <title> child (datapath + fsm, with/without s
     [FSM('My FSM'), 'My FSM'], [FSM(), 'rtldraw state machine'],
   ]) {
     const { svg } = await render(spec);
-    assert.match(svg, /^<svg [^>]*role="img" aria-labelledby="rtldraw-title">/);
-    assert.ok(svg.includes(`<title id="rtldraw-title">${expected}</title>`), expected);
+    assert.match(svg, /^<svg [^>]*role="img"/);
+    const titleId = svg.match(/^<svg [^>]*aria-labelledby="([^"]+)"/)?.[1];
+    assert.ok(titleId && svg.includes(`<title id="${titleId}">${expected}</title>`), expected);
   }
 });
 
