@@ -114,7 +114,7 @@ export async function layout(model) {
   const want = new Map();   // node id -> explicit layer (own or a group's), settled against the edges by graphOpts
   const constrain = (node, l) => { if (l != null) want.set(node.id, l); };
   // ELK scopes layer constraints to the enclosing graph: each node and group is constrained among its siblings
-  const graphOpts = (edges, nodeOf, rev = new Set()) => {
+  const graphOpts = (edges, nodeOf) => {
     const cons = new Map(want);
     // a group sits among its peers by its members' layers: first beats last beats the earliest stage.
     // shortcut: a group holding first and last members is pinned first (its last members are last only inside it) and a
@@ -126,29 +126,45 @@ export async function layout(model) {
     }
     // under INCLUDE_CHILDREN ELK ignores partitions inside groups: there the earliest stage is pinned first, the latest last.
     // shortcut: stages in between are ordered only by reversing edges, which blocks undo (port sides fix wire direction)
-    const ints = new Map(cons), span = new Map();
+    const ints = new Map([...cons].filter(([, l]) => typeof l === 'number')), span = new Map();
     for (const [id, l] of ints) {
-      const s = typeof l === 'number' && parent[id] && (span.get(parent[id]) ?? span.set(parent[id], [l, l]).get(parent[id]));
+      const s = parent[id] && (span.get(parent[id]) ?? span.set(parent[id], [l, l]).get(parent[id]));
       if (s) { s[0] = Math.min(s[0], l); s[1] = Math.max(s[1], l); }
     }
     for (const [id, l] of ints) {
-      const s = typeof l === 'number' && span.get(parent[id]);
+      const s = span.get(parent[id]);
       if (s && s[0] < s[1] && (l === s[0] || l === s[1])) cons.set(id, l === s[0] ? 'first' : 'last');
     }
     const chain = (id) => { const c = [id]; for (let p = parent[id]; p; p = parent[p]) c.push(p); return c; };
+    const pairs = []; // the two nodes (or groups around them) that are siblings in the graph holding each edge
     for (const e of edges) {
       const cu = chain(nodeOf(e.sources[0])), cv = chain(nodeOf(e.targets[0]));
       if (cu[0] === cv[0]) continue;
-      // the two nodes (or groups around them) that are siblings in the graph holding the edge
       const iu = cu.findIndex((x) => cv.includes(x)), iv = iu < 0 ? cv.length : cv.indexOf(cu[iu]);
-      let ru = cu[(iu < 0 ? cu.length : iu) - 1], rv = cv[iv - 1];
-      // real edges outvote stages: point them up the stages
-      if (ints.get(ru) > ints.get(rv)) { [e.sources, e.targets, ru, rv] = [e.targets, e.sources, rv, ru]; rev.add(e.id); }
+      pairs.push({ e, ru: cu[(iu < 0 ? cu.length : iu) - 1], rv: cv[iv - 1] });
+    }
+    // real edges outvote stages: point them up the stages
+    const up = (p) => { if (ints.get(p.ru) > ints.get(p.rv)) [p.e.sources, p.e.targets, p.ru, p.rv] = [p.e.targets, p.e.sources, p.rv, p.ru]; };
+    pairs.forEach(up);
+    // a free node fed by a later stage than it feeds (1 -> free -> 0) would leave ELK's partitions unsolvable (it crashes):
+    // it joins the latest stage feeding it, so its edge on to the earlier stage is turned round like any other
+    const lo = new Map(), hi = new Map(); // free node -> latest stage reaching it / earliest stage it reaches (via free nodes)
+    for (let more = true; more;) {
+      more = false;
+      for (const { ru, rv } of pairs) {
+        const a = ints.get(ru) ?? lo.get(ru), b = ints.get(rv) ?? hi.get(rv);
+        if (!cons.has(rv) && a > (lo.get(rv) ?? -Infinity)) { lo.set(rv, a); more = true; }
+        if (!cons.has(ru) && b < (hi.get(ru) ?? Infinity)) { hi.set(ru, b); more = true; }
+      }
+    }
+    for (const [x, l] of lo) if (l > hi.get(x)) { ints.set(x, l); cons.set(x, l); }
+    pairs.forEach(up);
+    for (const { ru, rv } of pairs) {
       const lu = cons.get(ru), lv = cons.get(rv);
       // ELK rejects an edge between two FIRST (or two LAST) nodes: unpin its inner end
       if (lu === lv && LC[lu]) cons.delete(lu === 'first' ? rv : ru);
     }
-    let partitioned = false;
+  let partitioned = false;
     for (const [id, l] of cons) {
       const node = byId.get(id);
       node.layoutOptions = { ...node.layoutOptions, ...layerOpts(l) };
@@ -157,7 +173,7 @@ export async function layout(model) {
     const parts = { 'elk.partitioning.activate': 'true' };
     if (partitioned) for (const gnode of groupNodes.values()) Object.assign(gnode.layoutOptions, parts);
     // partitions only order nodes of one connected component
-    return [rev, partitioned ? { ...parts, 'elk.separateConnectedComponents': 'false' } : {}];
+    return partitioned ? { ...parts, 'elk.separateConnectedComponents': 'false' } : {};
   };
 
   if (model.mode === 'fsm') {
@@ -186,7 +202,7 @@ export async function layout(model) {
         ...(tr.label && { labels: [{ text: tr.label, width: measure(tr.label, f.bus) + 10, height: f.bus + extraH(tr.label, f.bus) + 6 }] }),
       });
     });
-    const [rev, partOpts] = graphOpts(edges, (id) => id);
+    const src = new Map(edges.map((e) => [e.id, e.sources[0]])), partOpts = graphOpts(edges, (id) => id);
     const graph = {
       id: 'root', children: rootChildren, edges,
       layoutOptions: {
@@ -198,8 +214,9 @@ export async function layout(model) {
         ...partOpts, ...lay.elk,
       },
     };
-    const out = flatten(await elkLayout(graph, byId), byId, trMap, 'transition');
-    unreverse(out.edges, rev);
+    const warnings = [], out = flatten(await elkLayout(graph, byId, warnings), byId, trMap, 'transition');
+    unreverse(out.edges, src);
+    out.warnings = warnings;
     const byState = new Map(out.children.map((c) => [c.id, c]));
     const loopCount = new Map();
     out.mode = 'fsm';
@@ -271,11 +288,11 @@ export async function layout(model) {
   }
   // a wire to an I/O on the side against its flow runs backwards for ELK, which rejects edges out of LAST / into FIRST nodes
   const nodeOf = (p) => p.split(/[.:]/)[0];
-  const flips = new Set();
+  const src = new Map(edges.map((e) => [e.id, e.sources[0]]));
   for (const e of edges) {
-    if (flipped.has(nodeOf(e.sources[0])) || flipped.has(nodeOf(e.targets[0]))) { [e.sources, e.targets] = [e.targets, e.sources]; flips.add(e.id); }
+    if (flipped.has(nodeOf(e.sources[0])) || flipped.has(nodeOf(e.targets[0]))) [e.sources, e.targets] = [e.targets, e.sources];
   }
-  const [rev, partOpts] = graphOpts(edges, nodeOf, flips);
+  const partOpts = graphOpts(edges, nodeOf);
   const graph = {
     id: 'root', children: rootChildren, edges,
     layoutOptions: {
@@ -286,8 +303,9 @@ export async function layout(model) {
       ...partOpts, ...lay.elk,
     },
   };
-  const out = flatten(await elkLayout(graph, byId), byId, nets, 'net', info);
-  unreverse(out.edges, rev);
+  const warnings = [], out = flatten(await elkLayout(graph, byId, warnings), byId, nets, 'net', info);
+  unreverse(out.edges, src);
+  out.warnings = warnings;
   if (halves.size) {
     const byEdge = new Map(out.edges.map((e) => [e.id, e]));
     for (const [id, id2] of halves) {
@@ -318,28 +336,43 @@ function straighten(pts) {
   return out;
 }
 
-// Undo the edge reversals made for ELK: endpoints, section order and the section's shape/section references.
-function unreverse(edges, rev) {
+// Undo the edge reversals made for ELK (an edge is reversed when it no longer starts at its original source):
+// endpoints, section order and the section's shape/section references.
+function unreverse(edges, src) {
   const flip = (sc) => ({
     ...sc, startPoint: sc.endPoint, endPoint: sc.startPoint, bendPoints: sc.bendPoints && [...sc.bendPoints].reverse(),
     incomingShape: sc.outgoingShape, outgoingShape: sc.incomingShape, incomingSections: sc.outgoingSections, outgoingSections: sc.incomingSections,
   });
   for (const e of edges) {
-    if (!rev.has(e.id)) continue;
+    if (e.sources[0] === src.get(e.id)) continue;
     e.sections = (e.sections ?? []).reverse().map(flip);
     [e.sources, e.targets] = [e.targets, e.sources];
   }
 }
 
-// ELK rejects some layer constraints it can't honour (an edge between two FIRST nodes...). The pre-pass avoids the known
-// cases; anything left drops the named node's pin and retries, so a valid spec always lays out.
-export async function elkLayout(graph, byId) {
-  for (;;) {
+// ELK rejects some constraint mixes the pre-pass doesn't foresee (an edge between two FIRST nodes, a pinned node in a
+// partitioned graph...). Relax one thing per retry, most specific first, and say what was dropped: a valid spec always
+// lays out, in at most 5 ELK calls.
+const PIN = 'elk.layered.layering.layerConstraint', PART = 'elk.partitioning.partition', ORDER = 'elk.layered.considerModelOrder.strategy';
+export async function elkLayout(graph, byId, warnings = []) {
+  const nodes = () => [...byId.values(), graph];
+  const warn = (message) => warnings.push({ code: 'layout-relaxed', severity: 'warning', message, path: 'layout', line: null, col: null });
+  for (let named = true; ;) {
     try { return await elk.layout(graph); } catch (err) {
-      const m = /Node '([^']+)' has its layer constraint/.exec(err?.message ?? '');
-      const lo = m && byId.get(m[1].split('.').at(-1))?.layoutOptions;
-      if (!lo?.['elk.layered.layering.layerConstraint']) throw err;
-      delete lo['elk.layered.layering.layerConstraint'];
+      const msg = String(err?.message ?? err);
+      // the node path joins ids with '.', and ids may hold quotes: match the full tail, longest id first
+      const hit = named && /has its layer constraint/.test(msg) &&
+        [...byId.keys()].sort((a, b) => b.length - a.length).find((id) => byId.get(id).layoutOptions?.[PIN] && msg.includes(`.${id}' has its layer constraint`));
+      const pinned = nodes().filter((n) => n.layoutOptions?.[PIN]), parted = nodes().filter((n) => n.layoutOptions?.[PART]);
+      if (/hierarchical ports/.test(msg) && graph.layoutOptions[ORDER] !== 'NONE') graph.layoutOptions[ORDER] = 'NONE'; // ELK bug, no visible loss
+      else if (hit) { delete byId.get(hit).layoutOptions[PIN]; named = false; warn(`layer pin of '${hit}' dropped: ELK can't honour it with these wires`); }
+      else if (parted.length) {
+        for (const n of nodes()) { delete n.layoutOptions?.[PART]; delete n.layoutOptions?.['elk.partitioning.activate']; }
+        warn('layer stages dropped: ELK can\'t order these wires by them');
+      } else if (pinned.length) {
+        for (const n of pinned) delete n.layoutOptions[PIN];
+        warn('first/last layer pins and I/O sides dropped: ELK can\'t honour them with these wires');
+      } else throw err;
     }
   }
 }

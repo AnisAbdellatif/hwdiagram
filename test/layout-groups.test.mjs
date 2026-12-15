@@ -379,3 +379,58 @@ test('ELK: a layer constraint ELK still rejects is dropped instead of failing th
   const out = await elkLayout({ id: 'root', layoutOptions: { 'elk.algorithm': 'layered' }, children: [...byId.values()], edges: [{ id: 'e', sources: ['a'], targets: ['b'] }] }, byId);
   assert.ok(out.children.length === 2 && [...byId.values()].some((v) => !v.layoutOptions['elk.layered.layering.layerConstraint']));
 });
+
+const lay = async (spec) => layout(parse(spec).model);
+const reg = (layer) => ({ type: 'reg', ...(layer !== undefined && { layer }) });
+
+test('H1: a wire turned for both an against-flow I/O and the stages keeps its direction', async () => {
+  for (const [spec, from, to] of [
+    [{ inputs: { i: { width: 1, side: 'E' } }, outputs: { o: 1 }, blocks: { a: reg(1), b: reg(2) }, groups: { g: { members: ['a', 'i'] } }, nets: ['i -> b.d', 'b.q -> a.d', 'a.q -> o'] }, 'i:io', 'b.d'],
+    [{ inputs: { i: 1 }, outputs: { o: { width: 1, side: 'W' } }, blocks: { a: reg(2), b: reg(1) }, groups: { g: { members: ['a', 'o'] } }, nets: ['i -> a.d', 'a.q -> b.d', 'b.q -> o'] }, 'b.q', 'o:io'],
+  ]) {
+    const g = await lay(spec), e = g.edges.find((x) => x.targets[0] === to);
+    assert.equal(e.sources[0], from);
+    const n = g.children.find((c) => c.id === to.split(/[.:]/)[0]), end = e.sections[0].endPoint;
+    assert.ok(end.x >= n.x - 1 && end.x <= n.x + n.width + 1, `arrow ends at ${to}`);
+  }
+});
+
+test('H4: ELK hierarchical-port failure retries without model order', async () => {
+  const g = await lay({
+    inputs: { i: 1, j: { width: 1, side: 'N' } }, outputs: { o: 1, p: { width: 1, side: 'W' } },
+    blocks: { a: reg('first'), b: reg(), c: reg(), d: reg(1) },
+    groups: { g: { members: ['a', 'd', 'o'] }, h: { members: ['b', 'c'] } },
+    nets: ['a.q -> b.d', 'c.q -> d.d', 'i -> o', 'a.q -> p', 'j -> a.d'],
+  });
+  assert.equal(g.edges.length, 5);
+  assert.deepEqual(g.warnings, []);
+});
+
+test('H5: a pin ELK rejects is dropped (with a warning) even when names hold quotes; retries stay bounded', async () => {
+  for (const p of ['p', "p'x"]) {
+    const g = await lay({ blocks: { a: reg(1), b: reg(2), c: reg('last') }, groups: { "g'": { members: ['a', p] } }, outputs: { [p]: 1 }, nets: [`b.q -> ${p}`] });
+    assert.equal(g.edges.length, 1);
+    assert.match(g.warnings[0].message, new RegExp(`'${p}'`));
+  }
+  const spec = { blocks: { c: reg('last') }, groups: {}, outputs: {}, nets: [] };
+  for (let k = 0; k < 30; k++) {
+    Object.assign(spec.blocks, { [`a${k}`]: reg(1), [`b${k}`]: reg(2) });
+    spec.outputs[`p${k}`] = 1; spec.groups[`g${k}`] = { members: [`a${k}`, `p${k}`] }; spec.nets.push(`b${k}.q -> p${k}`);
+  }
+  const g = await lay(spec);
+  assert.equal(g.edges.length, 30);
+  assert.ok(g.warnings.length <= 3, 'one relaxation per ELK retry, at most 3 that warn');
+});
+
+test('H6: a free node between a later and an earlier stage joins the later one instead of crashing ELK', async () => {
+  const xs = (g) => Object.fromEntries(g.children.map((c) => [c.id, c.x]));
+  for (const spec of [
+    { states: { a: { layer: 2 }, b: { layer: 1 }, c: {}, d: { layer: 0 } }, transitions: ['a -> b', 'b -> c', 'c -> d'], layout: { engine: 'elk' } },
+    { inputs: { i: 1 }, outputs: { o: 1 }, blocks: { a: reg(2), b: reg(1), c: reg(), d: reg(0) }, nets: ['i -> a.d', 'a.q -> b.d', 'b.q -> c.d', 'c.q -> d.d', 'd.q -> o'] },
+  ]) {
+    const g = await lay(spec), x = xs(g);
+    assert.deepEqual(g.warnings, []);
+    assert.ok(x.d < x.b && x.b < x.a, JSON.stringify(x));
+    assert.equal(g.edges.find((e) => e.sources[0].startsWith('c')).targets[0][0], 'd', 'c -> d keeps its direction');
+  }
+});
