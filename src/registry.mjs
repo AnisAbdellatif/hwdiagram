@@ -3,7 +3,10 @@
 // draw(c, n, b): c = render context { S, sw, paint, text, line, t, f, fs }, n = { x, y, w, h, ports[{side,name,px,py}] }.
 import { measure, bands, extraH } from './measure.mjs';
 
-const idx = (p, k) => Array.from({ length: k }, (_, i) => `${p}${i}`);
+import { CLOCKED, isObj, okWidth } from './grammar.mjs';
+
+// Invalid options can still reach registry callbacks while collecting parse diagnostics.
+const idx = (p, k, fallback = 2) => Array.from({ length: Number.isInteger(k) && k >= 1 && k <= 16 ? k : fallback }, (_, i) => `${p}${i}`);
 const maxW = (list, sz) => Math.max(0, ...list.map((p) => measure(p, sz)));
 // dirs(ports) -> { port: 'in'|'out' } for default ports, or null (unknown): E is output, the rest inputs
 const sideDirs = (ports) => Object.fromEntries(Object.entries(ports).flatMap(([s, l]) => l.map((p) => [p, s === 'E' ? 'out' : 'in'])));
@@ -34,7 +37,6 @@ export const SHAPES = {
   },
 };
 
-import { CLOCKED } from './grammar.mjs';
 const OP_BOX = new Set(['adder', 'decoder']);
 
 function boxSize(b, { fs, f }) {
@@ -120,8 +122,8 @@ function orDraw(c, { x, y, w, h, ports }, b) {
   return s;
 }
 const nGate = (draw, what) => ({
-  options: { n: 'int' }, ports: (b) => ({ W: idx('in', b.n ?? 2), E: ['y'] }), dirs: sideDirs,
-  widthGroups: (b) => [[...idx('in', b.n ?? 2), 'y']],
+  options: { n: 'int' }, ports: (b) => ({ W: idx('in', b.n), E: ['y'] }), dirs: sideDirs,
+  widthGroups: (b) => [[...idx('in', b.n), 'y']],
   size: (b) => [52, 22 * Math.max(b.ports.W.length, 2) + 12], draw,
   example: `blocks: {g: {type: ${what}, n: 3}}`, doc: `${what.toUpperCase()} gate, inputs in0..in{n-1} (n default 2) -> output y`,
 });
@@ -129,7 +131,10 @@ const nGate = (draw, what) => ({
 const boxMargins = (b, fs) => bands(b, fs);
 
 // split/concat: parts [8, 8] (names p0, p1) or {hi: 8, lo: 8}; first part = most significant bits
-const partList = (b, p) => (Array.isArray(b.parts) ? b.parts.map((w, i) => [`${p}${i}`, w]) : Object.entries(b.parts ?? { [`${p}0`]: 1, [`${p}1`]: 1 }));
+function partList({ parts }, p) {
+  const list = Array.isArray(parts) ? parts.map((w, i) => [`${p}${i}`, w]) : isObj(parts) ? Object.entries(parts) : [];
+  return list.length && list.length <= 64 && list.every(([, w]) => okWidth(w)) ? list : [[`${p}0`, 1], [`${p}1`, 1]];
+}
 const partRanges = (b, p) => {
   let hi = partList(b, p).reduce((a, [, w]) => a + w, 0);
   return Object.fromEntries(partList(b, p).map(([n, w]) => { const r = w > 1 ? `[${hi - 1}:${hi - w}]` : `[${hi - 1}]`; hi -= w; return [n, r]; }));
@@ -174,8 +179,8 @@ export const REGISTRY = {
     doc: 'clocked register: d (+ en when en: true) -> q, clock triangle; clk: true adds S port clk (clk: name wires it from that input); rst: true|async|sync adds S port rst; init: value is shown',
   },
   mux: {
-    options: { n: 'int', labels: 'list' }, ports: (b) => ({ W: idx('in', b.n ?? 2), S: ['sel'], E: ['y'] }), dirs: sideDirs,
-    widthGroups: (b) => [[...idx('in', b.n ?? 2), 'y']],
+    options: { n: 'int', labels: 'list' }, ports: (b) => ({ W: idx('in', b.n), S: ['sel'], E: ['y'] }), dirs: sideDirs,
+    widthGroups: (b) => [[...idx('in', b.n), 'y']],
     size: (b) => [34, 28 * Math.max(b.ports.W.length, 2) + 18],
     draw(c, { x, y, w, h, ports }, b) {
       const { S, text, line, f } = c, k = Math.min(14, h * 0.18), slope = (px) => k * (px - x) / w;
@@ -206,7 +211,7 @@ export const REGISTRY = {
   add: circleOp('+', 'add'),
   sub: circleOp('−', 'sub'),
   mul: circleOp('×', 'mul'),
-  cmp: circleOp('=', 'cmp'),
+  cmp: { ...circleOp('=', 'cmp'), widths: () => ({ y: 1 }), widthGroups: () => [['a', 'b']] },
   and: nGate(andDraw, 'and'),
   or: nGate(orDraw, 'or'),
   xor: nGate(orDraw, 'xor'),
@@ -233,8 +238,8 @@ export const REGISTRY = {
     example: 'blocks: {b: {type: buf, en: true}}', doc: 'buffer / tri-state (en: true adds S en): a -> y',
   },
   demux: {
-    options: { n: 'int', labels: 'list' }, ports: (b) => ({ W: ['a'], S: ['sel'], E: idx('y', b.n ?? 2) }), dirs: sideDirs,
-    widthGroups: (b) => [['a', ...idx('y', b.n ?? 2)]],
+    options: { n: 'int', labels: 'list' }, ports: (b) => ({ W: ['a'], S: ['sel'], E: idx('y', b.n) }), dirs: sideDirs,
+    widthGroups: (b) => [['a', ...idx('y', b.n)]],
     size: (b) => [34, 28 * Math.max(b.ports.E.length, 2) + 18],
     draw(c, { x, y, w, h, ports }, b) {
       const { S, text, line, f } = c, k = Math.min(14, h * 0.18), slope = (px) => k * (x + w - px) / w;
@@ -275,8 +280,8 @@ export const REGISTRY = {
   },
   decoder: {
     options: { n: 'int', en: 'bool' },
-    ports: (b) => ({ W: ['a', ...(b.en ? ['en'] : [])], E: idx('y', b.n ?? 4) }), dirs: sideDirs,
-    widths: (b) => ({ en: 1, ...Object.fromEntries(idx('y', b.n ?? 4).map((p) => [p, 1])) }), label: (name) => name,
+    ports: (b) => ({ W: ['a', ...(b.en ? ['en'] : [])], E: idx('y', b.n, 4) }), dirs: sideDirs,
+    widths: (b) => ({ en: 1, ...Object.fromEntries(idx('y', b.n, 4).map((p) => [p, 1])) }), label: (name) => name,
     size: boxSize, margins: boxMargins, draw: boxDraw,
     example: 'blocks: {dec: {type: decoder, n: 4, en: true}}', doc: 'decoder: a (+ en) -> 1-bit y0..y{n-1} (n default 4)',
   },

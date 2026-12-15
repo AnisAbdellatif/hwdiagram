@@ -98,3 +98,34 @@ test('each shape (and style overrides) renders well-formed, finite SVG', async (
     assert.equal(depth, 0, shape);
   }
 });
+
+test('registry bounds raw counts even during width inference', () => {
+  for (const entry of Object.values(REGISTRY).filter((e) => e.options.n)) {
+    for (const n of [17, Number.MAX_SAFE_INTEGER, Infinity, -1, 0, '5', 2.5]) {
+      for (const method of ['ports', 'widths', 'widthGroups']) {
+        assert.deepEqual(entry[method]?.({ n }), entry[method]?.({}), method);
+      }
+    }
+  }
+});
+
+test('split and concat reject non-collections and invalid part widths without inventing character ports', () => {
+  for (const type of ['split', 'concat']) {
+    const entry = REGISTRY[type];
+    for (const parts of ['8,8', [8, 0], { hi: '8' }, [], [1.5]]) {
+      assert.ok(parse({ blocks: { u: { type, parts } } }).errors.some(e => e.code === 'bad-option'));
+      assert.deepEqual(entry.ports({ parts }), entry.ports({}));
+      assert.deepEqual(entry.widths({ parts }), entry.widths({}));
+    }
+  }
+});
+
+test('cmp infers equal input widths and a one-bit result', () => {
+  const { model, errors, warnings } = parse({
+    inputs: { a: 12 }, blocks: { k: { type: 'const' }, c: { type: 'cmp' }, r: { type: 'reg' } },
+    nets: ['a -> c.a', 'k.y -> c.b', 'c.y -> r.d'],
+  });
+  assert.deepEqual(errors, []);
+  assert.deepEqual(model.nets.map(n => n.width), [12, 12, 1]);
+  assert.ok(!warnings.some(w => w.code === 'width-unknown'));
+});
