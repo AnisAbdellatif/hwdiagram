@@ -65,8 +65,7 @@ function clockEdgeAt(clk, kind, idx) {
 }
 
 function clockSegments(clk, startNs, endNs) {
-  const segs = [];
-  const edges = [];
+  const segs = [], edges = [];
   const kMin = Math.floor((startNs - clk.startNs) / clk.periodNs - clk.phase) - 1;
   const kMax = Math.ceil((endNs - clk.startNs) / clk.periodNs - clk.phase) + 1;
   for (let k = kMin; k <= kMax; k++) {
@@ -87,12 +86,32 @@ function clockSegments(clk, startNs, endNs) {
   return segs;
 }
 
+/** Greedy horizontal lane packing so adjacent labels/spans never overlap. */
+function packLanes(items, pad = 6) {
+  const laneEnds = [];
+  const sorted = items.map((it, idx) => ({ ...it, idx })).sort((a, b) => a.x0 - b.x0);
+  const out = new Array(items.length);
+  for (const it of sorted) {
+    let lane = laneEnds.findIndex((end) => end + pad <= it.x0);
+    if (lane < 0) { lane = laneEnds.length; laneEnds.push(-Infinity); }
+    laneEnds[lane] = it.x1;
+    out[it.idx] = lane;
+  }
+  return { lanes: out, count: laneEnds.length };
+}
+
 /** Parse and validate `mode: timing` specs. Returns a normalized timing model. */
 export function parseTiming(root, { section, err, warn, hint, okColour, okDash, nl }) {
+  const optColour = (v, dflt, who, path) => (v === undefined ? dflt : okColour(v) ? v : (err('bad-option', `${who}: invalid colour`, path), dflt));
+  const optDash = (v, dflt, who, path) => (v === undefined ? dflt : okDash(v) ? String(v) : (err('bad-option', `${who}: invalid dash`, path), dflt));
+  const checkKeys = (obj, valid, who, basePath) => {
+    for (const k of Object.keys(obj)) {
+      if (!valid.includes(k)) warn('unknown-key', `${who}: unknown key '${k}'`, [...basePath, k], { valid, suggestion: closest(k, valid) });
+    }
+  };
+
   const timeIn = section('time', isObj, 'a mapping like {unit: ns, duration: 1800ns, grid: 100ns}', {});
-  for (const k of Object.keys(timeIn)) {
-    if (!TIME_KEYS.includes(k)) warn('unknown-key', `time: unknown key '${k}'`, ['time', k], { valid: TIME_KEYS, suggestion: closest(k, TIME_KEYS) });
-  }
+  checkKeys(timeIn, TIME_KEYS, 'time', ['time']);
   const unit = timeIn.unit ?? 'ns';
   if (!TIME_UNITS.includes(unit)) err('bad-timing', `time.unit must be one of ${TIME_UNITS.join(', ')}, got ${JSON.stringify(unit)}`, ['time', 'unit'], { valid: TIME_UNITS, suggestion: closest(unit, TIME_UNITS) });
   const defUnit = TIME_UNITS.includes(unit) ? unit : 'ns';
@@ -106,12 +125,13 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
     durationNs = parseTimeVal(timeIn.duration, defUnit);
     if (!(durationNs > 0)) err('bad-timing', `time.duration must be a positive time like '1800ns'`, ['time', 'duration']);
   }
-  const bands = timeIn.bands !== undefined ? !!timeIn.bands : true;
-  if (timeIn.bands !== undefined && typeof timeIn.bands !== 'boolean') err('bad-timing', 'time.bands must be true or false', ['time', 'bands']);
-  const lines = timeIn.lines !== undefined ? !!timeIn.lines : false;
-  if (timeIn.lines !== undefined && typeof timeIn.lines !== 'boolean') err('bad-timing', 'time.lines must be true or false', ['time', 'lines']);
-  const ticks = timeIn.ticks !== undefined ? !!timeIn.ticks : false;
-  if (timeIn.ticks !== undefined && typeof timeIn.ticks !== 'boolean') err('bad-timing', 'time.ticks must be true or false', ['time', 'ticks']);
+  const boolOpt = (k, dflt) => {
+    if (timeIn[k] === undefined) return dflt;
+    if (typeof timeIn[k] === 'boolean') return timeIn[k];
+    err('bad-timing', `time.${k} must be true or false`, ['time', k]);
+    return dflt;
+  };
+  const bands = boolOpt('bands', true), lines = boolOpt('lines', false), ticks = boolOpt('ticks', false);
   let traceWidth = null;
   if (timeIn.width !== undefined) {
     if (typeof timeIn.width === 'number' && Number.isFinite(timeIn.width) && timeIn.width >= 100 && timeIn.width <= 4000) traceWidth = timeIn.width;
@@ -129,13 +149,11 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
     const sp = ['signals', name];
     if (badName(name)) err('bad-name', `'${name}' is not a valid signal name (${BAD_NAME_HINT})`, sp);
     if (s0 === null || s0 === undefined) {
-      signals[name] = { name, label: name, sub: null, kind: 'bit', init: { state: '0' }, raw: {} };
+      signals[name] = { name, label: name, sub: null, kind: 'data', init: { state: '0' }, raw: {} };
       continue;
     }
     if (!isObj(s0)) { err('bad-structure', `signal '${name}' must be a mapping`, sp); continue; }
-    for (const k of Object.keys(s0)) {
-      if (!SIGNAL_KEYS.includes(k)) warn('unknown-key', `signal '${name}': unknown key '${k}'`, [...sp, k], { valid: SIGNAL_KEYS, suggestion: closest(k, SIGNAL_KEYS) });
-    }
+    checkKeys(s0, SIGNAL_KEYS, `signal '${name}'`, sp);
     const label = s0.label !== undefined ? (typeof s0.label === 'string' ? nl(s0.label) : (err('bad-option', `signal '${name}': label must be a string`, [...sp, 'label']), name)) : name;
     const isClock = s0.freq !== undefined || s0.period !== undefined;
     let sub = null;
@@ -178,13 +196,12 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
       clocks[name] = clk;
     } else {
       const init = s0.init !== undefined ? parseStateVal(s0.init, `signal '${name}'.init`, [...sp, 'init'], err, okColour) : { state: '0' };
-      const fill = s0.fill !== undefined ? (okColour(s0.fill) ? s0.fill : (err('bad-option', `signal '${name}': invalid fill colour`, [...sp, 'fill']), undefined)) : undefined;
-      const stroke = s0.stroke !== undefined ? (okColour(s0.stroke) ? s0.stroke : (err('bad-option', `signal '${name}': invalid stroke colour`, [...sp, 'stroke']), undefined)) : undefined;
+      const fill = optColour(s0.fill, undefined, `signal '${name}'`, [...sp, 'fill']);
+      const stroke = optColour(s0.stroke, undefined, `signal '${name}'`, [...sp, 'stroke']);
       signals[name] = { name, label, sub, kind: 'data', init, ...(fill && { fill }), ...(stroke && { stroke }), raw: s0 };
     }
   }
 
-  // Validate grid option
   let gridNs = null, gridPhaseNs = 0;
   if (timeIn.grid !== undefined && timeIn.grid !== false) {
     if (typeof timeIn.grid === 'string' && Object.hasOwn(clocks, timeIn.grid)) {
@@ -198,7 +215,6 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
     }
   }
 
-  // Time expression parser with lazy dependency resolution across signals
   const resolvedEvents = new Map();
   const visiting = new Set();
 
@@ -302,7 +318,6 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
     const sp = ['signals', name], s0 = sig.raw;
     const events = [];
 
-    // 1. Synchronous sequence: clock + edge + start + bits/seq + end
     let seqClk = null;
     if (s0.clock !== undefined) {
       if (typeof s0.clock === 'string' && Object.hasOwn(clocks, s0.clock)) seqClk = clocks[s0.clock];
@@ -334,7 +349,6 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
       }
     }
 
-    // 2. Explicit `at:` events (list of "timeExpr: val", {at, val|bus, ...}, or mapping)
     if (s0.at !== undefined) {
       const addEv = (tExpr, valRaw, p) => {
         const t = resolveTimeExpr(tExpr, p);
@@ -342,8 +356,9 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
         const val = parseStateVal(valRaw, `signal '${name}'.at`, p, err, okColour);
         if (val.state === 'pulse') {
           if (!seqClk) { err('bad-timing', `signal '${name}': 'pulse' requires 'clock: <clockName>' on the signal`, p); return; }
-          events.push({ t, val: { state: '1' }, path: p, explicit: true });
-          events.push({ t: t + seqClk.periodNs, val: { state: '0' }, path: p, explicit: true });
+          const active = sig.init.state === '1' ? '0' : '1', idle = sig.init.state === '1' ? '1' : '0';
+          events.push({ t, val: { state: active }, path: p, explicit: true });
+          events.push({ t: t + seqClk.periodNs, val: { state: idle }, path: p, explicit: true });
         } else {
           events.push({ t, val, path: p, explicit: true });
         }
@@ -392,15 +407,12 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
 
   for (const name of sigNames) resolveSignal(name);
 
-  // Parse vertical markers
   const mdefs = section('markers', Array.isArray, 'a list of vertical marker objects {at, label, pos?, from?, to?, color?}', []);
   const markers = [];
   mdefs.forEach((m0, i) => {
     const mp = ['markers', i];
     if (!isObj(m0)) { err('bad-structure', `marker #${i + 1} must be a mapping`, mp); return; }
-    for (const k of Object.keys(m0)) {
-      if (!MARKER_KEYS.includes(k)) warn('unknown-key', `marker #${i + 1}: unknown key '${k}'`, [...mp, k], { valid: MARKER_KEYS, suggestion: closest(k, MARKER_KEYS) });
-    }
+    checkKeys(m0, MARKER_KEYS, `marker #${i + 1}`, mp);
     if (m0.at === undefined) { err('bad-timing', `marker #${i + 1}: missing 'at'`, mp); return; }
     const t = resolveTimeExpr(m0.at, [...mp, 'at']);
     const label = m0.label !== undefined ? nl(String(m0.label)) : '';
@@ -411,28 +423,17 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
         err('unknown-signal', `marker #${i + 1}: unknown signal '${m0[endKey]}'`, [...mp, endKey], hint(String(m0[endKey]), sigNames));
       }
     }
-    let color = '#e69f00';
-    if (m0.color !== undefined) {
-      if (okColour(m0.color)) color = m0.color;
-      else err('bad-option', `marker #${i + 1}: invalid color`, [...mp, 'color']);
-    }
-    let dash = '4 3';
-    if (m0.dash !== undefined) {
-      if (okDash(m0.dash)) dash = String(m0.dash);
-      else err('bad-option', `marker #${i + 1}: invalid dash`, [...mp, 'dash']);
-    }
+    const color = optColour(m0.color, '#e69f00', `marker #${i + 1}`, [...mp, 'color']);
+    const dash = optDash(m0.dash, '4 3', `marker #${i + 1}`, [...mp, 'dash']);
     if (t !== null) markers.push({ t, label, pos, from: m0.from ?? null, to: m0.to ?? null, color, dash, path: mp });
   });
 
-  // Parse horizontal interval spans
   const spDefs = section('spans', Array.isArray, 'a list of horizontal interval objects {from, to, label?, pos?, color?}', []);
   const spans = [];
   spDefs.forEach((s0, i) => {
     const mp = ['spans', i];
     if (!isObj(s0)) { err('bad-structure', `span #${i + 1} must be a mapping`, mp); return; }
-    for (const k of Object.keys(s0)) {
-      if (!SPAN_KEYS.includes(k)) warn('unknown-key', `span #${i + 1}: unknown key '${k}'`, [...mp, k], { valid: SPAN_KEYS, suggestion: closest(k, SPAN_KEYS) });
-    }
+    checkKeys(s0, SPAN_KEYS, `span #${i + 1}`, mp);
     if (s0.from === undefined || s0.to === undefined) { err('bad-timing', `span #${i + 1}: requires both 'from' and 'to'`, mp); return; }
     const t0 = resolveTimeExpr(s0.from, [...mp, 'from']);
     const t1 = resolveTimeExpr(s0.to, [...mp, 'to']);
@@ -441,11 +442,7 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
     if (!MARKER_POS.includes(pos) && !Object.hasOwn(signals, pos)) {
       err('bad-option', `span #${i + 1}: pos must be 'top', 'bottom', or a signal name`, [...mp, 'pos'], hint(String(pos), [...MARKER_POS, ...sigNames]));
     }
-    let color = '#2563eb';
-    if (s0.color !== undefined) {
-      if (okColour(s0.color)) color = s0.color;
-      else err('bad-option', `span #${i + 1}: invalid color`, [...mp, 'color']);
-    }
+    const color = optColour(s0.color, '#2563eb', `span #${i + 1}`, [...mp, 'color']);
     if (t0 !== null && t1 !== null) {
       const a = Math.min(t0, t1), b = Math.max(t0, t1);
       if (b - a <= EPS) warn('bad-timing', `span #${i + 1}: zero-width interval`, mp);
@@ -453,35 +450,23 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
     }
   });
 
-  // Parse causal transition arrows
   const arDefs = section('arrows', Array.isArray, 'a list of transition arrows {from, to, label?, color?, dash?}', []);
   const arrows = [];
   arDefs.forEach((a0, i) => {
     const ap = ['arrows', i];
     if (!isObj(a0)) { err('bad-structure', `arrow #${i + 1} must be a mapping`, ap); return; }
-    for (const k of Object.keys(a0)) {
-      if (!ARROW_KEYS.includes(k)) warn('unknown-key', `arrow #${i + 1}: unknown key '${k}'`, [...ap, k], { valid: ARROW_KEYS, suggestion: closest(k, ARROW_KEYS) });
-    }
+    checkKeys(a0, ARROW_KEYS, `arrow #${i + 1}`, ap);
     if (a0.from === undefined || a0.to === undefined) { err('bad-timing', `arrow #${i + 1}: requires both 'from' and 'to'`, ap); return; }
     const r0 = resolveTimeExpr(a0.from, [...ap, 'from'], true);
     const r1 = resolveTimeExpr(a0.to, [...ap, 'to'], true);
     if (r0 && !r0.sigName) err('bad-timing', `arrow #${i + 1}: 'from' must reference a signal edge like 'clk.rise[0]'`, [...ap, 'from']);
     if (r1 && !r1.sigName) err('bad-timing', `arrow #${i + 1}: 'to' must reference a signal edge like 'data.change[0]'`, [...ap, 'to']);
     const label = a0.label !== undefined ? nl(String(a0.label)) : '';
-    let color = '#0284c7';
-    if (a0.color !== undefined) {
-      if (okColour(a0.color)) color = a0.color;
-      else err('bad-option', `arrow #${i + 1}: invalid color`, [...ap, 'color']);
-    }
-    let dash = null;
-    if (a0.dash !== undefined) {
-      if (okDash(a0.dash)) dash = String(a0.dash);
-      else err('bad-option', `arrow #${i + 1}: invalid dash`, [...ap, 'dash']);
-    }
+    const color = optColour(a0.color, '#0284c7', `arrow #${i + 1}`, [...ap, 'color']);
+    const dash = optDash(a0.dash, null, `arrow #${i + 1}`, [...ap, 'dash']);
     if (r0?.sigName && r1?.sigName) arrows.push({ t0: r0.t, fromSig: r0.sigName, t1: r1.t, toSig: r1.sigName, label, color, dash, path: ap });
   });
 
-  // Infer duration if omitted
   if (durationNs === null) {
     let maxT = tStart;
     for (const evs of resolvedEvents.values()) for (const ev of evs) if (ev.t > maxT) maxT = ev.t;
@@ -493,13 +478,11 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
   }
   const tEnd = tStart + durationNs;
 
-  // Out-of-range warnings
   const outOfRange = (t) => t < tStart - EPS || t > tEnd + EPS;
   for (const m of markers) if (outOfRange(m.t)) warn('timing-out-of-range', `marker '${m.label || 'unnamed'}' falls outside [${tStart}, ${tEnd}]ns`, m.path);
   for (const sp of spans) if (outOfRange(sp.t0) || outOfRange(sp.t1)) warn('timing-out-of-range', `span '${sp.label || 'unnamed'}' extends outside [${tStart}, ${tEnd}]ns`, sp.path);
   for (const ar of arrows) if (outOfRange(ar.t0) || outOfRange(ar.t1)) warn('timing-out-of-range', `arrow '${ar.label || 'unnamed'}' falls outside [${tStart}, ${tEnd}]ns`, ar.path);
 
-  // Materialize segments for every signal over [tStart, tEnd]
   const signalRows = sigNames.map((name) => {
     const sig = signals[name];
     if (!sig) return null;
@@ -553,17 +536,52 @@ export function layoutTiming(model) {
   const minTraceW = Number.isFinite(minPeriodNs) ? Math.min(1800, Math.max(680, (time.durationNs / minPeriodNs) * 10)) : 680;
   const traceW = time.width ?? minTraceW;
   const traceX = maxLabelW + 18;
-  const rowH = 18, rowPitch = 28;
-  const hasTopMarker = markers.some((m) => m.pos === 'top' && m.label);
-  const hasTopSpan = spans.some((s) => s.pos === 'top');
-  const topY = (hasTopMarker ? 24 : 6) + (hasTopSpan ? 22 : 0);
+  const xOf = (tNs) => traceX + ((tNs - time.startNs) / time.durationNs) * traceW;
+  const msz = Math.max(9, labelSz - 0.5), ssz = Math.max(9, subSz);
+
+  // Compute non-overlapping lane assignments for markers and spans ahead of row Y placement
+  const packMarkers = (pos) => {
+    const items = markers.filter((m) => m.pos === pos && m.label && m.t >= time.startNs - EPS && m.t <= time.endNs + EPS)
+      .map((m) => { const mx = xOf(m.t), w = measure(m.label, msz); return { m, x0: mx - w / 2, x1: mx + w / 2 }; });
+    const { lanes, count } = packLanes(items, 6);
+    const map = new Map();
+    items.forEach((it, idx) => map.set(it.m, lanes[idx]));
+    return { map, count };
+  };
+  const packSpans = (pos) => {
+    const items = spans.filter((sp) => sp.pos === pos && sp.t1 >= time.startNs - EPS && sp.t0 <= time.endNs + EPS)
+      .map((sp) => {
+        const x0 = xOf(Math.max(time.startNs, sp.t0)), x1 = xOf(Math.min(time.endNs, sp.t1));
+        const lw = sp.label ? measure(sp.label, ssz) : 0, cx = (x0 + x1) / 2;
+        return { sp, x0: Math.min(x0, cx - lw / 2), x1: Math.max(x1, cx + lw / 2) };
+      });
+    const { lanes, count } = packLanes(items, 6);
+    const map = new Map();
+    items.forEach((it, idx) => map.set(it.sp, lanes[idx]));
+    return { map, count };
+  };
+
+  const topMarkers = packMarkers('top'), botMarkers = packMarkers('bottom');
+  const topSpans = packSpans('top'), botSpans = packSpans('bottom');
+  const rowSpans = new Map(signals.map((s) => [s.name, packSpans(s.name)]));
+
+  const rowH = 18, rowGap = 10;
+  const topY = 6 + (topMarkers.count ? 22 + (topMarkers.count - 1) * 16 : 0) + (topSpans.count ? topSpans.count * 18 + 4 : 0);
+  let y = topY;
   const rows = signals.map((s, i) => {
-    const y = topY + i * rowPitch;
-    return { id: s.name, signal: s, x: traceX, y, width: traceW, height: rowH, yTop: y, yMid: y + rowH / 2, yBot: y + rowH };
+    const extraTop = rowSpans.get(s.name)?.count ? 10 + rowSpans.get(s.name).count * 16 : 0;
+    if (i > 0) y += rowGap + extraTop;
+    else y += extraTop;
+    const r = { id: s.name, signal: s, x: traceX, y, width: traceW, height: rowH, yTop: y, yMid: y + rowH / 2, yBot: y + rowH };
+    y += rowH;
+    return r;
   });
   const botY = rows.length ? rows.at(-1).yBot : topY + rowH;
   const children = rows.map((r) => ({ id: r.id, x: 0, y: r.y, width: Math.max(0, traceX - 6), height: rowH }));
-  return { id: 'root', mode: 'timing', children, groups: [], edges: [], rows, traceX, traceW, topY, botY, hasTopMarker, hasTopSpan, labelSz, subSz, warnings: [] };
+  return {
+    id: 'root', mode: 'timing', children, groups: [], edges: [], rows, traceX, traceW, topY, botY,
+    topMarkers, botMarkers, topSpans, botSpans, rowSpans, labelSz, subSz, warnings: [],
+  };
 }
 
 function bandColour(t) {
@@ -588,9 +606,10 @@ export function renderTimingSvg(g, model, info, opts) {
   const cx = svgContext(model, info);
   const { S, esc, t, ext, text, el, marker: arrowMarker } = cx;
   const { time, markers, spans, arrows } = model.timing;
-  const { rows, traceX, traceW, topY, botY, hasTopMarker, labelSz, subSz } = g;
+  const { rows, traceX, traceW, topY, botY, topMarkers, botMarkers, topSpans, botSpans, rowSpans, labelSz, subSz } = g;
   const xOf = (tNs) => traceX + ((tNs - time.startNs) / time.durationNs) * traceW;
   const rowByName = new Map(rows.map((r) => [r.id, r]));
+  if (!rows.length) ext(0, topY);
 
   let body = '';
 
@@ -632,9 +651,7 @@ export function renderTimingSvg(g, model, info, opts) {
       const tNs = time.startNs + time.gridPhaseNs + k * step;
       if (tNs < time.startNs - EPS || tNs > time.endNs + EPS) continue;
       const tx = xOf(tNs);
-      const lbl = formatTick(tNs, time.unit);
-      const lw = measure(lbl, subSz);
-      const ty = botY + 20;
+      const lbl = formatTick(tNs, time.unit), lw = measure(lbl, subSz), ty = botY + 20;
       tickSvg += S`<line x1="${tx}" y1="${botY + 6}" x2="${tx}" y2="${botY + 10}" stroke="${t.muted}" stroke-width="1"/>`;
       tickSvg += text(tx, ty, lbl, { a: 'middle', sz: subSz });
       info.labels.push({ x0: tx - lw / 2, x1: tx + lw / 2, y0: ty - subSz, y1: ty + subSz * 0.3 });
@@ -664,12 +681,16 @@ export function renderTimingSvg(g, model, info, opts) {
     }
 
     let waveSvg = S`<line x1="${traceX}" y1="${row.yBot}" x2="${traceX + traceW}" y2="${row.yBot}" stroke="${t.muted}" stroke-width="0.7" stroke-dasharray="1 2.5" opacity="0.55"/>`;
-
     const segs = sig.segments;
     const stroke = sig.stroke ?? t.stroke;
     let dLine = '';
     const flushLine = () => { if (dLine) { waveSvg += `<path d="${dLine}" fill="none" stroke="${stroke}" stroke-width="${strokeW}"/>`; dLine = ''; } };
     const levelY = (st) => (st === '1' ? row.yTop : st === 'z' ? row.yMid : row.yBot);
+    const closePrev = (prev, x0) => {
+      if (!prev) return;
+      if (prev.state === 'x') waveSvg += S`<line x1="${x0}" y1="${row.yTop}" x2="${x0}" y2="${row.yBot}" stroke="${stroke}" stroke-width="${strokeW}"/>`;
+      else if (prev.state === '0' || prev.state === '1') waveSvg += S`<line x1="${x0}" y1="${levelY(prev.state)}" x2="${x0}" y2="${row.yMid}" stroke="${stroke}" stroke-width="${strokeW}"/>`;
+    };
 
     for (let i = 0; i < segs.length; i++) {
       const seg = segs[i];
@@ -693,19 +714,11 @@ export function renderTimingSvg(g, model, info, opts) {
         if (prev && prev.state !== 'x') waveSvg += S`<line x1="${x0}" y1="${row.yTop}" x2="${x0}" y2="${row.yBot}" stroke="${stroke}" stroke-width="${strokeW}"/>`;
       } else if (seg.state === 'z') {
         flushLine();
-        if (prev && (prev.state === '0' || prev.state === '1')) {
-          waveSvg += S`<line x1="${x0}" y1="${levelY(prev.state)}" x2="${x0}" y2="${row.yMid}" stroke="${stroke}" stroke-width="${strokeW}"/>`;
-        } else if (prev?.state === 'x') {
-          waveSvg += S`<line x1="${x0}" y1="${row.yTop}" x2="${x0}" y2="${row.yBot}" stroke="${stroke}" stroke-width="${strokeW}"/>`;
-        }
+        closePrev(prev, x0);
         waveSvg += S`<line x1="${x0}" y1="${row.yMid}" x2="${x1}" y2="${row.yMid}" stroke="${t.muted}" stroke-width="${strokeW}" stroke-dasharray="4 3"/>`;
       } else if (seg.state === 'bus') {
         flushLine();
-        if (prev && (prev.state === '0' || prev.state === '1')) {
-          waveSvg += S`<line x1="${x0}" y1="${levelY(prev.state)}" x2="${x0}" y2="${row.yMid}" stroke="${stroke}" stroke-width="${strokeW}"/>`;
-        } else if (prev?.state === 'x') {
-          waveSvg += S`<line x1="${x0}" y1="${row.yTop}" x2="${x0}" y2="${row.yBot}" stroke="${stroke}" stroke-width="${strokeW}"/>`;
-        }
+        closePrev(prev, x0);
         const slope = Math.min(4, w / 3);
         const fill = seg.fill ?? sig.fill ?? t.box;
         const pts = [
@@ -730,8 +743,7 @@ export function renderTimingSvg(g, model, info, opts) {
     body += el('signal', sig.name, lblSvg + waveSvg, sig.sub ? `${sig.label} (${sig.sub})` : sig.label);
   }
 
-  // 3. Vertical dashed markers (MSB / LSB / etc.)
-  const hasBotMarker = markers.some((m) => m.pos === 'bottom' && m.label);
+  // 3. Vertical dashed markers (MSB / LSB / etc., lane-stacked when close)
   const botMarkerY = tickClearY + 8;
   markers.forEach((m, i) => {
     if (m.t < time.startNs - EPS || m.t > time.endNs + EPS) return;
@@ -739,8 +751,9 @@ export function renderTimingSvg(g, model, info, opts) {
     const fromRow = m.from ? rowByName.get(m.from) : null;
     const toRow = m.to ? rowByName.get(m.to) : null;
     const isTop = m.pos === 'top';
-    const y0 = fromRow ? fromRow.yTop - 4 : (isTop ? topY - 12 : topY - 4);
-    const y1 = toRow ? toRow.yBot + 6 : (isTop ? botY + 6 : botMarkerY);
+    const lane = (isTop ? topMarkers.map.get(m) : botMarkers.map.get(m)) ?? 0;
+    const y0 = fromRow ? fromRow.yTop - 4 : (isTop ? topY - 12 - lane * 16 : topY - 4);
+    const y1 = toRow ? toRow.yBot + 6 : (isTop ? botY + 6 : botMarkerY + lane * 16);
     ext(mx, y0); ext(mx, y1);
     let mSvg = S`<line x1="${mx}" y1="${y0}" x2="${mx}" y2="${y1}" stroke="${esc(m.color)}" stroke-width="1.2" stroke-dasharray="${esc(m.dash)}"/>`;
     if (m.label) {
@@ -753,13 +766,16 @@ export function renderTimingSvg(g, model, info, opts) {
     body += `<g id="${idOf('marker', `${i}-${m.label || 'm'}`)}" class="rtldraw-marker">${mSvg}</g>`;
   });
 
-  // 4. Horizontal interval spans (<--- label --->)
+  // 4. Horizontal interval spans (<--- label --->, lane-stacked when overlapping)
+  const topSpanBase = topMarkers.count ? topY - 37 - (topMarkers.count - 1) * 16 : topY - 14;
+  const botSpanBase = botMarkerY + (botMarkers.count ? 26 + (botMarkers.count - 1) * 16 : 4);
   spans.forEach((sp, i) => {
     if (sp.t1 < time.startNs - EPS || sp.t0 > time.endNs + EPS) return;
     const x0 = xOf(Math.max(time.startNs, sp.t0)), x1 = xOf(Math.min(time.endNs, sp.t1));
     if (x1 - x0 <= 2) return;
     const row = rowByName.get(sp.pos);
-    const sy = row ? row.yTop - 5 : sp.pos === 'top' ? (hasTopMarker ? topY - 30 : topY - 14) : (hasBotMarker ? botMarkerY + 24 : tickClearY + 10);
+    const lane = (row ? rowSpans.get(sp.pos)?.map.get(sp) : sp.pos === 'top' ? topSpans.map.get(sp) : botSpans.map.get(sp)) ?? 0;
+    const sy = row ? row.yTop - 10 - lane * 16 : sp.pos === 'top' ? topSpanBase - lane * 18 : botSpanBase + lane * 18;
     const col = esc(sp.color);
     const mid = arrowMarker(col), sid = arrowMarker(col, true);
     ext(x0, sy - 6); ext(x1, sy + 6);
@@ -783,7 +799,7 @@ export function renderTimingSvg(g, model, info, opts) {
     const x0 = xOf(ar.t0), y0 = r0.yMid;
     const x1 = xOf(ar.t1), y1 = r1.yMid;
     const col = esc(ar.color), mid = arrowMarker(col);
-    const dx = x1 - x0, curve = Math.max(14, Math.min(36, Math.abs(dx) * 0.35));
+    const dx = x1 - x0, curve = Math.max(18, Math.min(80, Math.abs(dx) * 0.45));
     const c1x = x0 + (dx >= 0 ? curve : -curve), c2x = x1 - (dx >= 0 ? curve : -curve);
     const arcY = r0 === r1 ? -14 : 0;
     ext(Math.min(x0, x1), Math.min(y0, y1) + arcY); ext(Math.max(x0, x1), Math.max(y0, y1));

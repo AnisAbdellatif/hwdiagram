@@ -124,4 +124,45 @@ test('timing: diagnostics catch unknown signals, cycles, mixed-mode keys, out-of
   const fmtRes = format('signals:\n  clk: {freq: 10MHz}\ntime:\n  unit: ns\n');
   assert.equal(fmtRes.ok, true);
   assert.ok(fmtRes.text.indexOf('time:') < fmtRes.text.indexOf('signals:'));
+
+  const fixRes = format('signls:\n  clk: {freq: 10MHz, phse: 0.25}\n  d: {ini: 0, at: ["clk.rise[0]: 1"]}\ntime:\n  duraton: 100ns\nmrkers:\n  - {at: "clk.rise[0]", labl: A}\n', { fix: true });
+  assert.equal(fixRes.ok, true);
+  assert.equal(fixRes.changed, true);
+  assert.equal(validate(fixRes.text).ok, true, JSON.stringify(validate(fixRes.text).errors));
+});
+
+test('timing: active-low pulse, lane-stacked overlapping markers/spans, row spans, same-row arrows, and --debug', async () => {
+  const spec = {
+    time: { unit: 'ns', duration: 300, grid: 'clk', ticks: true },
+    signals: {
+      clk: { freq: '10MHz' },
+      rst_n: { init: 1, clock: 'clk', at: ['clk.fall[0]: pulse'] },
+      data: { init: 'x', clock: 'clk', start: 'clk.rise[0]', bits: '101', end: 'z' },
+    },
+    markers: [
+      { at: 'clk.rise[0]', label: 'M1', pos: 'top' },
+      { at: 'clk.rise[0] + 10ns', label: 'M2', pos: 'top' },
+      { at: 'clk.fall[1]', label: 'B1', pos: 'bottom' },
+      { at: 'clk.fall[1] + 10ns', label: 'B2', pos: 'bottom' },
+    ],
+    spans: [
+      { from: 'clk.rise[0]', to: 'clk.rise[2]', label: 'OUTER', pos: 'top' },
+      { from: 'clk.rise[0]', to: 'clk.rise[1]', label: 'INNER', pos: 'top' },
+      { from: 'clk.rise[0]', to: 'clk.rise[2]', label: 'DATA_WIN', pos: 'data' },
+    ],
+    arrows: [
+      { from: 'rst_n.fall[0]', to: 'rst_n.rise[0]', label: '1T' },
+    ],
+  };
+  const r = await render(spec, { debug: true });
+  assert.equal(r.ok, true, JSON.stringify(r.errors));
+  assert.equal(r.metrics.labelCollisions, 0);
+  assert.ok(r.svg.includes('rtldraw-debug'));
+  assert.ok(r.svg.includes('OUTER'));
+  assert.ok(r.svg.includes('INNER'));
+  assert.ok(r.svg.includes('DATA_WIN'));
+  assert.ok(r.svg.includes('1T'));
+  // Active-low rst_n drops to 0 at 50ns and returns to 1 at 150ns
+  const ins = await inspect(spec);
+  assert.equal(ins.signals.find((s) => s.name === 'rst_n').segments, 3);
 });
