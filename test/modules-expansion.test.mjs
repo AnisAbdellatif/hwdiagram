@@ -547,3 +547,21 @@ test('CI-28: slices compose across expanded module inputs, outputs, targets, and
   assert.deepEqual(ptComp.errors, []);
   assert.deepEqual(netsOf(ptComp), ['x[13:12] -> z:2']);
 });
+
+test('C-55: spec diagnostics after expanded nets point at the authored net line', () => {
+  const r = parse([
+    'modules:',
+    '  m: {inputs: {a: 1}, outputs: {y: 1}, blocks: {g: {type: not}}, nets: [a -> g.a, g.y -> y]}',
+    'inputs: {x: 1}',
+    'outputs: {z: 1}',
+    'blocks: {u: {type: m, expand: true}, k: {type: not}}',
+    'nets:',
+    '  - x -> u.a',
+    '  - u.y -> k.a',
+    '  - k.y -> nope.a',
+    '  - k.y -> z',
+  ].join('\n'));
+  const e = r.errors.find((d) => d.code === 'unknown-block');
+  assert.ok(e, JSON.stringify(r.errors));
+  assert.equal(e.line, 9);
+});

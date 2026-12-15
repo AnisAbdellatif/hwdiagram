@@ -368,8 +368,11 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
   // module interface summaries are shared by the nested per-module validations of one top-level parse (they share _skip)
   const ifaces = _skip ? IFACES.get(_skip) ?? IFACES.set(_skip, new Map()).get(_skip) : new Map();
   // modules: a collapsed instance is a box with W = module inputs, E = module outputs (known directions)
-  const usedTypes = _skip && new Set(Object.values(bdefs).map((b) => b?.type));
-  for (const [mn, m] of Object.entries(isObj(root.modules) ? root.modules : {})) {
+  // ...unless a type is unknown: then every module name is needed for the typo suggestion
+  const mods = isObj(root.modules) ? root.modules : {};
+  const bt = new Set(Object.values(bdefs).map((b) => b?.type));
+  const usedTypes = _skip && [...bt].every((t) => typeof t !== 'string' || Object.hasOwn(REGISTRY, t) || Object.hasOwn(tdefs, t) || Object.hasOwn(mods, t)) && bt;
+  for (const [mn, m] of Object.entries(mods)) {
     if (usedTypes && !usedTypes.has(mn)) continue;   // a nested module validation needs only the modules it instantiates
     const mp = ['modules', mn];
     if (Object.hasOwn(REGISTRY, mn)) { if (!_skip) err('bad-type-def', `modules.${mn}: '${mn}' is a built-in type and cannot be redefined`, mp); continue; }
@@ -442,8 +445,10 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
   const ioNames = Object.keys(ios), blockNames = Object.keys(blocks);
   const plist = new Map(blockNames.map((bn) => [bn, Object.values(blocks[bn].ports).flat()])), pset = new Map([...plist].map(([bn, l]) => [bn, new Set(l)]));
   const nets = [], lines = [];
-  netDefs.forEach((line, i) => {
-    const np = ['nets', i], bad = () => err('net-syntax', `net #${i + 1} ${JSON.stringify(line)}: expected 'from -> to[, to2] [: width [label]]'`, np);
+  netDefs.forEach((line, j) => {
+    // after module expansion, report against the authored net (internal module nets: the nets section)
+    const o = root.netOrigins ? root.netOrigins[j] : j, i = o ?? j;
+    const np = o == null ? ['nets'] : ['nets', o], bad = () => err('net-syntax', `net #${i + 1} ${JSON.stringify(line)}: expected 'from -> to[, to2] [: width [label]]'`, np);
     if (isObj(line)) {                                         // unquoted "a -> b : 16" parses as a YAML map
       const e = Object.entries(line);
       if (e.length !== 1 || (e[0][1] !== null && typeof e[0][1] === 'object')) return bad();
