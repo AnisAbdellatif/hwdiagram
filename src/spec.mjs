@@ -28,6 +28,7 @@ const iface = (m) => {
   const W = side(m.inputs), E = side(m.outputs), name = (p) => p.split(':')[0];
   return { ports: { W, E }, dirs: Object.fromEntries([...W.map((p) => [name(p), 'in']), ...E.map((p) => [name(p), 'out'])]) };
 };
+const okParts = (v) => { const ws = Array.isArray(v) ? v : isObj(v) ? Object.values(v) : []; return ws.length > 0 && ws.length <= 64 && ws.every(okWidth) && !(isObj(v) && Object.keys(v).some(badName)); };
 const LAYER_MSG = `layer must be first, last or a stage index 0..${MAX_LAYER}`;
 
 
@@ -297,8 +298,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
       else if (kind === 'reset') { if (!(typeof v === 'boolean' || v === 'async' || v === 'sync')) err('bad-option', `${who}: ${k} must be true, false, async or sync`, kp, { valid: [true, false, 'async', 'sync'] }); }
       else if (kind === 'value') { if (!(typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v)))) err('bad-option', `${who}: ${k} must be a number or a string`, kp); }
       else if (kind === 'parts') {
-        const ws = Array.isArray(v) ? v : isObj(v) ? Object.values(v) : [];
-        if (!ws.length || ws.length > 64 || !ws.every(okWidth) || (isObj(v) && Object.keys(v).some(badName))) err('bad-option', `${who}: ${k} must be a list of widths like [8, 8] or a mapping like {hi: 8, lo: 8}`, kp);
+        if (!okParts(v)) err('bad-option', `${who}: ${k} must be a list of widths like [8, 8] or a mapping like {hi: 8, lo: 8}`, kp);
         else if (isObj(v) && Object.hasOwn(v, BUS[base])) err('bad-option', `${who}: part name '${BUS[base]}' clashes with the ${base} bus port '${BUS[base]}'; rename that part`, [...kp, BUS[base]]);
       }
       else if (kind === 'list') { if (!Array.isArray(v)) err('bad-option', `${who}: ${k} must be a list`, kp); }
@@ -406,7 +406,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
     else if (ios[clockName].dir !== 'in' || ios[clockName].width !== 1) err('bad-clock', `clock '${clockName}' must be a 1-bit input`, ['clock']);
   }
 
-  const blocks = Object.create(null), dirs = new Map();   // dirs: block -> Map(port -> 'in'|'out'), only for built-in default ports
+  const blocks = Object.create(null), dirs = new Map(), badShape = new Set();   // dirs: block -> Map(port -> 'in'|'out'), only for built-in default ports
   for (const [name, b0] of Object.entries(bdefs)) {
     const bp = ['blocks', name];
     if (badName(name)) err('bad-name', `'${name}' is not a valid block name (${BAD_NAME_HINT})`, bp);
@@ -421,7 +421,9 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
     if (ut?.module && b0.expand !== undefined && typeof b0.expand !== 'boolean') err('bad-option', `block '${name}': expand must be true or false`, [...bp, 'expand']);
     const ent = REGISTRY[base], b = { ...ut?.def, ...b0, type: base, ...(ut && { utype: b0.type }) };
     const n = Number.isInteger(b.n) && b.n >= 1 && b.n <= 16 ? b.n : undefined;
-    if (n === undefined) delete b.n;   // a rejected n never reaches the registry callbacks (it sizes port lists)
+    // a rejected n or parts never sizes port lists, and the made-up ports stay out of width inference and port warnings
+    if ((b.n !== undefined && n === undefined) || (b.parts !== undefined && !okParts(b.parts))) badShape.add(name);
+    if (n === undefined) delete b.n;
     const clk = 'clk' in ent.options && (clock === 'implicit' ? false : clockName ? b.clk !== false : !!b.clk);
     const custom = b.ports !== undefined, args = { ...b, n, clk };
     let raw = custom ? b.ports : ent.ports(args);
@@ -486,6 +488,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
       const hi = Number(sm[2]), lo = Number(sm[3] ?? sm[2]);
       if (!Number.isSafeInteger(hi)) { e('bad-slice', `${n.who}: slice index in '${ref}' is too large`, n.path); return false; }
       if (lo > hi) { e('bad-slice', `${n.who}: slice '${ref}' must be [hi:lo] with hi >= lo`, n.path); return false; }
+      if (!okWidth(hi - lo + 1)) { e('bad-slice', `${n.who}: slice '${ref}' is too wide`, n.path); return false; }
       ref = sm[1];
       n[role === 'from' ? 'fs' : 'ts'] = { hi, lo, text: sm[3] === undefined ? `[${hi}]` : `[${hi}:${lo}]` };
     } else if (/[[\]]/.test(ref)) { e('bad-slice', `${n.who}: '${ref}' has a malformed slice; use name[7:0] or name[3]`, n.path); return false; }
@@ -532,7 +535,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
   const ok = nets.filter((n) => n.ok), sw = (n, r) => { const sl = n[r === 'from' ? 'fs' : 'ts']; return sl ? sl.hi - sl.lo + 1 : pw.get(n[r]); };
   // worklist: a ref that gets a width re-queues only the nets and width groups touching it; nets settle before groups
   const wgroups = [], netsAt = new Map(), groupsAt = new Map(), at = (m, r, x) => { const l = m.get(r); if (l) l.push(x); else m.set(r, [x]); };
-  for (const b of Object.values(blocks)) for (const g of REGISTRY[b.type].widthGroups?.(b) ?? []) wgroups.push(g.filter((p) => pset.get(b.name).has(p)).map((p) => `${b.name}.${p}`));
+  for (const b of Object.values(blocks)) if (!badShape.has(b.name)) for (const g of REGISTRY[b.type].widthGroups?.(b) ?? []) wgroups.push(g.filter((p) => pset.get(b.name).has(p)).map((p) => `${b.name}.${p}`));
   for (const n of ok) { at(netsAt, n.from, n); at(netsAt, n.to, n); }
   for (const g of wgroups) for (const r of g) at(groupsAt, r, g);
   const nq = [...ok], gq = [...wgroups];
@@ -547,7 +550,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
       const n = nq[ni++], k = n.width ?? sw(n, 'from') ?? sw(n, 'to');
       if (!n.fs) fill(n.from, k);
       if (!n.ts) fill(n.to, k);
-    } else {
+    } else for (const end = gq.length; gi < end;) {   // one batch: groups see each other's fills only through nets, next round
       const g = gq[gi++], k = g.map((r) => pw.get(r)).find((w) => w != null);
       for (const r of g) fill(r, k);
     }
@@ -555,6 +558,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
   const reported = new Set();
   // plain boxes without declared widths are architecture sketches: an unknown width there is not worth a warning
   const boxy = (r) => { const i = r.indexOf('.'); return i > 0 && blocks[r.slice(0, i)]?.type === 'box'; };
+  const shapeless = (r) => { const i = r.indexOf('.'); return i > 0 && badShape.has(r.slice(0, i)); };
   for (const n of nets) {
     const f = n.ok ? sw(n, 'from') : null, t = n.ok ? sw(n, 'to') : null, x = n.width, ft = n.line.from, tt = n.to + (n.ts?.text ?? '');
     for (const [r, sl, txt] of [[n.from, n.fs, ft], [n.to, n.ts, tt]]) {
@@ -567,7 +571,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
     n.width = x ?? f ?? t;
     if (n.width == null) {
       n.width = 1;
-      if (n.ok && !reported.has(n.line) && !(boxy(n.from) && boxy(n.to))) { reported.add(n.line); warn('width-unknown', `${n.who}: no width is known for '${ft}' -> '${tt}'; assuming 1 (add ': width' or a port width like 'name:8')`, n.path); }
+      if (n.ok && !reported.has(n.line) && !(boxy(n.from) && boxy(n.to)) && !shapeless(n.from) && !shapeless(n.to)) { reported.add(n.line); warn('width-unknown', `${n.who}: no width is known for '${ft}' -> '${tt}'; assuming 1 (add ': width' or a port width like 'name:8')`, n.path); }
     }
   }
   const pn = (r) => r.split('.').at(-1);
@@ -579,7 +583,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
   });
   for (const b of Object.values(blocks)) b.widths = Object.fromEntries(Object.values(b.ports).flat().filter((p) => pw.has(`${b.name}.${p}`)).map((p) => [p, pw.get(`${b.name}.${p}`)]));
   for (const [name, io] of Object.entries(ios)) if (!used.has(name)) warn('unused-io', `${io.dir}put '${name}' is not connected to any net`, [io.dir === 'in' ? 'inputs' : 'outputs', name]);
-  for (const b of Object.values(blocks)) for (const [side, list] of Object.entries(b.ports)) for (const p of list) {
+  for (const b of Object.values(blocks)) if (!badShape.has(b.name)) for (const [side, list] of Object.entries(b.ports)) for (const p of list) {
     if (!used.has(`${b.name}.${p}`) && !b.nc?.includes(p)) warn('unconnected-port', `block '${b.name}': port '${p}' is not connected to any net`, ['blocks', b.name, 'ports', side]);
   }
   const layoutOut = parseLayout(Object.keys(ios).length + Object.keys(blocks).length);

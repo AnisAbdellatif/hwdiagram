@@ -86,3 +86,23 @@ test("config theme colours do not override the spec's own preset (C-47)", () => 
   const both = parse(`theme: {text: '#111'}\n${IO}nets: [a -> z, b -> w]`, { defaults: { theme: { preset: 'dark', box: '#eef' } } }).model.theme;
   assert.deepEqual([both.box, both.text, both.bg], ['#eef', '#111', THEMES.dark.bg]);
 });
+
+test('width conflicts through width groups are reported in any block order (review 1)', () => {
+  for (const order of [['p', 'q'], ['q', 'p']]) {
+    const blocks = Object.fromEntries(order.map((b) => [b, { type: 'not' }]));
+    const r = parse({ inputs: { a: 8 }, outputs: { z: 4 }, blocks, nets: ['a -> p.a', 'p.y -> q.a', 'q.y -> z'] });
+    assert.deepEqual(r.errors.map((e) => [e.code, e.path]), [['width-mismatch', 'nets[1]']], order.join());
+  }
+});
+
+test('a rejected n keeps its made-up ports out of inference and warnings (review 10)', () => {
+  const r = parse('inputs: {a: 8}\nblocks:\n  m: {type: mux, n: 100000000}\nnets: [a -> m.in0]');
+  assert.deepEqual(codes(r), ['bad-option']);
+  assert.deepEqual(r.model.blocks.m.widths, { in0: 8 });
+});
+
+test('a slice wider than a safe integer is rejected (review 11)', () => {
+  const r = parse('blocks:\n  a: {type: box, ports: {E: [x]}}\n  b: {type: box, ports: {W: [y]}}\nnets: ["a.x[9007199254740991:0] -> b.y"]');
+  assert.ok(codes(r).includes('bad-slice'));
+  assert.ok(!codes(parse('blocks:\n  a: {type: box, ports: {E: [x]}}\n  b: {type: box, ports: {W: [y]}}\nnets: ["a.x[9007199254740990:0] -> b.y"]')).includes('bad-slice'));
+});
