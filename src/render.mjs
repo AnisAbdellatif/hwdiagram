@@ -1,102 +1,65 @@
 // Draw an ELK-laid-out graph as a textbook-style SVG block diagram.
-import { DEFAULT_THEME, measure, fonts, LINE, extraH, scaleOf } from './measure.mjs';
+import { DEFAULT_THEME, measure, extraH } from './measure.mjs';
 import { REGISTRY } from './registry.mjs';
 import { renderFsmSvg } from './fsm.mjs';
-import { debugOverlay } from './debug.mjs';
+import { svgContext, idOf, num } from './svg.mjs';
 
 export { DEFAULT_THEME };
-const ENT = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' };
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ENT[c]);
-const num = (v) => {
-  if (!Number.isFinite(v)) throw new Error(`rtldraw render: non-finite coordinate (${v}); the layout produced invalid geometry`);
-  return String(Math.round(v * 10) / 10);
-};
-// tagged template: every number is checked finite and rounded to 0.1 (diff-stable output); strings pass through
-const S = (s, ...v) => s.reduce((a, p, i) => a + p + (i < v.length ? (typeof v[i] === 'number' ? num(v[i]) : v[i]) : ''), '');
 
 /** `info` (optional out-param) receives { labels: bbox[], dropped, canvas } for layout metrics */
 export function renderSvg(g, model, info = {}, opts = {}) {
   if (model.mode === 'fsm') return renderFsmSvg(g, model, info, opts);
-  info.labels = []; info.dropped = 0;
-  const t = Object.fromEntries(Object.entries({ ...DEFAULT_THEME, ...model.theme }).map(([k, v]) => [k, typeof v === 'string' ? esc(v) : v]));
-  const fs = Number(t.fontSize), f = fonts(fs);
-  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  const ext = (x, y) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); };
-  // per-block stroke/dash/fill overrides (b) fall back to the theme
-  const sw = (w = 1.6, b) => S`stroke="${b?.stroke != null ? esc(b.stroke) : t.stroke}" stroke-width="${Number(w)}" stroke-linejoin="round"`
-    + (b?.dash != null ? ` stroke-dasharray="${esc(b.dash)}"` : '');
-  const paint = (b, fill, w) => `fill="${b.fill != null ? esc(b.fill) : fill}" ${sw(w, b)}`;
-  const text = (x, y, s, { a = 'middle', sz = f.port, bold = false, halo = false } = {}) => {
-    const str = String(s), w = measure(str, sz) * (bold ? 1.1 : 1), l = a === 'middle' ? x - w / 2 : a === 'end' ? x - w : x;
-    const attrs = S` font-size="${sz}" text-anchor="${a}" fill="${t.text}"${bold ? ' font-weight="bold"' : ''}`
-      + (halo ? S` stroke="${t.bg}" stroke-width="4" stroke-linejoin="round" paint-order="stroke"` : '');
-    if (!str.includes('\n')) {
-      ext(l, y - sz); ext(l + w, y + sz * 0.3);
-      return S`<text x="${x}" y="${y}"` + attrs + `>${esc(str)}</text>`;
-    }
-    const lines = str.split('\n'), lh = sz * LINE, ly0 = y - ((lines.length - 1) * lh) / 2;
-    ext(l, ly0 - sz); ext(l + w, ly0 + (lines.length - 1) * lh + sz * 0.3);
-    return S`<text x="${x}" y="${ly0}"` + attrs + '>' + lines.map((ln, i) => S`<tspan x="${x}" y="${ly0 + i * lh}">${esc(ln)}</tspan>`).join('') + '</text>';
-  };
+  const cx = svgContext(model, info), { S, esc, t, f, fs, bb, ext, sw, paint, text, el, marker } = cx;
   const line = (ax, ay, bx, by, w = t.wire) => (Math.hypot(bx - ax, by - ay) < 0.5 ? '' : S`<line x1="${ax}" y1="${ay}" x2="${bx}" y2="${by}" ${sw(w)}/>`);
   const c = { S, sw, paint, text, line, t, f, fs };
-  let body = '';
-
-  for (const gn of g.groups ?? []) {
-    ext(gn.x, gn.y); ext(gn.x + gn.width, gn.y + gn.height);
-    const fill = gn.group.fill != null ? esc(gn.group.fill) : t.groupFill;
-    const stroke = gn.group.stroke != null ? esc(gn.group.stroke) : t.groupStroke;
-    const dash = gn.group.dash != null ? esc(gn.group.dash) : '6 4';
-    body += S`<rect x="${gn.x}" y="${gn.y}" width="${gn.width}" height="${gn.height}" rx="10" fill="${fill}" stroke="${stroke}" stroke-width="1.4" stroke-dasharray="${dash}"/>`;
-    body += text(gn.x + 10, gn.y + f.title + 5 + extraH(gn.group.label, f.title) / 2, gn.group.label, { a: 'start', sz: f.title, bold: true });
-  }
+  let body = cx.groups(g);
 
   for (const n of g.children) {
     const { x, y, width: w, height: h } = n;
     ext(x, y); ext(x + w, y + h);
     if (n.io) {
-      const inp = n.io.dir === 'in';
-      body += text(inp ? x + w - 4 : x + 4, y + h / 2 + f.io * 0.35, n.id, { a: inp ? 'end' : 'start', sz: f.io });
+      // the text hugs the port, which faces away from the diagram side the I/O sits on
+      const sd = n.io.side ?? (n.io.dir === 'in' ? 'W' : 'E');
+      const [tx, a] = sd === 'W' ? [x + w - 4, 'end'] : sd === 'E' ? [x + 4, 'start'] : [x + w / 2, 'middle'];
+      body += el('io', n.id, text(tx, y + h / 2 + f.io * 0.35, n.io.label ?? n.id, { a, sz: f.io }));
       continue;
     }
     const b = n.block, ports = (n.ports ?? []).map((p) => ({ ...p, px: x + p.x, py: y + p.y }));
-    body += REGISTRY[b.type].draw(c, { x, y, w, h, ports }, b);
+    body += el('block', b.name, REGISTRY[b.type].draw(c, { x, y, w, h, ports }, b), b.name, ` data-type="${esc(b.type)}"`);
   }
 
   // wires: fan-out branches share trunk segments, so each segment / junction dot is drawn once
-  const colorIds = new Map([[t.stroke, 'arr'], [t.muted, 'arrm']]), extraMarkers = new Map();
-  const marker = (color, rev = false) => {
-    let base = colorIds.get(color);
-    if (!base) { base = `arrc${colorIds.size - 1}`; colorIds.set(color, base); }
-    const id = rev ? `${base}_s` : base;
-    if (id !== 'arr' && id !== 'arrm' && !extraMarkers.has(id)) extraMarkers.set(id, { fill: color, rev });
-    return id;
-  };
   const pk = (p) => `${num(p.x)},${num(p.y)}`, drawn = new Set(), dots = new Set(), groups = new Map();
   const nodeBoxes = g.children.map((n) => ({ x0: n.x - 2, y0: n.y - 2, x1: n.x + n.width + 2, y1: n.y + n.height + 2 }));
   const allSegs = [], seenSeg = new Set(), arrowBoxes = [];
   const overlaps = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
-  // uniform-grid index: query() returns overlapping-cell items once, in insertion order (keeps score summation order)
+  // uniform-grid index: query() returns overlapping-cell items once, in insertion order (keeps score summation order).
+  // A box spanning more than MAX_CELLS cells (a huge multi-line label) is kept in a list every query checks, and such a
+  // query scans all items, so work stays linear in the box count instead of growing with the box area.
+  const MAX_CELLS = 256;
   const grid = (cell = 64) => {
-    const cells = new Map(), items = [], rng = (b) => [Math.floor(b.x0 / cell), Math.floor(b.x1 / cell), Math.floor(b.y0 / cell), Math.floor(b.y1 / cell)];
+    const cells = new Map(), items = [], big = [], rng = (b) => [Math.floor(b.x0 / cell), Math.floor(b.x1 / cell), Math.floor(b.y0 / cell), Math.floor(b.y1 / cell)];
+    const huge = ([a, c, d, e]) => (c - a + 1) * (e - d + 1) > MAX_CELLS;
     return {
       add(b) {
-        const i = items.push(b) - 1, [a, c, d, e] = rng(b);
+        const i = items.push(b) - 1, r = rng(b), [a, c, d, e] = r;
+        if (huge(r)) { big.push(i); return; }
         for (let x = a; x <= c; x++) for (let y = d; y <= e; y++) { const k = x + ',' + y; (cells.get(k) ?? cells.set(k, []).get(k)).push(i); }
       },
       query(b) {
-        const [a, c, d, e] = rng(b), ids = new Set();
+        const r = rng(b), [a, c, d, e] = r;
+        if (huge(r)) return items;
+        const ids = new Set(big);
         for (let x = a; x <= c; x++) for (let y = d; y <= e; y++) for (const i of cells.get(x + ',' + y) ?? []) ids.add(i);
         return [...ids].sort((p, q) => p - q).map((i) => items[i]);
       },
     };
   };
-  let slices = '';
-  const slice = (x, y, str, a) => { const w = measure(str, f.mux), l = a === 'end' ? x - w : x; info.labels.push({ x0: l, x1: l + w, y0: y - f.mux, y1: y + f.mux * 0.3 }); slices += text(x, y, str, { a, sz: f.mux, halo: true }); };
+  const wires = [], hops = opts.hops ?? model.layout?.hops;   // every wire segment with its style, for hops
   for (const e of g.edges) {
     const bus = e.net.width > 1, segs = [], muted = !!e.net.role, st = e.net.style;
     const stKey = st ? `${st.color ?? ''}|${st.dashed ? 1 : 0}|${st.thick ? 1 : 0}|${st.bidir ? 1 : 0}` : '';
-    let d = '', last = null, branch = null;   // branch: first segment not shared with an earlier edge (where a slice label goes)
+    let d = '', last = null;
     for (const s of e.sections ?? []) {
       const pts = [s.startPoint, ...(s.bendPoints ?? []), s.endPoint];
       for (const p of pts) ext(p.x, p.y);
@@ -108,7 +71,6 @@ export function renderSvg(g, model, info = {}, opts = {}) {
           seenSeg.add(segKey);
           allSegs.push({ x0: Math.min(a.x, b.x) - 3, y0: Math.min(a.y, b.y) - 3, x1: Math.max(a.x, b.x) + 3, y1: Math.max(a.y, b.y) + 3, key: segKey });
         }
-        if (!branch && !drawn.has(k)) branch = [a, b];
         if (drawn.has(k) && i + 2 < pts.length && !(st?.bidir && i === 0)) continue;   // keep the last segment so the arrowhead is drawn
         drawn.add(k);
         if (last !== pk(a)) d += S`M${a.x} ${a.y}`;
@@ -120,32 +82,126 @@ export function renderSvg(g, model, info = {}, opts = {}) {
     const dash = st?.dashed || muted ? ' stroke-dasharray="4 3"' : '';
     const style = S`stroke="${col}" stroke-width="${Number(wd)}"${dash} stroke-linejoin="round"`;
     const mStart = st?.bidir ? ` marker-start="url(#${marker(col, true)})"` : '';
-    if (d) body += `<path d="${d}" fill="none" ${style}${mStart} marker-end="url(#${marker(col)})"/>`;
+    if (hops) for (const [a, b] of segs) wires.push({ a, b, col, wd: Number(wd), dash, src: e.net.from });
+    const nn = `${e.net.from}${e.net.fromSlice ?? ''} -> ${e.net.to}${e.net.toSlice ?? ''}`;
+    if (d) body += `<path d="${d}" fill="none" ${style}${mStart} marker-end="url(#${marker(col)})" id="${idOf('net', e.id)}" class="rtldraw-net" data-name="${esc(nn)}"><title>${esc(nn)}</title></path>`;
     for (const j of e.junctionPoints ?? []) if (!dots.has(pk(j))) { dots.add(pk(j)); body += S`<circle cx="${j.x}" cy="${j.y}" r="3.2" fill="${col}"/>`; }
-    if (e.net.fromSlice && branch) {
-      const [a, b] = branch, hz = Math.abs(a.y - b.y) < 0.5;
-      slice(hz ? a.x + 4 : a.x + 5, hz ? a.y - 5 : a.y + (b.y > a.y ? f.mux + 4 : -6), e.net.fromSlice, 'start');
-    }
     const end = e.sections?.at(-1)?.endPoint;
     if (end) arrowBoxes.push({ x0: end.x - 10, y0: end.y - 7, x1: end.x + 10, y1: end.y + 7 });
     if (st?.bidir) {
       const start = e.sections?.[0]?.startPoint;
       if (start) arrowBoxes.push({ x0: start.x - 10, y0: start.y - 7, x1: start.x + 10, y1: start.y + 7 });
     }
-    if (e.net.toSlice && end) slice(end.x - 10, end.y - 5, e.net.toSlice, 'end');
     if (bus || e.net.label) {
       const key = `${e.net.from}${e.net.fromSlice ?? ''}|${e.net.width}|${e.net.label ?? ''}`;
       (groups.get(key) ?? groups.set(key, { net: e.net, segs: [] }).get(key)).segs.push(...segs);
     }
   }
 
+  // slice labels: one per bus endpoint, slice and end (source/sink), at the net's tap, where it leaves the wires it
+  // shares with the endpoint's other slices. A label that still collides moves away from its tap and keeps a leader to it.
+  // shortcut: taps compare each slice with every distinct route of its endpoint, and each collision step scans all slice
+  // labels: ~100 ms for 1000 coincident bits; index the boxes if wide buses with many distinct routes get slow
+  const poly = (e) => (e.sections ?? []).flatMap((sc, i) => [...(i ? [] : [sc.startPoint]), ...(sc.bendPoints ?? []), sc.endPoint]);
+  const ends = new Map();   // 'from|a' / 'to|r.d' -> [{ e, p (polyline from that endpoint), sl }]
+  for (const e of g.edges) {
+    const p = poly(e);
+    if (p.length < 2) continue;
+    for (const [role, at, sl, pp] of [['from', e.net.from, e.net.fromSlice, p], ['to', e.net.to, e.net.toSlice, [...p].reverse()]]) {
+      const k = `${role}|${at}`;
+      (ends.get(k) ?? ends.set(k, []).get(k)).push({ e, p: pp, sl, role, key: pp.map(pk).join(';') });
+    }
+  }
+  const len1 = (a, b) => Math.abs(b.x - a.x) + Math.abs(b.y - a.y);
+  const dirOf = (a, b) => `${Math.sign(Math.round(b.x - a.x))},${Math.sign(Math.round(b.y - a.y))}`;
+  // how far q runs along p from their shared start: { i (p's last vertex passed), pt, d (distance along p) }
+  const along = (p, q) => {
+    let i = 0, j = 0, pt = p[0], d = 0;
+    if (pk(p[0]) !== pk(q[0])) return { i, pt, d };
+    while (i + 1 < p.length && j + 1 < q.length) {
+      const lp = len1(pt, p[i + 1]), lq = len1(pt, q[j + 1]);
+      if (lp < 0.5) { i++; continue; }
+      if (lq < 0.5) { j++; continue; }
+      if (dirOf(pt, p[i + 1]) !== dirOf(pt, q[j + 1])) break;
+      const step = Math.min(lp, lq), to = lp <= lq ? p[i + 1] : q[j + 1];
+      if (lp <= lq + 0.5) i++;
+      if (lq <= lp + 0.5) j++;
+      pt = to; d += step;
+    }
+    return { i, pt, d };
+  };
+  const sliceBoxes = [], done = new Set(), resume = new Map();   // label start -> where the last label from there ended
+  let slices = '';
+  for (const list of ends.values()) {
+    const routes = new Map();   // distinct route -> { p, slices on it }
+    for (const o of list) (routes.get(o.key) ?? routes.set(o.key, { p: o.p, sls: new Set() }).get(o.key)).sls.add(o.sl);
+    for (const { e, p, sl, role, key } of list) {
+      if (!sl || done.has(`${role}|${role === 'from' ? e.net.from : e.net.to}|${sl}`)) continue;
+      done.add(`${role}|${role === 'from' ? e.net.from : e.net.to}|${sl}`);
+      let tap = { i: 0, pt: p[0], d: 0 };
+      for (const [k, o] of routes) {
+        if (k === key || (o.sls.size === 1 && o.sls.has(sl))) continue;
+        // a route shared to the very end (bits wired in parallel) has no tap: the label stays at its own end
+        const t = along(p, o.p);
+        if (t.d > tap.d && t.i < p.length - 1) tap = t;
+      }
+      const { pt } = tap, nx = p[Math.min(tap.i + 1, p.length - 1)], hz = Math.abs(nx.y - pt.y) < 0.5;
+      const sx = Math.sign(nx.x - pt.x) || 1, down = nx.y > pt.y, off = role === 'to' && !tap.d ? 10 : 4;   // clear the arrowhead
+      // a vertical branch is labelled beside it, clear of the junction and on the side the shared trunk doesn't come from
+      const from = tap.i > 0 && pk(p[tap.i]) === pk(pt) ? p[tap.i - 1] : p[tap.i], w = measure(sl, f.mux);
+      const dist = Math.max(off + f.mux * 0.65, Math.min(len1(pt, nx) / 2, 2 * f.mux + 8));
+      let y = hz ? pt.y - 5 : pt.y + (down ? dist : -dist) + f.mux * 0.35, left = !hz && from.x > pt.x + 0.5;
+      // ...unless an unrelated wire runs through it: a branch label takes the other side, a run label slides along its run
+      const hits = (x0) => allSegs.filter((o) => overlaps(o, { x0, x1: x0 + w, y0: y - f.mux, y1: y + f.mux * 0.3 }));
+      if (!hz && hits(left ? pt.x - 5 - w : pt.x + 5).length && !hits(left ? pt.x + 5 : pt.x - 5 - w).length) left = !left;
+      const a = (hz && sx < 0) || left ? 'end' : 'start';
+      let x = hz ? pt.x + sx * off : pt.x + (left ? -5 : 5);
+      if (hz) {
+        const cross = (x0) => hits(x0).filter((o) => o.x1 - o.x0 < 7);   // wires crossing the run, not runs along it
+        const hit = cross(a === 'end' ? x - w : x), past = hit.length && (sx > 0 ? Math.max(...hit.map((o) => o.x1)) + 2 : Math.min(...hit.map((o) => o.x0)) - 2);
+        if (hit.length && Math.abs(past - pt.x) + w <= len1(pt, nx) && !cross(sx > 0 ? past : past - w).length) x = past;
+      }
+      const l = a === 'end' ? x - w : x, step = (!hz && down ? 1 : -1) * (f.mux * 1.3 + 1), y0 = y;
+      const at = `${l}|${w}|${y}|${step}`;
+      // moves one way only, so it always ends on a free spot; boxes are never removed, so a label starting where an
+      // earlier one did can resume where that one ended
+      y = resume.get(at) ?? y;
+      let box = { x0: l, x1: l + w, y0: y - f.mux, y1: y + f.mux * 0.3 };
+      while (sliceBoxes.some((o) => overlaps(o, box)) || nodeBoxes.some((o) => overlaps(o, box))) { y += step; box = { ...box, y0: box.y0 + step, y1: box.y1 + step }; }
+      resume.set(at, y);
+      if (y !== y0) slices += line(pt.x, pt.y, a === 'end' ? box.x1 + 1 : box.x0 - 1, (box.y0 + box.y1) / 2, 0.6);
+      sliceBoxes.push(box); info.labels.push(box); slices += text(x, y, sl, { a, sz: f.mux, halo: true });
+    }
+  }
+
+  // opt-in hop-overs: where wires of different sources cross away from a junction, the horizontal one jumps over the
+  // vertical one (erase a gap, redraw the vertical piece, draw the arc).
+  // shortcut: pairwise over all segments, fine for hand-sized diagrams; reuse metrics' sweep if big specs turn it on
+  if (hops) {
+    const r = 4, hopAt = new Set(), hz = wires.filter((w) => Math.abs(w.a.y - w.b.y) < 0.5);
+    const vt = wires.filter((w) => Math.abs(w.a.x - w.b.x) < 0.5 && Math.abs(w.a.y - w.b.y) >= 0.5);
+    const inside = (v, p, q) => v > Math.min(p, q) + r + 1 && v < Math.max(p, q) - r - 1;
+    for (const h of hz) for (const v of vt) {
+      const x = v.a.x, y = h.a.y, key = pk({ x, y });
+      if (h.src === v.src || !inside(x, h.a.x, h.b.x) || !inside(y, v.a.y, v.b.y) || hopAt.has(key) || dots.has(key)) continue;
+      hopAt.add(key);
+      body += S`<line x1="${x - r}" y1="${y}" x2="${x + r}" y2="${y}" stroke="${t.bg}" stroke-width="${h.wd + 2}"/>`
+        + S`<line x1="${x}" y1="${y - r - 1}" x2="${x}" y2="${y + r + 1}" stroke="${v.col}" stroke-width="${v.wd}"${v.dash}/>`
+        + S`<path class="rtldraw-hop" d="M${x - r} ${y}A${r} ${r} 0 0 1 ${x + r} ${y}" fill="none" stroke="${h.col}" stroke-width="${h.wd}"${h.dash}/>`;
+    }
+  }
+
   // width/label markers, one per (source, width, label), drawn last so no wire crosses them
   const len = ([a, b]) => Math.hypot(b.x - a.x, b.y - a.y);
-  const nodeGrid = grid(), arrowGrid = grid(), segGrid = grid(), labelGrid = grid();
-  for (const b of nodeBoxes) nodeGrid.add(b);
-  for (const b of arrowBoxes) arrowGrid.add(b);
-  for (const b of allSegs) segGrid.add(b);
-  for (const b of info.labels) labelGrid.add(b);
+  // cells grow with the drawing so huge blocks (size: [1e6, 1e6]) don't index millions of cells
+  const cell = Math.max(64, (bb.x1 - bb.x0) / 256, (bb.y1 - bb.y0) / 256);
+  const nodeGrid = grid(cell), arrowGrid = grid(cell), segGrid = grid(cell), labelGrid = grid(cell);
+  if (groups.size) {
+    for (const b of nodeBoxes) nodeGrid.add(b);
+    for (const b of arrowBoxes) arrowGrid.add(b);
+    for (const b of allSegs) segGrid.add(b);
+    for (const b of info.labels) labelGrid.add(b);
+  }
   let slashes = '', labels = '';
   for (const { net, segs } of groups.values()) {
     if (!segs.length) { info.dropped++; continue; }
@@ -194,19 +250,5 @@ export function renderSvg(g, model, info = {}, opts = {}) {
   }
   body += slashes + labels + slices;
 
-  let title = '';
-  if (model.title) {
-    const tsz = f.title + 4, tw = measure(model.title, tsz) * 1.1, cx = (x0 + x1) / 2, ty = y0 - 10;
-    title = text(cx, ty, model.title, { sz: tsz, bold: true });
-    ext(cx - tw / 2, ty - tsz);
-  }
-  const minX = x0 - 16, minY = y0 - 16, W = x1 - x0 + 32, H = y1 - y0 + 32;
-  const sc = scaleOf(opts);
-  info.canvas = { width: W, height: H };
-  const mkMarker = (id, fill, rev = false) => S`<marker id="${id}" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="${rev ? 'auto-start-reverse' : 'auto'}"><path d="M0,1 L8,4.5 L0,8" fill="${fill}"/></marker>`;
-  const defs = mkMarker('arr', t.stroke) + mkMarker('arrm', t.muted) + [...extraMarkers].map(([id, m]) => mkMarker(id, m.fill, m.rev)).join('');
-  return S`<svg xmlns="http://www.w3.org/2000/svg" width="${W * sc}" height="${H * sc}" viewBox="${minX} ${minY} ${W} ${H}" font-family="${t.font}" role="img" aria-labelledby="rtldraw-title">`
-    + `<title id="rtldraw-title">${esc(model.title || "rtldraw diagram")}</title>`
-    + `<defs>${defs}</defs>`
-    + S`<rect x="${minX}" y="${minY}" width="${W}" height="${H}" fill="${t.bg}"/>${title}${body}${debugOverlay(g, info, opts, S, esc)}</svg>`;
+  return cx.finish(body, g, opts, 'rtldraw diagram');
 }

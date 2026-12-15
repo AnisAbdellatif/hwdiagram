@@ -2,21 +2,69 @@
 import { REGISTRY, SHAPES } from './registry.mjs';
 import { THEMES } from './themes.mjs';
 import { DEFAULT_THEME } from './measure.mjs';
-import { LAYOUT, MODES, STATE_SHAPES } from './spec.mjs';
-import { MODULE_KEYS } from './modules.mjs';
+import { DATAPATH_KEYS, FSM_KEYS, LAYOUT, MAX_LAYER, MODES, MODULE_KEYS, SIDES, STATE_SHAPES } from './grammar.mjs';
 
+const width = { type: 'integer', minimum: 1 };
 const optSchema = (kind) => ({
-  int: { type: 'integer', minimum: 1, maximum: 16 }, bool: { type: 'boolean' }, list: { type: 'array' },
+  int: { type: 'integer', minimum: 1, maximum: 16 },
+  bool: { type: 'boolean' },
+  list: { type: 'array' },
   shape: { enum: Object.keys(SHAPES) },
   clock: { type: ['boolean', 'string'], description: 'true adds a clk port; a name also wires it from that input' },
   reset: { enum: [true, false, 'async', 'sync'] },
   value: { type: ['number', 'string'] },
-  parts: { oneOf: [{ type: 'array', items: width, minItems: 1 }, { type: 'object', additionalProperties: width, minProperties: 1 }], description: 'part widths, MSB first: [8, 8] or {hi: 8, lo: 8}' },
+  parts: {
+    oneOf: [
+      { type: 'array', items: width, minItems: 1, maxItems: 64 },
+      { type: 'object', additionalProperties: width, minProperties: 1, maxProperties: 64 },
+    ],
+    description: 'part widths (1..64), MSB first: [8, 8] or {hi: 8, lo: 8}',
+  },
 }[kind]);
-const width = { type: 'integer', minimum: 1 };
+
 // a port is 'name', 'name:width', {name, width} or {name: width}
-const portList = { type: 'array', items: { anyOf: [{ type: 'string' }, { type: 'object', properties: { name: { type: 'string' }, width }, required: ['name'] }, { type: 'object', minProperties: 1, maxProperties: 1, additionalProperties: width }] } };
-const sides = ['W', 'E', 'N', 'S'];
+const portList = {
+  type: 'array',
+  items: {
+    anyOf: [
+      { type: 'string' },
+      { type: 'object', properties: { name: { type: 'string' }, width }, required: ['name'] },
+      { type: 'object', minProperties: 1, maxProperties: 1, additionalProperties: width },
+    ],
+  },
+};
+const portNameList = { type: 'array', items: { type: 'string' } };
+// matches grammar.mjs SIDE_ALIAS in any case: W/E/N/S, west/east/north/south, left/right/top/bottom, in/out
+const sidePattern = '^(?:[WwEeNnSs]|[Ww][Ee][Ss][Tt]|[Ee][Aa][Ss][Tt]|[Nn][Oo][Rr][Tt][Hh]|[Ss][Oo][Uu][Tt][Hh]|[Ll][Ee][Ff][Tt]|[Rr][Ii][Gg][Hh][Tt]|[Tt][Oo][Pp]|[Bb][Oo][Tt][Tt][Oo][Mm]|[Ii][Nn]|[Oo][Uu][Tt])$';
+const sideSchema = { anyOf: [{ enum: SIDES }, { type: 'string', pattern: sidePattern }] };
+const layerSchema = {
+  oneOf: [
+    { enum: LAYOUT.layer },
+    { type: 'integer', minimum: 0, maximum: MAX_LAYER },
+  ],
+  description: `first, last, or a stage index 0..${MAX_LAYER}`,
+};
+const dashSchema = { oneOf: [{ type: 'number', exclusiveMinimum: 0 }, { type: 'string' }] };
+const ioEntry = {
+  oneOf: [
+    width,
+    {
+      type: 'object',
+      additionalProperties: false,
+      required: ['width'],
+      properties: {
+        width,
+        label: { type: 'string' },
+        side: { ...sideSchema, description: 'diagram face (W/E/N/S or alias); N/S turns the port face without moving the node above/below' },
+      },
+    },
+  ],
+};
+const THEME_LIMITS = {
+  fontSize: { type: 'number', minimum: 6, maximum: 72 },
+  wire: { type: 'number', exclusiveMinimum: 0, maximum: 20 },
+  bus: { type: 'number', exclusiveMinimum: 0, maximum: 20 },
+};
 
 export function schema() {
   const names = Object.keys(REGISTRY);
@@ -24,25 +72,31 @@ export function schema() {
   for (const t of Object.values(REGISTRY)) for (const [k, v] of Object.entries(t.options)) allOpts[k] = optSchema(v);
   const common = {
     label: { type: 'string' },
-    ports: { type: 'object', propertyNames: { enum: [...sides, ...sides.map((s) => s.toLowerCase()), 'west', 'east', 'north', 'south'] }, additionalProperties: portList },
-    fill: { type: 'string' }, stroke: { type: 'string' },
-    dash: { oneOf: [{ type: 'number', exclusiveMinimum: 0 }, { type: 'string' }] },
-    size: { type: 'array', items: { type: 'number', exclusiveMinimum: 0 }, minItems: 2, maxItems: 2 },
-    layer: { enum: LAYOUT.layer },
+    ports: { type: 'object', propertyNames: sideSchema, additionalProperties: portList },
+    fill: { type: 'string' },
+    stroke: { type: 'string' },
+    dash: dashSchema,
+    size: { type: 'array', items: { type: 'number', exclusiveMinimum: 0, maximum: 4000 }, minItems: 2, maxItems: 2 },
+    layer: layerSchema,
+    invert: { ...portNameList, description: 'active-low port names drawn with an inversion bubble' },
+    clocks: { ...portNameList, description: 'port names drawn with a clock triangle and routed as clocks' },
+    nc: { ...portNameList, description: 'port names intentionally left unconnected (suppresses unconnected-port warning)' },
+    notes: { type: 'string', description: 'free text kept in the model (not drawn)' },
   };
-  const themeProps = Object.fromEntries(Object.entries(DEFAULT_THEME).map(([k, v]) => [k, typeof v === 'number' ? { type: 'number', exclusiveMinimum: 0 } : { type: 'string' }]));
+  const themeProps = Object.fromEntries(Object.entries(DEFAULT_THEME).map(([k, v]) => [k, typeof v === 'number' ? THEME_LIMITS[k] ?? { type: 'number', exclusiveMinimum: 0 } : { type: 'string' }]));
   const presets = { enum: Object.keys(THEMES) };
   const s = {
     $schema: 'https://json-schema.org/draft/2020-12/schema',
-    $id: 'https://rtldraw.dev/schema/rtldraw.schema.json',
+    $id: 'urn:rtldraw:schema:v1',
     title: 'rtldraw spec',
     type: 'object',
     additionalProperties: false,
     properties: {
-      title: { type: 'string' },
+      title: { type: ['string', 'number'] },
+      notes: { type: 'string', description: 'free text kept in the model (not drawn)' },
       mode: { enum: MODES, description: 'diagram mode (auto-detected as fsm when states/transitions are present)' },
-      inputs: { type: 'object', additionalProperties: { type: 'integer', minimum: 1 }, description: 'name: bit width' },
-      outputs: { type: 'object', additionalProperties: { type: 'integer', minimum: 1 }, description: 'name: bit width' },
+      inputs: { type: 'object', additionalProperties: ioEntry, description: 'name: bit width or {width, label?, side?}' },
+      outputs: { type: 'object', additionalProperties: ioEntry, description: 'name: bit width or {width, label?, side?}' },
       blocks: {
         type: 'object',
         additionalProperties: {
@@ -82,8 +136,8 @@ export function schema() {
                 shape: { enum: STATE_SHAPES },
                 fill: { type: 'string' },
                 stroke: { type: 'string' },
-                dash: { oneOf: [{ type: 'number', exclusiveMinimum: 0 }, { type: 'string' }] },
-                layer: { enum: LAYOUT.layer },
+                dash: dashSchema,
+                layer: layerSchema,
               },
             },
           ],
@@ -104,6 +158,7 @@ export function schema() {
           placement: { enum: LAYOUT.placement },
           spacing: { type: 'number', exclusiveMinimum: 0, maximum: 1000 },
           elk: { type: 'object', additionalProperties: { type: 'string' } },
+          hops: { type: 'boolean', description: 'datapath only: draw a hop where wires of different nets cross (API option hops overrides)' },
         },
       },
       groups: {
@@ -117,11 +172,12 @@ export function schema() {
             groups: { type: 'array', items: { type: 'string' } },
             fill: { type: 'string' },
             stroke: { type: 'string' },
-            dash: { oneOf: [{ type: 'number', exclusiveMinimum: 0 }, { type: 'string' }] },
+            dash: dashSchema,
+            layer: layerSchema,
           },
         },
       },
-      clock: { type: 'string', description: "'implicit' hides clk ports; a name declares that 1-bit input and wires it to every reg's clk" },
+      clock: { type: 'string', description: "'implicit' hides clk ports; a name declares that 1-bit input and wires it to every clocked block's clk port" },
       theme: { oneOf: [presets, { type: 'object', properties: { preset: presets, ...themeProps }, additionalProperties: false }] },
       types: {
         type: 'object',
@@ -131,6 +187,16 @@ export function schema() {
         },
       },
     },
+    allOf: [
+      {
+        if: { anyOf: [{ properties: { mode: { const: 'fsm' } }, required: ['mode'] }, { required: ['states'] }, { required: ['transitions'] }] },
+        then: { not: { anyOf: DATAPATH_KEYS.map((k) => ({ required: [k] })) } },
+      },
+      {
+        if: { anyOf: [{ properties: { mode: { const: 'datapath' } }, required: ['mode'] }, ...DATAPATH_KEYS.map((k) => ({ required: [k] }))] },
+        then: { not: { anyOf: FSM_KEYS.map((k) => ({ required: [k] })) } },
+      },
+    ],
   };
   s.properties.modules = {
     type: 'object',

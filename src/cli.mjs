@@ -1,7 +1,14 @@
 import { parseArgs } from 'node:util';
-import { readFileSync, writeFileSync, rmSync, existsSync, watch as fsWatch } from 'node:fs';
-import { spawnSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
+import {
+  readFileSync, writeFileSync, openSync, closeSync, fsyncSync, renameSync, rmSync,
+  realpathSync, statSync, existsSync, watch as fsWatch,
+} from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { inspect, renderModel, validateWithFix, writeTo } from './api.mjs';
+import { convertSvg, ConvertError } from './convert.mjs';
+import { isObj } from './grammar.mjs';
+import { THEMES } from './themes.mjs';
 import path from 'node:path';
 import YAML from 'yaml';
 import { parse } from './spec.mjs';
@@ -12,10 +19,10 @@ import { TEMPLATES, TEMPLATE_NAMES } from './templates.mjs';
 import { validScale } from './measure.mjs';
 import { fromYosys } from './yosys.mjs';
 
-const HELP = `usage: rtldraw init     [file|-] [--template|-t name] [--list] [--force|-f] [--json]
-       rtldraw validate <spec.yaml|-> [--strict] [--fix] [--config file]
+const HELP = `usage: rtldraw init     [file|-] [-o file] [--template|-t name] [--list] [--force|-f] [--json]
+       rtldraw validate <spec.yaml|-> [more.yaml ...] [--strict] [--fix] [--config file] [--theme name]
        rtldraw fmt      <spec.yaml|-> [--write|-w] [--check] [--fix] [--json]
-       rtldraw render   <spec.yaml|-> [-o out.svg|out.png|out.pdf|-] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug] [--scale n]
+       rtldraw render   <spec.yaml|-> [more.yaml ...] [-o out.svg|out.png|out.pdf|-] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug] [--scale n]
        rtldraw watch    <spec.yaml> [-o out.svg|out.png|out.pdf] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug] [--scale n] [--debounce ms]
        rtldraw inspect  <spec.yaml|-> [--strict] [--theme name] [--config file]   resolved model + layout metrics (JSON)
        rtldraw import   <yosys.json|-> [-o out.yaml] [--top name] [--json]   Yosys write_json netlist -> spec
@@ -23,6 +30,8 @@ const HELP = `usage: rtldraw init     [file|-] [--template|-t name] [--list] [--
        rtldraw mcp                                  run MCP server over stdio (JSON-RPC 2.0)
 
 --scale n multiplies the SVG width/height attrs (default 1.6, max 20); png/pdf are rasterised from them, so it also sets raster resolution
+
+batch: render and validate accept several files; -o requires one input
 
 config: rtldraw.config.yaml in the cwd (or --config) may hold 'types:' and 'theme:' defaults; the spec wins
 
@@ -51,330 +60,413 @@ const OPTIONS = {
   version: { type: 'boolean' },
 };
 
-class CliError extends Error {
-  constructor(exit, code, message) { super(message); this.exit = exit; this.code = code; }
-}
-
-const readStdin = async () => {
-  let s = '';
-  for await (const c of process.stdin) s += c;
-  return s;
+const DEFAULT_CONFIG = 'rtldraw.config.yaml';
+const renderFlags = ['output', 'png', 'pdf', 'json', 'strict', 'theme', 'config', 'debug', 'scale'];
+const allowed = {
+  init: ['template', 'list', 'force', 'json', 'output'],
+  import: ['output', 'top', 'json'],
+  fmt: ['write', 'check', 'fix', 'json'],
+  validate: ['strict', 'fix', 'config', 'theme', 'json'],
+  inspect: ['strict', 'theme', 'config', 'json'],
+  render: renderFlags, watch: [...renderFlags, 'debounce'],
+  types: ['json'], describe: ['json'], schema: ['json'], mcp: [],
 };
 
-const fmt = (d) => `${d.severity ?? 'error'} ${d.code}${d.path ? ` ${d.path}` : ''}${d.line ? ` (line ${d.line})` : ''}: ${d.message}`;
+class CliError extends Error {
+  constructor(exit, code, message, details = {}) {
+    super(message);
+    this.exit = exit;
+    this.diagnostic = { code, message, ...details };
+  }
+}
+const usage = (message) => { throw new CliError(2, 'usage', message); };
+const diagnostic = (e) => e instanceof CliError ? e.diagnostic : { code: 'io-error', message: e?.message ?? String(e) };
+const fmt = (d) => `${d.severity ?? 'error'} ${d.code}${d.file ? ' ' + d.file : ''}${d.path ? ' ' + d.path : ''}${d.line ? ` (line ${d.line})` : ''}: ${d.message}`;
+
+async function readStdin(stream) {
+  const chunks = [];
+  for await (const chunk of stream) chunks.push(Buffer.from(chunk));
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+async function diagnostics(stream, items, signal) {
+  let chunk = '';
+  for (const d of items) {
+    chunk += (typeof d === 'string' ? 'warning: ' + d : fmt(d)) + '\n';
+    if (chunk.length >= 16384) { await writeTo(stream, chunk, signal); chunk = ''; }
+  }
+  if (chunk) await writeTo(stream, chunk, signal);
+}
+
+function writeAtomic(dest, data, exclusive = false) {
+  const { dir, base } = path.parse(dest);
+  const target = exclusive ? dest : path.join(dir, `.${base}.${process.pid}.${randomUUID()}.tmp`);
+  const mode = exclusive ? undefined : statSync(dest, { throwIfNoEntry: false })?.mode;
+  const fd = openSync(target, 'wx', mode);
+  try {
+    try {
+      writeFileSync(fd, data);
+      fsyncSync(fd);
+    } finally { closeSync(fd); }
+    if (!exclusive) renameSync(target, dest);
+  } catch (e) {
+    rmSync(target, { force: true });
+    throw e;
+  }
+}
+
+function realPath(file) {
+  try { return realpathSync(file); }
+  catch (e) { if (e.code !== 'ENOENT') throw e; }
+  const absolute = path.resolve(file);
+  return path.join(realPath(path.dirname(absolute)), path.basename(absolute));
+}
+
+function checkOutputs(inputs, outputs) {
+  const paths = new Set(), inodes = new Set();
+  function add(file, output) {
+    const real = realPath(file);
+    const st = statSync(file, { bigint: true, throwIfNoEntry: false });
+    const id = st && `${st.dev}:${st.ino}`;
+    if (output && (paths.has(real) || (id && inodes.has(id)))) {
+      throw new CliError(2, 'output-collision', `${file} collides with an input or another output`);
+    }
+    paths.add(real);
+    if (id) inodes.add(id);
+  }
+  for (const input of inputs) if (input !== '-') add(input, false);
+  for (const output of outputs) add(output, true);
+}
+
+function parseConfig(text, file) {
+  const bad = (message, path) => { throw new CliError(2, 'bad-config', `config ${file}: ${message}`, { file, path }); };
+  let c;
+  try { c = YAML.parse(text) ?? {}; } catch (e) { bad(e.message); }
+  if (!isObj(c)) bad('must be a mapping');
+  for (const k of Object.keys(c)) if (!['types', 'theme'].includes(k)) bad(`unexpected key '${k}'`, k);
+  if (c.types !== undefined && !isObj(c.types)) bad('types must be a mapping', 'types');
+  if (c.theme !== undefined && !isObj(c.theme) && !(typeof c.theme === 'string' && Object.hasOwn(THEMES, c.theme))) {
+    bad('theme must be a preset name or mapping', 'theme');
+  }
+  return c;
+}
+
+function checkArgs(cmd, files, v) {
+  if (!Object.hasOwn(allowed, cmd)) usage(`${cmd ? `unknown command '${cmd}'` : 'missing command'}\n${HELP}`);
+  for (const k of Object.keys(v)) if (!allowed[cmd].includes(k)) usage(`--${k} is not valid for ${cmd}`);
+  if (v.output === '' || v.config === '') usage('expected a non-empty path');
+  if (['mcp', 'types', 'schema', 'describe'].includes(cmd)) {
+    if (files.length) usage(`'${cmd}' takes no arguments`);
+  } else if (cmd === 'init') {
+    if (files.length + Number(!!v.output) > 1) usage('init takes at most one output file');
+    if (v.list && (files.length || v.output || v.force || v.template !== undefined)) usage('--list only accepts --json');
+    if (v.force && (v.output ?? files[0]) === '-') usage('--force requires an output file');
+  } else {
+    if (!files[0] || files.some((p) => !p)) usage('expected an input file (or -)');
+    if (files.length > 1 && (!['render', 'validate'].includes(cmd) || v.output || files.includes('-'))) {
+      usage('multiple inputs require render or validate without -o or stdin');
+    }
+    if (v.write && (files[0] === '-' || v.check)) usage('--write requires a file path and cannot be combined with --check');
+  }
+  if (v.scale !== undefined) {
+    if (!validScale(Number(v.scale))) usage(`--scale must be a number > 0 and <= 20 (got '${v.scale}')`);
+    v.scale = Number(v.scale);
+  }
+}
 
 export async function run(argv, deps = {}) {
   const {
-    stdin = readStdin,
-    stdout = process.stdout,
-    stderr = process.stderr,
-    readFile = (p) => readFileSync(p, 'utf8'),
-    writeFile = (p, d) => writeFileSync(p, d),
-    exists = existsSync,
-    spawn = spawnSync,
+    stdin = () => readStdin(deps.input ?? process.stdin), stdout = process.stdout, stderr = process.stderr,
+    readFile = (p) => readFileSync(p, 'utf8'), writeFile = writeAtomic,
+    exists = existsSync, exec = deps.spawn,
   } = deps;
-  const json = argv.includes('--json');
-  const out = (s) => stdout.write(s);
+  const out = (s) => writeTo(stdout, s);
+  const json = (obj) => out(JSON.stringify(obj, null, 2) + '\n');
+  let asJson = argv.includes('--json') || ['validate', 'inspect'].includes(argv[0]);
   try {
-    return await main(argv);
+    let args;
+    try { args = parseArgs({ args: argv, options: OPTIONS, allowPositionals: true }); }
+    catch (e) { usage(e.message + '\n' + HELP); }
+    const { values: v, positionals: [cmd, ...files] } = args;
+    if (v.help) { await out(HELP); return 0; }
+    if (v.version) {
+      await out(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version + '\n');
+      return 0;
+    }
+    asJson = v.json || cmd === 'validate' || cmd === 'inspect';
+    checkArgs(cmd, files, v);
+    const [file] = files;
+    switch (cmd) {
+      case 'types': await json(types()); return 0;
+      case 'schema': await json(schema()); return 0;
+      case 'describe': await (v.json ? json({ text: describe(), ...types() }) : out(describe() + '\n')); return 0;
+      case 'mcp': {
+        const { runMcp } = await import('./mcp.mjs');
+        await runMcp({ stdout });
+        return 0;
+      }
+      case 'init': return await init(file, v);
+      case 'import': return await importNetlist(file, v);
+      case 'fmt': return await format(file, v);
+      case 'watch': return await runWatch(file, v);
+      default: return await processSpecs(cmd, files, v);
+    }
   } catch (e) {
-    const err = e instanceof CliError ? e : new CliError(2, 'io-error', e?.message ?? String(e));
-    if (json) out(JSON.stringify({ ok: false, errors: [{ code: err.code, message: err.message }] }, null, 2) + '\n');
-    else stderr.write(`rtldraw: ${err.message}\n`);
-    return err.exit;
+    const d = diagnostic(e);
+    if (asJson) await json({ ok: false, errors: [d], ...(e.outputs && { outputs: e.outputs }) });
+    else await writeTo(stderr, `rtldraw: ${d.message}\n`);
+    return e.exit ?? 2;
   }
 
-  async function main(args) {
-    let parsed;
-    try {
-      parsed = parseArgs({ args, options: OPTIONS, allowPositionals: true });
-    } catch (e) {
-      throw new CliError(2, 'usage', `${e.message}\n${HELP}`);
+  async function read(file) {
+    try { return file === '-' ? await stdin() : readFile(file); }
+    catch (e) { throw new CliError(2, 'io-error', `cannot read ${file}: ${e.message}`, { file }); }
+  }
+
+  function configText(explicit) {
+    const file = explicit ?? DEFAULT_CONFIG;
+    try { return readFile(file); }
+    catch (e) {
+      if (!explicit && e.code === 'ENOENT') return '';
+      throw new CliError(2, 'io-error', `cannot read config ${file}: ${e.message}`, { file });
     }
-    const { values: v, positionals: [cmd, file, ...extra] } = parsed;
-    if (v.help) { out(HELP); return 0; }
-    if (v.version) {
-      out(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version + '\n');
+  }
+
+  function options(v, text = configText(v.config)) {
+    const defaultsFile = v.config ?? DEFAULT_CONFIG;
+    return { defaults: parseConfig(text, defaultsFile), defaultsFile, theme: v.theme };
+  }
+
+  async function init(file, v) {
+    if (v.list) {
+      const templates = TEMPLATE_NAMES.map((name) => ({ name, defaultFile: TEMPLATES[name].defaultFile, description: TEMPLATES[name].description }));
+      const pad = Math.max(...TEMPLATE_NAMES.map((n) => n.length));
+      if (v.json) await json({ ok: true, templates });
+      else await out(templates.map((t) => `${t.name.padEnd(pad)}  ${t.description}\n`).join(''));
       return 0;
     }
-    const j = (o) => out(JSON.stringify(o, null, 2) + '\n');
-    if (['types', 'schema', 'describe'].includes(cmd)) {
-      if (file) throw new CliError(2, 'usage', `'${cmd}' takes no input file\n${HELP}`);
-      if (cmd === 'describe' && !v.json) out(describe() + '\n');
-      else j(cmd === 'schema' ? schema() : cmd === 'types' ? types() : { text: describe(), ...types() });
-      return 0;
-    }
-    if (cmd === 'mcp') {
-      if (file) throw new CliError(2, 'usage', `'mcp' takes no arguments\n${HELP}`);
-      const { runMcp } = await import('./mcp.mjs');
-      await runMcp({ stdout });
-      return 0;
-    }
-    if (cmd === 'init') {
-      if (extra.length) throw new CliError(2, 'usage', `init takes at most one output file\n${HELP}`);
-      if (v.list) {
-        const list = TEMPLATE_NAMES.map((name) => ({ name, defaultFile: TEMPLATES[name].defaultFile, description: TEMPLATES[name].description }));
-        if (v.json) j({ ok: true, templates: list });
-        else {
-          const pad = Math.max(...TEMPLATE_NAMES.map((n) => n.length));
-          for (const t of list) out(`${t.name.padEnd(pad)}  ${t.description}\n`);
-        }
-        return 0;
-      }
-      const tplName = v.template ?? 'datapath';
-      if (!Object.hasOwn(TEMPLATES, tplName)) {
-        throw new CliError(2, 'unknown-template', `unknown template '${tplName}'; valid: ${TEMPLATE_NAMES.join(', ')}`);
-      }
-      const tpl = TEMPLATES[tplName];
-      const target = file ?? tpl.defaultFile;
-      if (target === '-') {
-        if (v.json) j({ ok: true, template: tplName, content: tpl.content });
-        else out(tpl.content);
-        return 0;
-      }
-      if (exists(target) && !v.force) {
+    const template = v.template ?? 'datapath';
+    if (!Object.hasOwn(TEMPLATES, template)) throw new CliError(2, 'unknown-template', `unknown template '${template}'; valid: ${TEMPLATE_NAMES.join(', ')}`);
+    const { content, defaultFile } = TEMPLATES[template];
+    const target = v.output ?? file ?? defaultFile;
+    if (target === '-') await (v.json ? json({ ok: true, template, content }) : out(content));
+    else {
+      try { writeFile(target, content, !v.force); }
+      catch (e) {
+        if (e.code !== 'EEXIST' || v.force) throw e;
         throw new CliError(2, 'file-exists', `${target} already exists (pass --force to overwrite)`);
       }
-      writeFile(target, tpl.content);
-      if (v.json) j({ ok: true, file: target, template: tplName });
-      else out(target + '\n');
-      return 0;
+      await (v.json ? json({ ok: true, template, file: target }) : out(target + '\n'));
     }
-    if (cmd === 'import') {
-      if (!file || extra.length) throw new CliError(2, 'usage', `expected exactly one input file (or -)\n${HELP}`);
-      let res;
-      try { res = fromYosys(JSON.parse(file === '-' ? await stdin() : readFile(file)), { top: v.top }); }
-      catch (e) { throw new CliError(2, 'io-error', `cannot import ${file}: ${e.message}`); }
-      const { spec, warnings } = res;
-      const text = '# yaml-language-server: $schema=https://rtldraw.dev/schema/rtldraw.schema.json\n' + formatSpec(YAML.stringify(spec)).text;
-      const { errors } = parse(text);
-      if (v.output && v.output !== '-') writeFile(v.output, text);
-      if (v.json) j({ ok: !errors.length, spec, warnings, errors });
-      else {
-        if (!v.output || v.output === '-') out(text);
-        for (const w of warnings) stderr.write(`warning: ${w}\n`);
-        for (const d of errors) stderr.write(fmt(d) + '\n');
-      }
-      return errors.length ? 1 : 0;
-    }
-    if (!['validate', 'render', 'inspect', 'fmt', 'watch'].includes(cmd)) throw new CliError(2, 'usage', `${cmd ? `unknown command '${cmd}'` : 'missing command'}\n${HELP}`);
-    if (!file || extra.length) throw new CliError(2, 'usage', `expected exactly one input file (or -)\n${HELP}`);
-    if (cmd === 'fmt' && v.write && file === '-') throw new CliError(2, 'usage', '--write requires a file path, not stdin');
-    let scale;
-    if (v.scale !== undefined) {
-      scale = Number(v.scale);
-      if (v.scale.trim() === '' || !validScale(scale)) throw new CliError(2, 'usage', `--scale must be a number > 0 and <= 20 (got '${v.scale}')`);
-    }
-    if (cmd === 'watch') return runWatch(file, v, scale);
-
-    let text;
-    try { text = file === '-' ? await stdin() : readFile(file); }
-    catch (e) { throw new CliError(2, 'io-error', `cannot read ${file}: ${e.message}`); }
-
-    if (cmd === 'fmt') {
-      const r = formatSpec(text, { fix: !!v.fix });
-      if (!r.ok) {
-        if (v.json) j({ ok: false, errors: r.errors });
-        else for (const d of r.errors) stderr.write(fmt(d) + '\n');
-        return 1;
-      }
-      if (v.check) {
-        if (v.json) j({ ok: !r.changed, changed: r.changed, fixes: r.fixes });
-        else if (r.changed) stderr.write(`${file}: needs formatting\n`);
-        return r.changed ? 1 : 0;
-      }
-      if (v.write) {
-        if (r.changed) writeFile(file, r.text);
-        if (v.json) j({ ok: true, changed: r.changed, fixes: r.fixes });
-        else out(file + '\n');
-        return 0;
-      }
-      if (v.json) j({ ok: true, changed: r.changed, fixes: r.fixes, text: r.text });
-      else out(r.text);
-      return 0;
-    }
-
-    let fixRes = null;
-    if (cmd === 'validate' && v.fix) {
-      fixRes = formatSpec(text, { fix: true });
-      if (fixRes.ok && fixRes.changed) {
-        text = fixRes.text;
-        if (file !== '-') writeFile(file, text);
-      }
-    }
-
-    const popts = { defaults: loadConfig(v.config), theme: v.theme };
-    const { model, errors, warnings } = parse(text, popts);
-    const failed = errors.length > 0 || (v.strict && warnings.length > 0);
-    if (cmd === 'inspect') {
-      const { inspect } = await import('./api.mjs');
-      const r = await inspect(text, popts);
-      j(r);
-      return failed ? 1 : 0;
-    }
-    const report = (outputs, metrics) => {
-      if (v.json || cmd === 'validate') {
-        out(JSON.stringify({ ok: !failed, errors, warnings, ...(fixRes && { fixed: fixRes.changed, fixes: fixRes.fixes }), ...(outputs && { outputs }), ...(metrics && { metrics }) }, null, 2) + '\n');
-      } else for (const d of [...errors, ...warnings]) stderr.write(fmt(d) + '\n');
-    };
-    if (cmd === 'validate') { report(); return failed ? 1 : 0; }
-
-    const plan = planOutputs(file, v);
-    const outputs = { svg: null, png: null, pdf: null };
-    if (failed) { report(outputs); return 1; }
-
-    const { renderModel } = await import('./api.mjs');
-    const { svg, metrics } = await renderModel(model, { debug: !!v.debug, scale });
-    if (plan.stdout) { out(svg); return 0; }
-
-    Object.assign(outputs, writeOutputs(plan, svg));
-    if (v.json) report(outputs, metrics);
-    else for (const p of Object.values(outputs)) if (p) out(p + '\n');
-    if (!v.json && warnings.length) for (const d of warnings) stderr.write(fmt(d) + '\n');
     return 0;
   }
 
-  function writeOutputs(plan, svg) {
-    const outputs = { svg: null, png: null, pdf: null };
-    let svgFile = plan.svg, temp = false;
-    if (!svgFile) { svgFile = path.join(tmpdir(), `rtldraw-${process.pid}-${Date.now()}.svg`); temp = true; }
-    try {
-      writeFile(svgFile, svg);
-      if (!temp) outputs.svg = svgFile;
-      const convert = (kind, args) => {
-        const dest = plan[kind];
-        if (!dest) return;
-        const r = spawn('rsvg-convert', [...args, svgFile, '-o', dest], { encoding: 'utf8' });
-        if (r.error || r.status !== 0) {
-          const why = r.error?.code === 'ENOENT' ? 'rsvg-convert not found' : `rsvg-convert failed${r.status != null ? ` (exit ${r.status})` : ''}${r.stderr ? `: ${String(r.stderr).trim()}` : ''}`;
-          throw new CliError(3, 'convert-failed', `${why}; install librsvg (rsvg-convert)`);
-        }
-        outputs[kind] = dest;
-      };
-      convert('png', ['-w', '1600']);
-      convert('pdf', ['-f', 'pdf']);
-    } finally {
-      if (temp) rmSync(svgFile, { force: true });
+  async function importNetlist(file, v) {
+    const dest = v.output && v.output !== '-' ? v.output : null;
+    if (dest) checkOutputs([file], [dest]);
+    let res;
+    try { res = fromYosys(JSON.parse(await read(file)), { top: v.top }); }
+    catch (e) { throw new CliError(2, 'io-error', `cannot import ${file}: ${e.message}`); }
+    const { spec, warnings } = res;
+    let text;
+    if (dest || !v.json) {
+      // the $schema header only when the output lives inside this package (a path that survives a commit or move)
+      // shortcut: no header for specs outside the package, until the schema has a published URL
+      const pkg = fileURLToPath(new URL('..', import.meta.url)), base = path.resolve(dest ? path.dirname(dest) : '.');
+      const inside = !path.relative(pkg, base).startsWith('..') && !path.isAbsolute(path.relative(pkg, base));
+      const relative = path.relative(base, path.join(pkg, 'schema', 'rtldraw.schema.json')).split(path.sep).join('/');
+      const formatted = formatSpec(YAML.stringify(spec));
+      if (!formatted.ok) throw new CliError(1, 'import-failed', formatted.errors[0].message);
+      text = (inside ? `# yaml-language-server: $schema=${relative}\n` : '') + formatted.text;
     }
-    return outputs;
+    const { errors } = parse(text ?? spec);
+    if (dest && !errors.length) writeFile(dest, text);
+    if (v.json) await json({ ok: !errors.length, spec, warnings, errors });
+    else {
+      if (!dest || errors.length) await out(text);
+      await diagnostics(stderr, [...warnings, ...errors]);
+    }
+    return errors.length ? 1 : 0;
   }
 
-  async function runWatch(file, v, scale) {
-    if (file === '-' || v.output === '-') throw new CliError(2, 'usage', 'watch requires file paths (no stdin/stdout)');
-    let debounceMs = 120;
-    if (v.debounce !== undefined) {
-      if (!/^\d+$/.test(v.debounce) || !Number.isSafeInteger(Number(v.debounce))) {
-        throw new CliError(2, 'usage', `--debounce must be a non-negative integer (got '${v.debounce}')`);
-      }
-      debounceMs = Number(v.debounce);
-    }
-    const plan = planOutputs(file, v);
-    const { renderModel } = await import('./api.mjs');
-    const ts = () => new Date().toTimeString().slice(0, 8);
+  function replaceSpec(file, text) {
+    writeFile(deps.writeFile ? file : realpathSync(file), text);
+  }
 
-    async function buildOnce() {
+  async function format(file, v) {
+    const r = formatSpec(await read(file), { fix: !!v.fix });
+    if (!r.ok) {
+      await (v.json ? json({ ok: false, errors: r.errors }) : diagnostics(stderr, r.errors));
+      return 1;
+    }
+    const { changed, fixes, text } = r;
+    if (v.write && changed) replaceSpec(file, text);
+    const ok = !(v.check && changed);
+    if (v.json) await json({ ok, changed, fixes, ...(!v.write && !v.check && { text }) });
+    else if (!ok) await writeTo(stderr, `${file}: needs formatting\n`);
+    else if (!v.check) await out(v.write ? file + '\n' : text);
+    return ok ? 0 : 1;
+  }
+
+  async function processSpecs(cmd, files, v) {
+    const opts = options(v);
+    const plans = cmd === 'render' ? files.map((file) => planOutputs(file, v)) : [];
+    if (plans.length) checkOutputs([...files, opts.defaultsFile], plans.flatMap((p) => p.stdout ? [] : Object.values(p)));
+    if (v.fix) checkOutputs([opts.defaultsFile], files.filter((p) => p !== '-'));
+    const results = [];
+    let exit = 0;
+    for (const [i, file] of files.entries()) {
       try {
-        const text = readFile(file);
-        const popts = { defaults: loadConfig(v.config), theme: v.theme };
-        const { model, errors, warnings } = parse(text, popts);
-        const failed = errors.length > 0 || (v.strict && warnings.length > 0);
-        if (failed) {
-          if (v.json) out(JSON.stringify({ ok: false, event: 'error', errors, warnings }) + '\n');
-          else for (const d of [...errors, ...warnings]) stderr.write(fmt(d) + '\n');
-          return;
-        }
-        const { svg, metrics } = await renderModel(model, { debug: !!v.debug, scale });
-        const outputs = writeOutputs(plan, svg);
-        if (v.json) {
-          out(JSON.stringify({ ok: true, event: 'render', outputs, metrics, warnings }) + '\n');
-        } else {
-          const written = Object.values(outputs).filter(Boolean).join(', ');
-          stderr.write(`[${ts()}] rendered ${written}\n`);
-          for (const d of warnings) stderr.write(fmt(d) + '\n');
+        const text = await read(file);
+        let r;
+        if (cmd === 'inspect') r = await inspect(text, opts);
+        else if (cmd === 'validate') {
+          r = validateWithFix(text, { ...opts, fix: v.fix });
+          if (file !== '-') {
+            if (r.fixed) replaceSpec(file, r.text);   // fixes are kept even when other errors remain
+            delete r.text;
+          }
+        } else r = await draw(text, opts, v, plans[i]);
+        if (v.strict && r.warnings.length) r.ok = false;
+        if (!r.ok) exit = Math.max(exit, 1);
+        if (asJson) results.push({ ...r, ...(files.length > 1 && { file }) });
+        else {
+          if (r.svg) await out(r.svg);
+          for (const p of Object.values(r.outputs ?? {})) if (p) await out(p + '\n');
+          await diagnostics(stderr, [...r.errors, ...r.warnings]);
         }
       } catch (e) {
-        const err = e instanceof CliError ? { code: e.code, message: e.message } : { code: 'io-error', message: e?.message ?? String(e) };
-        if (v.json) out(JSON.stringify({ ok: false, event: 'error', errors: [err], warnings: [] }) + '\n');
-        else stderr.write(`[${ts()}] error: ${err.message}\n`);
+        if (files.length === 1) throw e;
+        exit = Math.max(exit, e.exit ?? 2);
+        const d = diagnostic(e);
+        if (asJson) results.push({ file, ok: false, errors: [d], ...(e.outputs && { outputs: e.outputs }) });
+        else await writeTo(stderr, `${file}: ${d.message}\n`);
+      }
+    }
+    if (asJson) await json(files.length === 1 ? results[0] : { ok: !exit, results });
+    return exit;
+  }
+
+  async function draw(text, opts, v, plan, signal) {
+    const { model, errors, warnings } = parse(text, opts);
+    const result = { ok: false, errors, warnings, ...(plan.stdout ? { svg: null, metrics: null } : { outputs: { svg: null, png: null, pdf: null } }) };
+    if (errors.length || (v.strict && warnings.length)) return result;
+    const rendered = await renderModel(model, { debug: v.debug, scale: v.scale, metrics: !!(v.json || v.debug) });
+    signal?.throwIfAborted();
+    if (rendered.errors.length) return { ...result, errors: rendered.errors };
+    result.warnings = [...warnings, ...(rendered.warnings ?? [])];   // layout relaxations (dropped pins, stage order)
+    const { svg, metrics } = rendered;
+    if (plan.stdout) return { ...result, ok: true, svg, metrics };
+
+    // Complete every conversion before publishing the first file.
+    const buffers = { svg };
+    for (const kind of ['png', 'pdf']) if (plan[kind]) {
+      try {
+        buffers[kind] = await convertSvg(svg, kind, { exec, signal });
+        signal?.throwIfAborted();
+      } catch (e) {
+        if (!(e instanceof ConvertError)) throw e;
+        const prepared = Object.keys(plan).filter((k) => Object.hasOwn(buffers, k));
+        const failure = new CliError(3, 'convert-failed', `${kind}: ${e.message}`, { format: kind, cause: e.code, prepared });
+        failure.outputs = result.outputs;
+        throw failure;
+      }
+    }
+    for (const [kind, dest] of Object.entries(plan)) {
+      try { writeFile(dest, buffers[kind]); }
+      catch (e) { e.outputs = result.outputs; throw e; }
+      result.outputs[kind] = dest;
+    }
+    return { ...result, ok: true, metrics };
+  }
+
+  async function runWatch(file, v) {
+    if (file === '-' || v.output === '-') usage('watch requires file paths (no stdin/stdout)');
+    const debounceMs = Number(v.debounce ?? 120);
+    if (v.debounce !== undefined && (!/^\d+$/.test(v.debounce) || debounceMs > 2147483647)) {
+      usage(`--debounce must be an integer from 0 to 2147483647 (got '${v.debounce}')`);
+    }
+    const plan = planOutputs(file, v), outputs = Object.values(plan);
+    const inputs = [file, v.config ?? DEFAULT_CONFIG];
+    checkOutputs(inputs, outputs);
+    const controller = new AbortController(), { signal } = controller;
+    const watchers = new Map(), watch = deps.watch ?? fsWatch;
+    let timer, pending = true, wake, watchError, previous;
+    const trigger = () => { pending = true; wake?.(); };
+    const stop = () => { controller.abort(); wake?.(); };
+
+    // Track both the link and its referent, including atomically replaced files.
+    // Watching the parent also catches creation of a previously absent config.
+    function refreshTargets() {
+      const targets = new Map();
+      for (const file of inputs) for (const p of [path.resolve(file), realPath(file)]) {
+        const dir = path.dirname(p);
+        if (!targets.has(dir)) targets.set(dir, new Set());
+        targets.get(dir).add(path.basename(p));
+      }
+      for (const [dir, entry] of watchers) if (!targets.has(dir)) {
+        entry.watcher.close();
+        watchers.delete(dir);
+      }
+      for (const [dir, names] of targets) {
+        if (watchers.has(dir)) { watchers.get(dir).names = names; continue; }
+        const watcher = watch(dir, (_ev, filename) => {
+          if (signal.aborted || (filename != null && !watchers.get(dir)?.names.has(String(filename)))) return;
+          clearTimeout(timer);
+          timer = setTimeout(trigger, debounceMs);
+        });
+        watchers.set(dir, { watcher, names });
+        watcher.on('error', (e) => { watchError = e; trigger(); });
       }
     }
 
-    const specPath = path.resolve(file);
-    const dirTargets = new Map();
-    const addTarget = (p) => {
-      const dir = path.dirname(p), base = path.basename(p);
-      if (!dirTargets.has(dir)) dirTargets.set(dir, new Set());
-      dirTargets.get(dir).add(base);
-    };
-    addTarget(specPath);
-    const cfgPath = path.resolve(v.config ?? 'rtldraw.config.yaml');
-    if ((v.config || existsSync(cfgPath)) && existsSync(path.dirname(cfgPath))) addTarget(cfgPath);
-
-    let timer = null, running = false, pending = false, closed = false, inFlight = null;
-    const trigger = () => {
-      timer = null;
-      if (closed) return;
-      if (running) { pending = true; return; }
-      running = true;
-      inFlight = buildOnce().finally(() => {
-        running = false;
-        inFlight = null;
-        if (pending && !closed) { pending = false; trigger(); }
-      });
-    };
-    const schedule = () => {
-      if (closed) return;
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(trigger, debounceMs);
-    };
-
-    const watchers = [];
-    for (const [dir, names] of dirTargets) {
-      const w = fsWatch(dir, (_ev, filename) => {
-        if (filename == null || names.has(String(filename))) schedule();
-      });
-      w.on('error', (e) => {
-        if (closed) return;
-        if (v.json) out(JSON.stringify({ ok: false, event: 'error', errors: [{ code: 'io-error', message: e.message }], warnings: [] }) + '\n');
-        else stderr.write(`[${ts()}] watch error: ${e.message}\n`);
-      });
-      watchers.push(w);
+    async function buildOnce() {
+      let r;
+      try {
+        checkOutputs(inputs, outputs);
+        const text = readFile(file), config = configText(v.config);
+        if (previous?.text === text && previous.config === config && outputs.every((p) => exists(p))) return;
+        r = await draw(text, options(v, config), v, plan, signal);
+        if (signal.aborted) return;
+        previous = r.ok ? { text, config } : undefined;
+      } catch (e) {
+        if (signal.aborted) return;
+        previous = undefined;
+        r = { ok: false, errors: [diagnostic(e)], warnings: [], ...(e.outputs && { outputs: e.outputs }) };
+      }
+      if (v.json) {
+        await writeTo(stdout, JSON.stringify({ ...r, event: r.ok ? 'render' : 'error' }) + '\n', signal);
+      } else {
+        if (r.ok) {
+          const written = Object.values(r.outputs).filter(Boolean).join(', ');
+          await writeTo(stderr, `[${new Date().toTimeString().slice(0, 8)}] rendered ${written}\n`, signal);
+        }
+        if (!signal.aborted) await diagnostics(stderr, [...r.errors, ...r.warnings], signal);
+      }
     }
 
-    if (!deps.signal?.aborted) trigger();
-
-    await new Promise((resolve) => {
-      const stop = () => {
-        if (closed) return;
-        closed = true;
-        if (timer) { clearTimeout(timer); timer = null; }
-        for (const w of watchers) { try { w.close(); } catch {} }
-        process.off('SIGINT', stop);
-        process.off('SIGTERM', stop);
-        deps.signal?.removeEventListener('abort', stop);
-        if (inFlight) inFlight.finally(() => resolve());
-        else resolve();
-      };
-      if (deps.signal?.aborted) { stop(); return; }
-      process.on('SIGINT', stop);
-      process.on('SIGTERM', stop);
-      deps.signal?.addEventListener('abort', stop, { once: true });
-    });
+    if (deps.signal?.aborted) return 0;
+    process.on('SIGINT', stop);
+    process.on('SIGTERM', stop);
+    deps.signal?.addEventListener('abort', stop, { once: true });
+    try {
+      while (!signal.aborted) {
+        if (!pending) await new Promise((resolve) => { wake = resolve; });
+        if (signal.aborted) break;
+        if (watchError) throw watchError;
+        pending = false;
+        wake = undefined;
+        refreshTargets();
+        await buildOnce();
+      }
+    } finally {
+      clearTimeout(timer);
+      for (const { watcher } of watchers.values()) { try { watcher.close(); } catch {} }
+      process.off('SIGINT', stop);
+      process.off('SIGTERM', stop);
+      deps.signal?.removeEventListener('abort', stop);
+    }
     return 0;
-  }
-
-  function loadConfig(explicit) {
-    const p = explicit ?? 'rtldraw.config.yaml';
-    let text;
-    try { text = readFile(p); } catch (e) {
-      if (explicit) throw new CliError(2, 'io-error', `cannot read config ${p}: ${e.message}`);
-      return {};   // the cwd config is optional
-    }
-    let c;
-    try { c = YAML.parse(text) ?? {}; } catch (e) { throw new CliError(2, 'bad-config', `config ${p}: ${e.message}`); }
-    const extra = c && typeof c === 'object' && !Array.isArray(c) ? Object.keys(c).filter((k) => k !== 'types' && k !== 'theme') : null;
-    if (!extra || extra.length) throw new CliError(2, 'bad-config', `config ${p}: must be a mapping with only 'types' and 'theme'${extra?.length ? ` (got '${extra.join("', '")}')` : ''}`);
-    return { types: c.types, theme: c.theme };
   }
 
   function planOutputs(file, v) {
@@ -398,9 +490,6 @@ export async function run(argv, deps = {}) {
     }
     const plan = {};
     for (const k of ['svg', 'png', 'pdf']) if (kinds[k]) plan[k] = explicit?.[k] ?? `${base}.${k}`;
-    const paths = Object.values(plan).map((p) => path.resolve(p));
-    if (file !== '-') paths.push(path.resolve(file));
-    if (new Set(paths).size !== paths.length) throw new CliError(2, 'output-collision', 'output path collides with the input or another output');
     return plan;
   }
 }

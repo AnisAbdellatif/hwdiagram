@@ -1,15 +1,31 @@
 // Programmatic API: validate / render / inspect over a spec (YAML text or object).
 import { parse } from './spec.mjs';
-import { layout } from './layout.mjs';
-import { renderSvg } from './render.mjs';
-import { computeMetrics } from './metrics.mjs';
-export { formatSpec, formatSpec as format } from './format.mjs';
+import { formatSpec } from './format.mjs';
+import { validScale } from './measure.mjs';
+export { formatSpec, formatSpec as format };
 
-/** lay out + draw a parsed model */
+let layoutModule, drawing;
+export async function layout(model) {
+  const engine = await (layoutModule ??= import('./layout.mjs'));
+  return engine.layout(model);
+}
+
+/** Lay out and draw a parsed model. Keep engine failures separate from I/O errors. */
 export async function renderModel(model, opts = {}) {
-  const g = await layout(model), info = {};
-  const svg = renderSvg(g, model, info, opts);
-  return { svg, metrics: computeMetrics(g, info, model.layout?.direction) };
+  // a bad caller option is not a layout failure of the spec
+  if (opts.scale !== undefined && !validScale(opts.scale)) {
+    return { svg: null, metrics: null, errors: [{ code: 'bad-option', severity: 'error', message: `scale must be a finite number > 0 and <= 20 (got ${String(opts.scale)})`, path: 'opts.scale', line: null, col: null }] };
+  }
+  try {
+    const g = await layout(model), info = {};
+    const [{ renderSvg }, { computeMetrics }] = await (drawing ??= Promise.all([import('./render.mjs'), import('./metrics.mjs')]));
+    const svg = renderSvg(g, model, info, opts);
+    const metrics = opts.metrics === false ? null : computeMetrics(g, info, model.layout?.direction);
+    return { svg, metrics, errors: [], warnings: g.warnings ?? [] };
+  } catch (e) {
+    const error = { code: 'layout-failed', severity: 'error', message: e?.message ?? String(e), path: 'layout', line: null, col: null };
+    return { svg: null, metrics: null, errors: [error] };
+  }
 }
 
 export function validate(spec, opts) {
@@ -17,16 +33,32 @@ export function validate(spec, opts) {
   return { ok: errors.length === 0, errors, warnings };
 }
 
+// CLI and MCP repair only semantic mistakes. Formatting alone is opt-in via fmt.
+export function validateWithFix(text, opts) {
+  if (!opts.fix) return validate(text, opts);
+  const r = formatSpec(text, { fix: true });
+  const fixed = r.ok && r.changed && r.fixes.length > 0;
+  if (fixed) text = r.text;
+  return { ...validate(text, opts), fixed, fixes: r.fixes, text };
+}
+
 export async function render(spec, opts) {
   const { model, errors, warnings } = parse(spec, opts);
-  if (errors.length) return { svg: null, errors, warnings, model: null, metrics: null };
-  return { ...(await renderModel(model, opts)), errors, warnings, model };
+  if (errors.length) return { ok: false, svg: null, errors, warnings, model: null, metrics: null };
+  const result = await renderModel(model, opts);
+  return { ...result, ok: !result.errors.length, warnings: [...warnings, ...(result.warnings ?? [])], model };
 }
 
 /** resolved model (ports with directions, nets, unconnected ports) + layout metrics */
 export async function inspect(spec, opts) {
   const { model, errors, warnings } = parse(spec, opts);
   if (errors.length) return { ok: false, errors, warnings };
+  let metrics = null;
+  if (opts?.metrics !== false) {
+    const result = await renderModel(model, opts);
+    if (result.errors.length) return { ok: false, errors: result.errors, warnings };
+    metrics = result.metrics;
+  }
   const groupList = Object.values(model.groups ?? {}).map((g) => ({ name: g.name, label: g.label, members: g.members }));
   if (model.mode === 'fsm') {
     const states = Object.values(model.states).map((s) => ({
@@ -39,25 +71,46 @@ export async function inspect(spec, opts) {
       from: tr.from, to: tr.to, label: tr.label,
       ...(tr.style && { style: tr.style }),
     }));
-    const { metrics } = await renderModel(model);
     return { ok: true, mode: 'fsm', errors, warnings, title: model.title, states, transitions, ...(groupList.length && { groups: groupList }), metrics };
   }
   const from = new Set(model.nets.map((n) => n.from)), to = new Set(model.nets.map((n) => n.to));
   const dir = (b, p) => b.portDirs?.[p] ?? (from.has(`${b.name}.${p}`) ? 'out' : to.has(`${b.name}.${p}`) ? 'in' : null);
   const blocks = Object.values(model.blocks).map((b) => ({
     name: b.name, type: b.type, ...(b.utype && { userType: b.utype }), label: b.label,
-    ports: Object.fromEntries(Object.entries(b.ports).filter(([, l]) => l.length).map(([s, l]) => [s, l.map((name) => ({ name, dir: dir(b, name), width: b.widths[name] ?? null }))])),
+    ports: Object.fromEntries(Object.entries(b.ports).filter(([, l]) => l.length).map(([s, l]) => [s, l.map((name) => ({ name, dir: dir(b, name), width: Object.hasOwn(b.widths, name) ? b.widths[name] : null }))])),
   }));
   const groups = new Map();
   for (const n of model.nets) {
-    const from = n.from + (n.fromSlice ?? ''), k = `${from}|${n.width}|${n.label ?? ''}`;
-    (groups.get(k) ?? groups.set(k, { from, to: [], width: n.width, label: n.label, ...(n.role && { role: n.role }) }).get(k)).to.push(n.to + (n.toSlice ?? ''));
+    const from = n.from + (n.fromSlice ?? '');
+    const k = JSON.stringify([from, n.width, n.label, n.role, Object.entries(n.style ?? {}).sort()]);
+    (groups.get(k) ?? groups.set(k, { from, to: [], width: n.width, label: n.label, ...(n.role && { role: n.role }), ...(n.style && { style: n.style }) }).get(k)).to.push(n.to + (n.toSlice ?? ''));
   }
   const nets = [...groups.values()].map((n) => ({ ...n, fanout: n.to.length }));
   const unconnected = Object.values(model.blocks).flatMap((b) => Object.values(b.ports).flat().map((p) => `${b.name}.${p}`))
     .concat(Object.keys(model.ios)).filter((r) => !from.has(r) && !to.has(r));
   const ios = Object.entries(model.ios).map(([name, io]) => ({ name, ...io }));
-  const { metrics } = await renderModel(model);
   return { ok: true, errors, warnings, title: model.title, ios, blocks, nets, ...(groupList.length && { groups: groupList }), unconnected, metrics };
 }
 
+
+// Shared by the two long-lived stdio commands. A closed pipe never drains.
+export async function writeTo(stream, text, signal) {
+  if (signal?.aborted || stream.write(text) !== false) return;
+  await new Promise((resolve, reject) => {
+    function cleanup() {
+      stream.off('drain', drained);
+      stream.off('error', failed);
+      stream.off('close', closed);
+      signal?.removeEventListener('abort', drained);
+    }
+    function drained() { cleanup(); resolve(); }
+    function failed(e) { cleanup(); reject(e); }
+    function closed() { failed(new Error('output stream closed')); }
+    stream.once('drain', drained);
+    stream.once('error', failed);
+    stream.once('close', closed);
+    signal?.addEventListener('abort', drained, { once: true });
+    if (signal?.aborted) drained();
+    else if (stream.destroyed) closed();
+  });
+}

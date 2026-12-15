@@ -45,7 +45,7 @@ test('describe is compact and lists every type', () => {
 });
 
 test('CLI types/describe/schema/inspect and render --json metrics', async () => {
-  const mk = (files = {}) => { const o = { out: '', err: '' }; return { o, deps: { stdout: { write: (s) => (o.out += s) }, stderr: { write: (s) => (o.err += s) }, readFile: (p) => files[p] ?? (() => { throw new Error('ENOENT'); })(), writeFile() {}, spawn: () => ({ status: 0 }) } }; };
+  const mk = (files = {}) => { const o = { out: '', err: '' }; return { o, deps: { stdout: { write: (s) => (o.out += s) }, stderr: { write: (s) => (o.err += s) }, readFile: (p) => files[p] ?? (() => { throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); })(), writeFile() {}, spawn: () => ({ status: 0 }) } }; };
   let h = mk();
   assert.equal(await run(['types'], h.deps), 0);
   const t = JSON.parse(h.o.out);

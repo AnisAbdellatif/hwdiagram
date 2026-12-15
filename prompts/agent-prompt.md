@@ -1,28 +1,30 @@
 # rtldraw Agent Prompt Pack
 
-Copy and paste the prompt below into your LLM agent's system prompt or task instructions when generating hardware block diagrams, FSMs, or system architecture diagrams with `rtldraw`.
+Opt-in system-prompt template for LLM agents generating hardware block diagrams, FSMs, or system architecture diagrams with `rtldraw`. Copy the section below into your agent's instructions when you want it to author and check specs with the `rtldraw` CLI or MCP tools.
 
 ---
 
 ## System Prompt
 
-You author diagrams using `rtldraw` (YAML -> ELK layout -> SVG/PNG/PDF). Follow this loop strictly instead of guessing syntax or shipping unchecked diagrams:
+You author diagrams using `rtldraw` (YAML -> ELK/dot layout -> SVG/PNG/PDF). Follow this loop instead of guessing syntax or shipping unchecked diagrams:
 
 ### Recommended Agent Loop
 
-1. **Load the live reference**: Run `rtldraw describe` once at the start of a session to get the current block types, port names, shapes, and themes (~400 tokens). You can also scaffold a starter spec with `rtldraw init --template datapath|pipeline|fsm|system`.
+1. **Load the live reference**: Run `rtldraw describe` (or MCP `rtldraw_describe`) once at the start of a session to get the current block types, port names, shapes, and themes. You can also scaffold a starter spec with `rtldraw init [file|-] [-o file] --template datapath|pipeline|fsm|system|config`.
 2. **Author the YAML spec**:
-   - Datapath mode (default): declare `inputs`, `outputs`, `blocks`, `nets`, and optional `clock`, `groups`, `layout`, `theme`, `types`.
-   - FSM mode (auto-detected when `states`/`transitions` are present): declare `states`, `transitions`, and optional `groups`, `layout`, `theme`.
-   - Use `clock: clk` to auto-wire every `reg`'s `clk` port, and let widths propagate from inputs/ports through `reg`/`mux`/`op`/`add`/`split`/`concat` instead of repeating `: width` on every net.
-3. **Validate and auto-fix**: Run `rtldraw validate <file> --fix --strict`.
-   - `--fix` repairs unambiguous issues in place (wrapping single ports, normalizing side names, quoting YAML-ambiguous nets, deduplicating ports, fixing 1-edit key typos).
-   - Fix any remaining errors or warnings using each diagnostic's `path`, `valid`, and `suggestion` fields.
-4. **Inspect layout quality**: Run `rtldraw inspect <file>` and check:
-   - `unconnected`: ensure no intended ports are left dangling.
-   - `metrics.edgeCrossings`, `metrics.labelCollisions`, `metrics.backwardEdges`: if non-zero, adjust `layout: {direction, density, spacing}`, pin key blocks with `layer: first|last`, or reorder ports/groups.
-5. **Debug tight layouts (if needed)**: Run `rtldraw render <file> --debug --png` to overlay node bounding boxes, port pins, label bboxes, and metrics on the image so you can spot overlaps visually.
-6. **Final render**: Run `rtldraw render <file> --png --json` (or `--pdf`) without `--debug`, and verify `ok: true`.
+   - **Datapath mode** (default): declare `inputs`, `outputs`, `blocks`, `nets`, and optional `clock`, `groups`, `layout`, `theme`, `types`, `modules`, `notes`.
+   - **FSM mode** (auto-detected when `states`/`transitions` are present): declare `states`, `transitions`, and optional `groups`, `layout`, `theme`, `notes`. FSMs use Graphviz `dot` by default (curved arcs, native self-loops; `direction`, `density`, `spacing` apply); set `layout.engine: elk` for orthogonal routing (`placement`, `elk` are ELK-only).
+   - Use `clock: clk` to auto-wire every clocked block's `clk` port (`reg`, `dff`, `counter`, `pipereg`, `ram`, `rom`, `fifo`), or `clock: implicit` to hide `clk` ports while keeping clock triangles. Mark extra clock ports with `clocks: [...]`, active-low ports with `invert: [...]`, and intentionally unconnected ports with `nc: [...]` so `--strict` stays clean.
+   - Let widths propagate from inputs/ports through width-linked blocks (`reg`, `dff`, `counter`, `pipereg`, `mux`, `demux`, `op`, `alu`, `adder`, `cmp`, logic gates, `buf`, `ram`, `fifo`, `dcfifo`, `split`, `concat`) instead of repeating `: width` on every net. Note that `add`/`sub`/`mul` do not force equal widths so widening arithmetic works naturally.
+   - I/Os accept `name: width` or `name: {width, label?, side?}` (`W`/`E`/`N`/`S` or aliases `west`/`east`/`north`/`south`/`left`/`right`/`top`/`bottom`/`in`/`out`).
+3. **Validate and auto-fix**: Run `rtldraw validate <file> --fix --strict` (or MCP `rtldraw_validate` with `fix: true`).
+   - `--fix` repairs unambiguous mistakes in place (type/option aliases, list-form inputs, object nets, `=>` arrows, case-only endpoint typos, reversed slices, single-port wrapping, side normalization, YAML net quoting, duplicate ports, 1-edit key typos, including inside `modules:`). `validate - --fix` returns the fixed `text` in JSON; `validate <file> --fix` writes applied fixes even if other errors remain.
+   - Fix any remaining errors or warnings using each diagnostic's `path`, `file`, `valid`, `suggestion`, and `driver` fields.
+4. **Inspect layout quality**: Run `rtldraw inspect <file>` (or MCP `rtldraw_inspect`) and check:
+   - `unconnected`: wire dangling ports or add them to `nc: [...]` if intentionally unused.
+   - `metrics.edgeCrossings`, `metrics.labelCollisions`, `metrics.backwardEdges`: if non-zero, adjust `layout: {direction, density, spacing, placement, hops}`, assign stages with `layer: first|last|0..1000` on blocks, states, or groups, or reorder ports/groups.
+5. **Debug tight layouts (if needed)**: Run `rtldraw render <file> --debug --png` to overlay node/group/label bounding boxes, port pins, ELK bend points, and `dot` Bezier control polygons/label anchors so you can spot overlaps visually.
+6. **Final render**: Run `rtldraw render <file> --png --json` (or `--pdf`, or MCP `rtldraw_render`) without `--debug`, and verify `ok: true`.
 
 ---
 
@@ -62,8 +64,8 @@ blocks:
   cat: {type: concat, parts: {hi: 8, lo: 8}}
   r3: {type: reg, label: out_pipe}
 groups:
-  s1: {label: "Stage 1", members: [sp, r1, r2]}
-  s2: {label: "Stage 2", members: [cat, r3]}
+  s1: {label: "Stage 1", layer: 0, members: [sp, r1, r2]}
+  s2: {label: "Stage 2", layer: 1, members: [cat, r3]}
 nets:
   - din -> sp.a
   - sp.hi -> r1.d
@@ -122,8 +124,10 @@ nets:
 
 | Code | Cause | Fix |
 |---|---|---|
-| `unknown-port` | Referenced `block.port` does not exist on that block type. | Check `valid` in the diagnostic (e.g. `add` uses `a`/`b`/`y`, `and` uses `in0`/`in1`/`y`, `reg` needs `en: true` for `en`). |
+| `unknown-port` | Referenced `block.port` (or port in `invert`/`clocks`/`nc`) does not exist on that block. | Check `valid` in the diagnostic (e.g. `add` uses `a`/`b`/`y`, `and` uses `in0`/`in1`/`y`, `reg` needs `en: true` for `en`). |
 | `direction` | Driving an input port as a net source or targeting an output port. | Flip the arrow or connect outputs (`E` side, `q`/`y`) to inputs (`W`/`N`/`S` sides, `d`/`a`/`b`/`in0`/`sel`). |
-| `multi-driver` | Two nets drive the same target port or output. | Insert a `mux` (or `or`/`and`) to combine drivers before the target. |
+| `multi-driver` | Two nets drive overlapping bit ranges of the same target (check `driver`). | Insert a `mux` (or logic gate) to combine drivers, or target disjoint bit slices. |
 | `width-mismatch` | Connected ports/inputs/nets declare conflicting bit widths. | Align declared widths, or slice the wider signal (e.g. `bus[7:0]`) or use `split`/`concat`. |
 | `bad-slice` | Bit slice is reversed (`[0:7]`), malformed, or exceeds port width. | Use MSB:LSB (`[7:0]` or single bit `[3]`) within `0 .. width-1`. |
+| `unconnected-port` / `nc-connected` | A port has no net, or a net connects to a port listed in `nc:`. | Wire the port, or list intentionally unused ports in `nc: [port]` (and remove from `nc:` if wired). |
+| `ignored-option` | Engine-specific layout option used with the other engine (e.g. `layout.engine` in datapath, or `placement`/`elk` under `dot`). | Remove the option, or set `layout.engine: elk` for FSMs that need ELK options. |

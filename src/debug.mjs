@@ -1,6 +1,5 @@
 // Optional SVG debug overlay (bounding boxes, port anchors, bend points, label boxes).
-const EPS = 0.5;
-const overlap = (a, b) => a.x0 < b.x1 - EPS && b.x0 < a.x1 - EPS && a.y0 < b.y1 - EPS && b.y0 < a.y1 - EPS;
+import { overlap, blockBoxes } from './metrics.mjs';
 
 export function debugOverlay(g, info, opts, S, esc) {
   if (!opts?.debug) return '';
@@ -24,10 +23,16 @@ export function debugOverlay(g, info, opts, S, esc) {
         out += S`<circle cx="${bp.x}" cy="${bp.y}" r="2" fill="#16a34a"/>`;
       }
     }
+    // dot curves: control polygon, on-curve points (squares) and label anchor (cross)
+    if (e.curve) {
+      out += `<polyline points="${e.curve.map((p) => S`${p.x},${p.y}`).join(' ')}" fill="none" stroke="#16a34a" stroke-width="0.6" stroke-dasharray="2 2"/>`;
+      e.curve.forEach((p, i) => { out += i % 3 ? S`<circle cx="${p.x}" cy="${p.y}" r="1.6" fill="#16a34a"/>` : S`<rect x="${p.x - 2}" y="${p.y - 2}" width="4" height="4" fill="#16a34a"/>`; });
+    }
+    for (const l of e.curve ? e.labels ?? [] : []) out += S`<path d="M${l.x - 3} ${l.y}h6M${l.x} ${l.y - 3}v6" stroke="#f59e0b" stroke-width="0.9"/>`;
   }
 
   const labels = info?.labels ?? [];
-  const boxes = (g.children ?? []).filter((c) => !c.io).map((c) => ({ x0: c.x, y0: c.y, x1: c.x + c.width, y1: c.y + c.height }));
+  const boxes = blockBoxes(g);
   for (let i = 0; i < labels.length; i++) {
     const l = labels[i];
     const hit = labels.some((o, j) => j !== i && overlap(l, o)) || boxes.some((b) => overlap(l, b));

@@ -16,7 +16,10 @@
   },
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "schema": "node bin/rtldraw.mjs schema > schema/rtldraw.schema.json"
+    "schema": "node bin/rtldraw.mjs schema > schema/rtldraw.schema.json",
+    "validate:examples": "node bin/rtldraw.mjs validate --strict examples/*.yaml",
+    "typecheck": "npx --yes -p typescript tsc --noEmit --strict types/index.d.ts",
+    "prepublishOnly": "npm test && npm run validate:examples"
   },
   "license": "MIT",
   "engines": {

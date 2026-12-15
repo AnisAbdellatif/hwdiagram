@@ -1,0 +1,194 @@
+{
+  "creator": "Yosys 0.66 (git sha1 86f2ddebce7e98ce7cacc27e8a5c14cb53b51b51)",
+  "modules": {
+    "ranges": {
+      "attributes": {
+        "cells_not_processed": "00000000000000000000000000000001",
+        "src": "ranges.v:1.1-24.10"
+      },
+      "ports": {
+        "clk": {
+          "direction": "input",
+          "bits": [ 2 ]
+        },
+        "x": {
+          "direction": "input",
+          "offset": 4,
+          "bits": [ 3, 4, 5, 6 ]
+        },
+        "u": {
+          "direction": "input",
+          "offset": 1,
+          "upto": 1,
+          "bits": [ 7, 8, 9, 10 ]
+        },
+        "a": {
+          "direction": "input",
+          "bits": [ 11, 12, 13, 14, 15, 16, 17, 18 ]
+        },
+        "b": {
+          "direction": "input",
+          "bits": [ 19, 20, 21, 22, 23, 24, 25, 26 ]
+        },
+        "hi_out": {
+          "direction": "output",
+          "bits": [ 5, 6 ]
+        },
+        "bit5": {
+          "direction": "output",
+          "bits": [ 4 ]
+        },
+        "u_out": {
+          "direction": "output",
+          "bits": [ 9, 10 ]
+        },
+        "sum_mid": {
+          "direction": "output",
+          "bits": [ 27, 28, 29, 30 ]
+        },
+        "reg_mid": {
+          "direction": "output",
+          "bits": [ 31, 32, 33, 34 ]
+        }
+      },
+      "cells": {
+        "$add$ranges.v:17$1": {
+          "hide_name": 1,
+          "type": "$add",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000001000",
+            "B_SIGNED": "00000000000000000000000000000000",
+            "B_WIDTH": "00000000000000000000000000001000",
+            "Y_WIDTH": "00000000000000000000000000001000"
+          },
+          "attributes": {
+            "src": "ranges.v:17.18-17.23"
+          },
+          "port_directions": {
+            "A": "input",
+            "B": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 11, 12, 13, 14, 15, 16, 17, 18 ],
+            "B": [ 19, 20, 21, 22, 23, 24, 25, 26 ],
+            "Y": [ 35, 36, 37, 27, 28, 29, 30, 38 ]
+          }
+        },
+        "$procdff$3": {
+          "hide_name": 1,
+          "type": "$dff",
+          "parameters": {
+            "CLK_POLARITY": "1",
+            "WIDTH": "00000000000000000000000000001000"
+          },
+          "attributes": {
+            "src": "ranges.v:21.3-22.27"
+          },
+          "port_directions": {
+            "CLK": "input",
+            "D": "input",
+            "Q": "output"
+          },
+          "connections": {
+            "CLK": [ 2 ],
+            "D": [ 19, 20, 21, 22, 11, 12, 13, 14 ],
+            "Q": [ 39, 40, 41, 31, 32, 33, 34, 42 ]
+          }
+        }
+      },
+      "netnames": {
+        "a": {
+          "hide_name": 0,
+          "bits": [ 11, 12, 13, 14, 15, 16, 17, 18 ],
+          "attributes": {
+            "src": "ranges.v:5.15-5.16"
+          }
+        },
+        "b": {
+          "hide_name": 0,
+          "bits": [ 19, 20, 21, 22, 23, 24, 25, 26 ],
+          "attributes": {
+            "src": "ranges.v:6.15-6.16"
+          }
+        },
+        "bit5": {
+          "hide_name": 0,
+          "bits": [ 4 ],
+          "attributes": {
+            "src": "ranges.v:8.10-8.14"
+          }
+        },
+        "clk": {
+          "hide_name": 0,
+          "bits": [ 2 ],
+          "attributes": {
+            "src": "ranges.v:2.9-2.12"
+          }
+        },
+        "hi_out": {
+          "hide_name": 0,
+          "bits": [ 5, 6 ],
+          "attributes": {
+            "src": "ranges.v:7.16-7.22"
+          }
+        },
+        "r": {
+          "hide_name": 0,
+          "bits": [ 39, 40, 41, 31, 32, 33, 34, 42 ],
+          "attributes": {
+            "src": "ranges.v:20.13-20.14",
+            "unused_bits": "0 1 2 7"
+          }
+        },
+        "reg_mid": {
+          "hide_name": 0,
+          "bits": [ 31, 32, 33, 34 ],
+          "attributes": {
+            "src": "ranges.v:11.16-11.23"
+          }
+        },
+        "s": {
+          "hide_name": 0,
+          "bits": [ 35, 36, 37, 27, 28, 29, 30, 38 ],
+          "attributes": {
+            "src": "ranges.v:17.14-17.15",
+            "unused_bits": "0 1 2 7"
+          }
+        },
+        "sum_mid": {
+          "hide_name": 0,
+          "bits": [ 27, 28, 29, 30 ],
+          "attributes": {
+            "src": "ranges.v:10.16-10.23"
+          }
+        },
+        "u": {
+          "hide_name": 0,
+          "bits": [ 7, 8, 9, 10 ],
+          "offset": 1,
+          "upto": 1,
+          "attributes": {
+            "src": "ranges.v:4.15-4.16"
+          }
+        },
+        "u_out": {
+          "hide_name": 0,
+          "bits": [ 9, 10 ],
+          "attributes": {
+            "src": "ranges.v:9.16-9.21"
+          }
+        },
+        "x": {
+          "hide_name": 0,
+          "bits": [ 3, 4, 5, 6 ],
+          "offset": 4,
+          "attributes": {
+            "src": "ranges.v:3.15-3.16"
+          }
+        }
+      }
+    }
+  }
+}

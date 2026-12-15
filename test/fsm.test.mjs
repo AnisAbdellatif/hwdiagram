@@ -167,7 +167,7 @@ test('FSM SVG rendering: initial arrow, double ring, Moore divider, self-loops, 
   assert.ok(svg.includes('FSM &amp; &lt;Test&gt;'));
   // Initial dot + arrow
   assert.ok(svg.includes('r="3"'));
-  assert.ok(svg.includes('marker-end="url(#arr)"'));
+  assert.match(svg, /marker-end="url\(#r\w+-arr\)"/);
   // Double ring on accepting circle & rect (fill="none" inner outline)
   assert.ok(svg.includes('fill="none" stroke="#000" stroke-width="1.3"'));
   // Moore divider line
@@ -179,9 +179,9 @@ test('FSM SVG rendering: initial arrow, double ring, Moore divider, self-loops, 
   assert.notEqual(beziers[0], beziers[1]); // staggered heights
   // Styled edges + custom color marker + bidir start marker
   assert.ok(svg.includes('stroke="#c00"'));
-  assert.ok(svg.includes('id="arrc1"'));
+  assert.match(svg, /id="r\w+-arrc1"/);
   assert.ok(svg.includes('stroke-dasharray="4 3"'));
-  assert.ok(svg.includes('marker-start="url(#arr_s)"'));
+  assert.match(svg, /marker-start="url\(#r\w+-arr_s\)"/);
   // Group drawn before states
   assert.ok(svg.indexOf('Core') < svg.indexOf('WORK'));
   // Deterministic
@@ -241,7 +241,7 @@ test('examples/fsm.yaml parses clean, renders well-formed SVG, and passes CLI va
       deps: {
         stdout: { write: (s) => (o.out += s) },
         stderr: { write: (s) => (o.err += s) },
-        readFile: (p) => files[p] ?? (() => { throw new Error('ENOENT'); })(),
+        readFile: (p) => files[p] ?? (() => { throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); })(),
         writeFile() {},
         spawn: () => ({ status: 0 }),
       },

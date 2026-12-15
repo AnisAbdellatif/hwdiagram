@@ -24,7 +24,7 @@ test('reg clk/rst/init options add S ports and an init label', async () => {
   assert.match(svg, />rst</);
   assert.doesNotMatch(svg, />clk</, 'the clk port is drawn as the triangle, not a text label');
   assert.match(svg, new RegExp(`stroke="${DEFAULT_THEME.muted}" stroke-width="[\\d.]+" stroke-dasharray="4 3"`));
-  assert.match(svg, /marker-end="url\(#arrm\)"/);
+  assert.match(svg, /marker-end="url\(#r\w+-arrm\)"/);
 });
 
 test('clock: <name> declares a 1-bit input and wires every reg clk', () => {

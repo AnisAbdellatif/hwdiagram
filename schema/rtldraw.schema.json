@@ -1,12 +1,19 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://rtldraw.dev/schema/rtldraw.schema.json",
+  "$id": "urn:rtldraw:schema:v1",
   "title": "rtldraw spec",
   "type": "object",
   "additionalProperties": false,
   "properties": {
     "title": {
-      "type": "string"
+      "type": [
+        "string",
+        "number"
+      ]
+    },
+    "notes": {
+      "type": "string",
+      "description": "free text kept in the model (not drawn)"
     },
     "mode": {
       "enum": [
@@ -18,18 +25,92 @@
     "inputs": {
       "type": "object",
       "additionalProperties": {
-        "type": "integer",
-        "minimum": 1
+        "oneOf": [
+          {
+            "type": "integer",
+            "minimum": 1
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "width"
+            ],
+            "properties": {
+              "width": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "label": {
+                "type": "string"
+              },
+              "side": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "W",
+                      "E",
+                      "N",
+                      "S"
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^(?:[WwEeNnSs]|[Ww][Ee][Ss][Tt]|[Ee][Aa][Ss][Tt]|[Nn][Oo][Rr][Tt][Hh]|[Ss][Oo][Uu][Tt][Hh]|[Ll][Ee][Ff][Tt]|[Rr][Ii][Gg][Hh][Tt]|[Tt][Oo][Pp]|[Bb][Oo][Tt][Tt][Oo][Mm]|[Ii][Nn]|[Oo][Uu][Tt])$"
+                  }
+                ],
+                "description": "diagram face (W/E/N/S or alias); N/S turns the port face without moving the node above/below"
+              }
+            }
+          }
+        ]
       },
-      "description": "name: bit width"
+      "description": "name: bit width or {width, label?, side?}"
     },
     "outputs": {
       "type": "object",
       "additionalProperties": {
-        "type": "integer",
-        "minimum": 1
+        "oneOf": [
+          {
+            "type": "integer",
+            "minimum": 1
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "width"
+            ],
+            "properties": {
+              "width": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "label": {
+                "type": "string"
+              },
+              "side": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "W",
+                      "E",
+                      "N",
+                      "S"
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^(?:[WwEeNnSs]|[Ww][Ee][Ss][Tt]|[Ee][Aa][Ss][Tt]|[Nn][Oo][Rr][Tt][Hh]|[Ss][Oo][Uu][Tt][Hh]|[Ll][Ee][Ff][Tt]|[Rr][Ii][Gg][Hh][Tt]|[Tt][Oo][Pp]|[Bb][Oo][Tt][Tt][Oo][Mm]|[Ii][Nn]|[Oo][Uu][Tt])$"
+                  }
+                ],
+                "description": "diagram face (W/E/N/S or alias); N/S turns the port face without moving the node above/below"
+              }
+            }
+          }
+        ]
       },
-      "description": "name: bit width"
+      "description": "name: bit width or {width, label?, side?}"
     },
     "blocks": {
       "type": "object",
@@ -45,6 +126,7 @@
                 "enum": [
                   "box",
                   "reg",
+                  "pipereg",
                   "mux",
                   "op",
                   "const",
@@ -69,6 +151,7 @@
                   "ram",
                   "rom",
                   "fifo",
+                  "dcfifo",
                   "split",
                   "concat"
                 ]
@@ -89,19 +172,19 @@
           "ports": {
             "type": "object",
             "propertyNames": {
-              "enum": [
-                "W",
-                "E",
-                "N",
-                "S",
-                "w",
-                "e",
-                "n",
-                "s",
-                "west",
-                "east",
-                "north",
-                "south"
+              "anyOf": [
+                {
+                  "enum": [
+                    "W",
+                    "E",
+                    "N",
+                    "S"
+                  ]
+                },
+                {
+                  "type": "string",
+                  "pattern": "^(?:[WwEeNnSs]|[Ww][Ee][Ss][Tt]|[Ee][Aa][Ss][Tt]|[Nn][Oo][Rr][Tt][Hh]|[Ss][Oo][Uu][Tt][Hh]|[Ll][Ee][Ff][Tt]|[Rr][Ii][Gg][Hh][Tt]|[Tt][Oo][Pp]|[Bb][Oo][Tt][Tt][Oo][Mm]|[Ii][Nn]|[Oo][Uu][Tt])$"
+                }
               ]
             },
             "additionalProperties": {
@@ -160,16 +243,52 @@
             "type": "array",
             "items": {
               "type": "number",
-              "exclusiveMinimum": 0
+              "exclusiveMinimum": 0,
+              "maximum": 4000
             },
             "minItems": 2,
             "maxItems": 2
           },
           "layer": {
-            "enum": [
-              "first",
-              "last"
-            ]
+            "oneOf": [
+              {
+                "enum": [
+                  "first",
+                  "last"
+                ]
+              },
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000
+              }
+            ],
+            "description": "first, last, or a stage index 0..1000"
+          },
+          "invert": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "active-low port names drawn with an inversion bubble"
+          },
+          "clocks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "port names drawn with a clock triangle and routed as clocks"
+          },
+          "nc": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "port names intentionally left unconnected (suppresses unconnected-port warning)"
+          },
+          "notes": {
+            "type": "string",
+            "description": "free text kept in the model (not drawn)"
           },
           "shape": {
             "enum": [
@@ -204,6 +323,11 @@
               "number",
               "string"
             ]
+          },
+          "lanes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16
           },
           "n": {
             "type": "integer",
@@ -248,7 +372,8 @@
                   "type": "integer",
                   "minimum": 1
                 },
-                "minItems": 1
+                "minItems": 1,
+                "maxItems": 64
               },
               {
                 "type": "object",
@@ -256,10 +381,11 @@
                   "type": "integer",
                   "minimum": 1
                 },
-                "minProperties": 1
+                "minProperties": 1,
+                "maxProperties": 64
               }
             ],
-            "description": "part widths, MSB first: [8, 8] or {hi: 8, lo: 8}"
+            "description": "part widths (1..64), MSB first: [8, 8] or {hi: 8, lo: 8}"
           }
         },
         "allOf": [
@@ -328,7 +454,36 @@
                   ]
                 }
               },
-              "description": "clocked register: d (+ en when en: true) -> q, clock triangle; clk: true adds S port clk (clk: name wires it from that input); rst: true|async|sync adds S port rst; init: value is shown"
+              "description": "register with optional en, S clk (true or input name), S rst (true|async|sync) and displayed init"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "pipereg"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "lanes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 16
+                },
+                "clk": {
+                  "type": [
+                    "boolean",
+                    "string"
+                  ],
+                  "description": "true adds a clk port; a name also wires it from that input"
+                }
+              },
+              "description": "pipeline register, inN -> outN per lane (1..16, default 1), shared clk"
             }
           },
           {
@@ -353,7 +508,7 @@
                   "type": "array"
                 }
               },
-              "description": "multiplexer trapezoid: in0..in{n-1} + sel -> y; labels names the inputs"
+              "description": "multiplexer, labels for in0..in{n-1}"
             }
           },
           {
@@ -405,7 +560,7 @@
             },
             "then": {
               "properties": {},
-              "description": "circled '+' operator, inputs a, b -> output y"
+              "description": "circled '+'"
             }
           },
           {
@@ -421,7 +576,7 @@
             },
             "then": {
               "properties": {},
-              "description": "circled '−' operator, inputs a, b -> output y"
+              "description": "circled '−'"
             }
           },
           {
@@ -437,7 +592,7 @@
             },
             "then": {
               "properties": {},
-              "description": "circled '×' operator, inputs a, b -> output y"
+              "description": "circled '×'"
             }
           },
           {
@@ -453,7 +608,7 @@
             },
             "then": {
               "properties": {},
-              "description": "circled '=' operator, inputs a, b -> output y"
+              "description": "circled '=', equal-width inputs, 1-bit y"
             }
           },
           {
@@ -475,7 +630,7 @@
                   "maximum": 16
                 }
               },
-              "description": "AND gate, inputs in0..in{n-1} (n default 2) -> output y"
+              "description": "AND gate, in0..in{n-1} (default n=2)"
             }
           },
           {
@@ -497,7 +652,7 @@
                   "maximum": 16
                 }
               },
-              "description": "OR gate, inputs in0..in{n-1} (n default 2) -> output y"
+              "description": "OR gate, in0..in{n-1} (default n=2)"
             }
           },
           {
@@ -519,7 +674,7 @@
                   "maximum": 16
                 }
               },
-              "description": "XOR gate, inputs in0..in{n-1} (n default 2) -> output y"
+              "description": "XOR gate, in0..in{n-1} (default n=2)"
             }
           },
           {
@@ -541,7 +696,7 @@
                   "maximum": 16
                 }
               },
-              "description": "NAND gate, inputs in0..in{n-1} (n default 2) -> output y"
+              "description": "NAND gate, in0..in{n-1} (default n=2)"
             }
           },
           {
@@ -563,7 +718,7 @@
                   "maximum": 16
                 }
               },
-              "description": "NOR gate, inputs in0..in{n-1} (n default 2) -> output y"
+              "description": "NOR gate, in0..in{n-1} (default n=2)"
             }
           },
           {
@@ -585,7 +740,7 @@
                   "maximum": 16
                 }
               },
-              "description": "XNOR gate, inputs in0..in{n-1} (n default 2) -> output y"
+              "description": "XNOR gate, in0..in{n-1} (default n=2)"
             }
           },
           {
@@ -646,7 +801,7 @@
                   "type": "array"
                 }
               },
-              "description": "demux trapezoid: a + sel -> y0..y{n-1}; labels names outputs"
+              "description": "demultiplexer, labels for y0..y{n-1}"
             }
           },
           {
@@ -898,6 +1053,22 @@
             "if": {
               "properties": {
                 "type": {
+                  "const": "dcfifo"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "properties": {},
+              "description": "dual-clock FIFO with wclk and rclk"
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
                   "const": "split"
                 }
               },
@@ -915,7 +1086,8 @@
                         "type": "integer",
                         "minimum": 1
                       },
-                      "minItems": 1
+                      "minItems": 1,
+                      "maxItems": 64
                     },
                     {
                       "type": "object",
@@ -923,10 +1095,11 @@
                         "type": "integer",
                         "minimum": 1
                       },
-                      "minProperties": 1
+                      "minProperties": 1,
+                      "maxProperties": 64
                     }
                   ],
-                  "description": "part widths, MSB first: [8, 8] or {hi: 8, lo: 8}"
+                  "description": "part widths (1..64), MSB first: [8, 8] or {hi: 8, lo: 8}"
                 }
               },
               "description": "bus splitter: a (width = sum of parts) -> one E output per part (o0.. or the parts names), MSB part first; parts: [8, 8] or {hi: 8, lo: 8}"
@@ -953,7 +1126,8 @@
                         "type": "integer",
                         "minimum": 1
                       },
-                      "minItems": 1
+                      "minItems": 1,
+                      "maxItems": 64
                     },
                     {
                       "type": "object",
@@ -961,10 +1135,11 @@
                         "type": "integer",
                         "minimum": 1
                       },
-                      "minProperties": 1
+                      "minProperties": 1,
+                      "maxProperties": 64
                     }
                   ],
-                  "description": "part widths, MSB first: [8, 8] or {hi: 8, lo: 8}"
+                  "description": "part widths (1..64), MSB first: [8, 8] or {hi: 8, lo: 8}"
                 }
               },
               "description": "bus concatenation: one W input per part (in0.. or the parts names), MSB part first -> y (width = sum of parts)"
@@ -1042,10 +1217,20 @@
                 ]
               },
               "layer": {
-                "enum": [
-                  "first",
-                  "last"
-                ]
+                "oneOf": [
+                  {
+                    "enum": [
+                      "first",
+                      "last"
+                    ]
+                  },
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1000
+                  }
+                ],
+                "description": "first, last, or a stage index 0..1000"
               }
             }
           }
@@ -1110,6 +1295,10 @@
           "additionalProperties": {
             "type": "string"
           }
+        },
+        "hops": {
+          "type": "boolean",
+          "description": "datapath only: draw a hop where wires of different nets cross (API option hops overrides)"
         }
       }
     },
@@ -1150,13 +1339,29 @@
                 "type": "string"
               }
             ]
+          },
+          "layer": {
+            "oneOf": [
+              {
+                "enum": [
+                  "first",
+                  "last"
+                ]
+              },
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000
+              }
+            ],
+            "description": "first, last, or a stage index 0..1000"
           }
         }
       }
     },
     "clock": {
       "type": "string",
-      "description": "'implicit' hides clk ports; a name declares that 1-bit input and wires it to every reg's clk"
+      "description": "'implicit' hides clk ports; a name declares that 1-bit input and wires it to every clocked block's clk port"
     },
     "theme": {
       "oneOf": [
@@ -1219,15 +1424,18 @@
             },
             "fontSize": {
               "type": "number",
-              "exclusiveMinimum": 0
+              "minimum": 6,
+              "maximum": 72
             },
             "wire": {
               "type": "number",
-              "exclusiveMinimum": 0
+              "exclusiveMinimum": 0,
+              "maximum": 20
             },
             "bus": {
               "type": "number",
-              "exclusiveMinimum": 0
+              "exclusiveMinimum": 0,
+              "maximum": 20
             }
           },
           "additionalProperties": false
@@ -1249,19 +1457,19 @@
           "ports": {
             "type": "object",
             "propertyNames": {
-              "enum": [
-                "W",
-                "E",
-                "N",
-                "S",
-                "w",
-                "e",
-                "n",
-                "s",
-                "west",
-                "east",
-                "north",
-                "south"
+              "anyOf": [
+                {
+                  "enum": [
+                    "W",
+                    "E",
+                    "N",
+                    "S"
+                  ]
+                },
+                {
+                  "type": "string",
+                  "pattern": "^(?:[WwEeNnSs]|[Ww][Ee][Ss][Tt]|[Ee][Aa][Ss][Tt]|[Nn][Oo][Rr][Tt][Hh]|[Ss][Oo][Uu][Tt][Hh]|[Ll][Ee][Ff][Tt]|[Rr][Ii][Gg][Hh][Tt]|[Tt][Oo][Pp]|[Bb][Oo][Tt][Tt][Oo][Mm]|[Ii][Nn]|[Oo][Uu][Tt])$"
+                }
               ]
             },
             "additionalProperties": {
@@ -1320,16 +1528,52 @@
             "type": "array",
             "items": {
               "type": "number",
-              "exclusiveMinimum": 0
+              "exclusiveMinimum": 0,
+              "maximum": 4000
             },
             "minItems": 2,
             "maxItems": 2
           },
           "layer": {
-            "enum": [
-              "first",
-              "last"
-            ]
+            "oneOf": [
+              {
+                "enum": [
+                  "first",
+                  "last"
+                ]
+              },
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000
+              }
+            ],
+            "description": "first, last, or a stage index 0..1000"
+          },
+          "invert": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "active-low port names drawn with an inversion bubble"
+          },
+          "clocks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "port names drawn with a clock triangle and routed as clocks"
+          },
+          "nc": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "port names intentionally left unconnected (suppresses unconnected-port warning)"
+          },
+          "notes": {
+            "type": "string",
+            "description": "free text kept in the model (not drawn)"
           },
           "shape": {
             "enum": [
@@ -1364,6 +1608,11 @@
               "number",
               "string"
             ]
+          },
+          "lanes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16
           },
           "n": {
             "type": "integer",
@@ -1408,7 +1657,8 @@
                   "type": "integer",
                   "minimum": 1
                 },
-                "minItems": 1
+                "minItems": 1,
+                "maxItems": 64
               },
               {
                 "type": "object",
@@ -1416,10 +1666,11 @@
                   "type": "integer",
                   "minimum": 1
                 },
-                "minProperties": 1
+                "minProperties": 1,
+                "maxProperties": 64
               }
             ],
-            "description": "part widths, MSB first: [8, 8] or {hi: 8, lo: 8}"
+            "description": "part widths (1..64), MSB first: [8, 8] or {hi: 8, lo: 8}"
           }
         }
       }
@@ -1445,9 +1696,148 @@
           },
           "types": {
             "$ref": "#/properties/types"
+          },
+          "groups": {
+            "$ref": "#/properties/groups"
           }
         }
       }
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "anyOf": [
+          {
+            "properties": {
+              "mode": {
+                "const": "fsm"
+              }
+            },
+            "required": [
+              "mode"
+            ]
+          },
+          {
+            "required": [
+              "states"
+            ]
+          },
+          {
+            "required": [
+              "transitions"
+            ]
+          }
+        ]
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "inputs"
+              ]
+            },
+            {
+              "required": [
+                "outputs"
+              ]
+            },
+            {
+              "required": [
+                "blocks"
+              ]
+            },
+            {
+              "required": [
+                "nets"
+              ]
+            },
+            {
+              "required": [
+                "types"
+              ]
+            },
+            {
+              "required": [
+                "clock"
+              ]
+            },
+            {
+              "required": [
+                "modules"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "anyOf": [
+          {
+            "properties": {
+              "mode": {
+                "const": "datapath"
+              }
+            },
+            "required": [
+              "mode"
+            ]
+          },
+          {
+            "required": [
+              "inputs"
+            ]
+          },
+          {
+            "required": [
+              "outputs"
+            ]
+          },
+          {
+            "required": [
+              "blocks"
+            ]
+          },
+          {
+            "required": [
+              "nets"
+            ]
+          },
+          {
+            "required": [
+              "types"
+            ]
+          },
+          {
+            "required": [
+              "clock"
+            ]
+          },
+          {
+            "required": [
+              "modules"
+            ]
+          }
+        ]
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "states"
+              ]
+            },
+            {
+              "required": [
+                "transitions"
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
 }

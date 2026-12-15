@@ -21,17 +21,18 @@ export function describe() {
     return `- ${x.name} [${side(x.ports)}]${o ? ` opts ${o}` : ''}: ${x.doc}`;
   });
   return [
-    'rtldraw: YAML -> SVG (datapath or FSM). Datapath ports sit on fixed sides (W in, E out); wires auto-route.',
-    'keys: title, mode? (datapath|fsm), inputs, outputs, blocks, nets, states, transitions, layout, groups, theme, types, clock, modules.',
-    'net: "from -> to[, to2] [: width [label]] [{dashed, bidir, thick, color=<c>}]"; slices: a[7:0], blk.q[3]; \\n breaks lines.',
-    'fsm (auto on states/transitions): states {name: null|"lbl"|{label?, outputs?, initial?, accepting?, shape?: ellipse|circle|rounded|rect, fill?, stroke?, dash?, layer?}}, transitions ["from -> to [: lbl] [{style}]"]; self-loops & groups supported.',
-    'layout: {direction?: right|down|left|up, density?: compact|normal|wide, placement?: straight|compact, spacing?: px, elk?: {opt: str}}. groups: {name: {label?, members?, groups?, fill?, stroke?, dash?}}.',
-    'ports: {W/E/N/S: [names]} overrides block ports (width: a:8 or {name, width}). clock: implicit | <name> (wires reg clk; clk/rst dashed).',
+    'rtldraw: YAML -> SVG (datapath: ELK, FSM: dot/ELK). Ports sit on fixed sides (W in, E out); wires auto-route.',
+    'keys: title, notes?, mode? (datapath|fsm), inputs, outputs, blocks, nets, states, transitions, layout, groups, theme, types, clock, modules.',
+    'io: {name: width | {width, label?, side?}} (W/E/N/S, west/east/north/south, left/right/top/bottom, in/out).',
+    'net: "from -> to[, to2] [: width [label]] [{dashed, bidir, thick, color=<c>}]"; slices: a[7:0] -> y[7:0]; \\n wraps.',
+    'block opts: label, ports, fill, stroke, dash, size:[w,h], layer: first|last|0..1000, invert/clocks/nc:[ports], notes.',
+    'fsm: states {name: null|"lbl"|{label?, outputs?, initial?, accepting?, shape?: ellipse|circle|rounded|rect, fill?, stroke?, dash?, layer?}}, transitions ["a -> b [: lbl] [{style}]"]; engine dot (default) or elk.',
+    'layout: {direction?: right|down|left|up, density?: compact|normal|wide, placement?: straight|compact, engine?: dot|elk, spacing?: px, hops?: bool, elk?: {k: v}}. groups: {name: {label?, members?, groups?, fill?, stroke?, dash?, layer?}}.',
+    'ports: {W/E/N/S: [a, a:8, {name, width}]}. clock: implicit | <name> (auto-wires clk; clk/rst/clocks dashed).',
     'block types [default ports]:', ...rows,
     `shapes (box): ${t.shapes.join(', ')}`,
     `theme: preset (${t.theme.presets.join(', ')}) or {preset?, ${Object.keys(t.theme.keys).join(', ')}}`,
-    'types: {name: {extends: <type>, ...}} defines user types.',
-    'modules: {name: {inputs, outputs, blocks, nets, types?}} sub-circuits; block {type: <module>} draws a box (W inputs, E outputs); expand: true inlines it as blocks inst/blk in group inst.',
+    'types: {name: {extends: <type>, ...}}. modules: {name: {inputs, outputs, blocks, nets, types?, groups?}} (private types; expand: true -> inst/blk in group inst).',
     'ex: {inputs: {a: 8}, outputs: {y: 8}, blocks: {r: {type: reg, label: acc}}, nets: ["a -> r.d : 8", "r.q -> y : 8"]}',
   ].join('\n');
 }

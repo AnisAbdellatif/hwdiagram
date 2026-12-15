@@ -83,7 +83,7 @@ test('CLI render --debug writes debug overlay to SVG', async () => {
   const deps = {
     stdout: { write: (s) => (o.out += s) },
     stderr: { write: (s) => (o.err += s) },
-    readFile: (p) => { if (p === 'a.yaml') return SIMPLE_V1; throw new Error('ENOENT'); },
+    readFile: (p) => { if (p === 'a.yaml') return SIMPLE_V1; throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); },
     writeFile: (p, d) => { w[p] = d; },
   };
   assert.equal(await run(['render', 'a.yaml', '--debug'], deps), 0);

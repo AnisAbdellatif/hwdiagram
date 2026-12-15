@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=../schema/rtldraw.schema.json
 title: UART RX Controller FSM
 mode: fsm
 
