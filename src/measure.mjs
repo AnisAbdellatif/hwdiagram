@@ -16,16 +16,17 @@ const ASCII = [
   556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
 ].map((w) => (w / 1000) * 1.05);
 
-// glyphs outside the ASCII table, sized to not clip in Liberation Sans/Arial (Cyrillic/Greek/Latin capitals reach
-// 0.75-1em, small letters 0.5-0.8em; combining marks add nothing)
-const MARK = /\p{M}/u, UPPER = /\p{Lu}/u;
+// glyphs outside the ASCII table, sized to not clip in Liberation Sans/Arial: Latin/Greek/Cyrillic small letters fit
+// 0.75em (except the wide ones listed), combining marks add nothing, anything else (capitals, symbols like ™ ☀, other
+// scripts) gets a full 1em
+const MARK = /\p{M}/u, NARROW = /[[\p{Ll}&&[\p{sc=Latin}\p{sc=Greek}\p{sc=Cyrillic}]]--[œæǣǽɶǆǉǌǳʣʤʥʦʧʨшщюфжыꙗ]]/v;
 /** approximate rendered width of `str` in px (per-glyph for ASCII, conservative widths for other glyphs, ~1em for wide ones); multi-line text: the widest line */
 export function measure(str, fontSize) {
   let n = 0, m = 0;
   for (const c of String(str ?? '')) {
     if (c === '\n') { m = Math.max(m, n); n = 0; continue; }
     const k = c.charCodeAt(0) - 32;
-    n += c.length === 1 && k >= 0 && k < ASCII.length ? ASCII[k] : WIDE.test(c) ? 1.16 : MARK.test(c) ? 0 : UPPER.test(c) ? 0.95 : 0.75;
+    n += c.length === 1 && k >= 0 && k < ASCII.length ? ASCII[k] : WIDE.test(c) ? 1.16 : MARK.test(c) ? 0 : NARROW.test(c) ? 0.75 : 1;
   }
   return Math.max(m, n) * fontSize;
 }

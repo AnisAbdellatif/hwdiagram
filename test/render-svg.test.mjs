@@ -152,7 +152,9 @@ test('measure: per-glyph ASCII widths, conservative widths for other glyphs, wid
   assert.ok(measure('WWWWWW', 10) > 3 * measure('iiiiii', 10));
   assert.ok(measure('MAX_DATA', 10) > measure('max_data', 10));
   assert.equal(measure('é', 10), 7.5);
-  assert.equal(measure('Ж', 10), 9.5);
+  assert.equal(measure('Ж', 10), 10);
+  // review M4: wide small letters and symbols outside the narrow scripts get a full em
+  for (const c of ['œ', 'ж', '™', '☀', '→', 'Ω']) assert.equal(measure(c, 10), 10, c);
   assert.equal(measure('e\u0301', 10), measure('e', 10), 'combining marks add no width');
   assert.equal(measure('漢', 10), 11.6);
   assert.equal(measure('ab\nW', 10), measure('W', 10) > measure('ab', 10) ? measure('W', 10) : measure('ab', 10));
