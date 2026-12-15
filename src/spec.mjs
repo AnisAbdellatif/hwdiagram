@@ -129,9 +129,11 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
   }
 
   if (root.title != null && typeof root.title !== 'string' && !Number.isFinite(root.title)) err('bad-option', 'title must be a string', ['title']);
+  if (root.caption != null && typeof root.caption !== 'string' && !Number.isFinite(root.caption)) err('bad-option', 'caption must be a string', ['caption']);
   if (root.notes != null && typeof root.notes !== 'string') err('bad-option', 'notes must be a string', ['notes']);
   const notes = typeof root.notes === 'string' ? { notes: root.notes } : {};
   const title = typeof root.title === 'string' ? nl(root.title) : Number.isFinite(root.title) ? String(root.title) : null;
+  const caption = typeof root.caption === 'string' ? nl(root.caption) : Number.isFinite(root.caption) ? String(root.caption) : null;
 
   const asTheme = (v) => (typeof v === 'string' ? { preset: v } : isObj(v) ? v : {});
   const themeIn = section('theme', (v) => isObj(v) || typeof v === 'string', `a preset name (${Object.keys(THEMES).join(', ')}) or a mapping`, {});
@@ -175,7 +177,10 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
     return { line, style: style && Object.keys(style).length ? style : null };
   };
   const parseLayout = (nodeCount) => {
-    if (mode === 'datapath' && isObj(root.layout) && root.layout.engine !== undefined) warn('ignored-option', "layout.engine only applies to fsm mode; datapath diagrams are always laid out by ELK", ['layout', 'engine']);
+    if (mode === 'datapath' && isObj(root.layout)) {
+      if (root.layout.engine !== undefined) warn('ignored-option', "layout.engine only applies to fsm mode; datapath diagrams are always laid out by ELK", ['layout', 'engine']);
+      if (root.layout.alignLabels !== undefined) warn('ignored-option', "layout.alignLabels only applies to fsm mode", ['layout', 'alignLabels']);
+    }
     const lay = section('layout', isObj, 'a mapping like {direction: right, spacing: 56, density: normal}', {}), out = {};
     for (const [k, v] of Object.entries(lay)) {
       const kp = ['layout', k];
@@ -295,7 +300,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
     if (!stateNames.length && !Object.keys(sdefs).length) err('empty-spec', 'the spec declares no states', []);
     if (stateNames.length > 1) for (const sn of stateNames) if (!connected.has(sn)) warn('unconnected-state', `state '${sn}' has no transitions`, ['states', sn]);
     return {
-      model: { mode: 'fsm', title, ...notes, states, transitions, ios: {}, blocks: {}, nets: [], theme, layout: layoutOut, groups, parent: Object.fromEntries(parent) },
+      model: { mode: 'fsm', title, caption, ...notes, states, transitions, ios: {}, blocks: {}, nets: [], theme, layout: layoutOut, groups, parent: Object.fromEntries(parent) },
       errors: diags.filter((d) => d.severity === 'error'),
       warnings: diags.filter((d) => d.severity === 'warning'),
     };
@@ -649,7 +654,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
   if (!Object.keys(ios).length && !Object.keys(blocks).length && !Object.keys(bdefs).length) err('empty-spec', 'the spec declares no inputs, outputs or blocks', []);
 
   return {
-    model: { mode: 'datapath', title, ...notes, ios, blocks, nets, theme, layout: layoutOut, groups, parent: Object.fromEntries(parent) },
+    model: { mode: 'datapath', title, caption, ...notes, ios, blocks, nets, theme, layout: layoutOut, groups, parent: Object.fromEntries(parent) },
     errors: diags.filter((d) => d.severity === 'error'),
     warnings: diags.filter((d) => d.severity === 'warning'),
   };

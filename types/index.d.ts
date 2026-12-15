@@ -53,6 +53,7 @@ export interface ModuleDef {
 
 export interface SpecObject {
   title?: string | number;
+  caption?: string | number;
   notes?: string;
   mode?: Mode;
   inputs?: Record<string, IoDef>;
@@ -122,6 +123,7 @@ export interface LayoutConfig {
   spacing?: number;
   elk?: Record<string, string>;
   hops?: boolean;
+  alignLabels?: boolean;
 }
 
 export interface ModelGroup {
@@ -197,6 +199,7 @@ export interface ModelTransition {
 export interface ModelBase {
   mode: Mode;
   title: string | null;
+  caption: string | null;
   notes?: string;
   theme: Record<string, string | number>;
   layout: LayoutConfig;
@@ -315,6 +318,7 @@ export interface InspectDatapathResult {
   errors: Diagnostic[];
   warnings: Diagnostic[];
   title: string | null;
+  caption?: string;
   ios: InspectIo[];
   blocks: InspectBlock[];
   nets: InspectNet[];
@@ -329,6 +333,7 @@ export interface InspectFsmResult {
   errors: Diagnostic[];
   warnings: Diagnostic[];
   title: string | null;
+  caption?: string;
   states: InspectState[];
   transitions: InspectTransition[];
   groups?: InspectGroup[];

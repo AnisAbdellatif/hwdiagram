@@ -1,6 +1,57 @@
 // Draw an ELK-laid-out FSM graph as a textbook-style state diagram SVG.
 import { measure, extraH } from './measure.mjs';
-import { svgContext, idOf } from './svg.mjs';
+import { svgContext, idOf, rotBounds } from './svg.mjs';
+
+// Normalize tangent vector to a readable angle in [-90, 90) degrees (never upside-down; vertical reads bottom-to-top).
+const readableAngle = (dx, dy) => {
+  if (Math.hypot(dx, dy) < 1e-6) return 0;
+  let deg = (Math.atan2(dy, dx) * 180) / Math.PI;
+  if (deg > 90) deg -= 180;
+  else if (deg <= -90) deg += 180;
+  if (Math.abs(deg - 90) < 0.5) deg = -90;
+  return Math.abs(deg) < 0.5 ? 0 : deg;
+};
+
+const curveAngleAt = (cp, tip, px, py) => {
+  let bestD2 = Infinity, bestDx = 0, bestDy = 0;
+  const steps = 24;
+  for (let i = 0; i + 3 < cp.length; i += 3) {
+    const p0 = cp[i], p1 = cp[i + 1], p2 = cp[i + 2], p3 = cp[i + 3];
+    for (let k = 0; k <= steps; k++) {
+      const t = k / steps, u = 1 - t;
+      const x = u * u * u * p0.x + 3 * u * u * t * p1.x + 3 * u * t * t * p2.x + t * t * t * p3.x;
+      const y = u * u * u * p0.y + 3 * u * u * t * p1.y + 3 * u * t * t * p2.y + t * t * t * p3.y;
+      const d2 = (x - px) ** 2 + (y - py) ** 2;
+      if (d2 < bestD2) {
+        let dx = 3 * u * u * (p1.x - p0.x) + 6 * u * t * (p2.x - p1.x) + 3 * t * t * (p3.x - p2.x);
+        let dy = 3 * u * u * (p1.y - p0.y) + 6 * u * t * (p2.y - p1.y) + 3 * t * t * (p3.y - p2.y);
+        if (Math.hypot(dx, dy) < 1e-6) { dx = p3.x - p0.x; dy = p3.y - p0.y; }
+        bestD2 = d2; bestDx = dx; bestDy = dy;
+      }
+    }
+  }
+  if (tip && cp.length) {
+    const a = cp.at(-1), dx = tip.x - a.x, dy = tip.y - a.y, l2 = dx * dx + dy * dy;
+    if (l2 > 1e-12) {
+      const s = Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / l2));
+      const d2 = (a.x + s * dx - px) ** 2 + (a.y + s * dy - py) ** 2;
+      if (d2 < bestD2) { bestD2 = d2; bestDx = dx; bestDy = dy; }
+    }
+  }
+  return readableAngle(bestDx, bestDy);
+};
+
+const segsAngleAt = (segs, px, py) => {
+  let bestD2 = Infinity, bestDx = 0, bestDy = 0;
+  for (const [a, b] of segs) {
+    const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
+    if (l2 < 1e-12) continue;
+    const s = Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / l2));
+    const d2 = (a.x + s * dx - px) ** 2 + (a.y + s * dy - py) ** 2;
+    if (d2 < bestD2) { bestD2 = d2; bestDx = dx; bestDy = dy; }
+  }
+  return readableAngle(bestDx, bestDy);
+};
 
 export function renderFsmSvg(g, model, info = {}, opts = {}) {
   const cx = svgContext(model, info), { S, esc, t, f, ext, sw, paint, text, el, marker } = cx;
@@ -79,11 +130,14 @@ export function renderFsmSvg(g, model, info = {}, opts = {}) {
   };
   const len = ([a, b]) => Math.hypot(b.x - a.x, b.y - a.y);
   const longest = (l) => l.reduce((m, s) => (len(s) > len(m) ? s : m));
+  const alignLabels = !!model.layout?.alignLabels;
   let labels = '';
-  const recordLabel = (lx, ly, str) => {
+  const recordLabel = (lx, ly, str, angle = 0) => {
     const lw = measure(str, f.bus), lh = extraH(str, f.bus);
-    info.labels.push({ x0: lx - lw / 2, x1: lx + lw / 2, y0: ly - lh / 2 - f.bus, y1: ly + lh / 2 + f.bus * 0.3 });
-    labels += text(lx, ly, str, { sz: f.bus, halo: true });
+    const x0 = lx - lw / 2, x1 = lx + lw / 2, y0 = ly - lh / 2 - f.bus, y1 = ly + lh / 2 + f.bus * 0.3;
+    const deg = Math.abs(angle) >= 0.5 ? angle : 0;
+    info.labels.push(deg ? rotBounds(x0, y0, x1, y1, deg, lx, ly - f.bus * 0.35) : { x0, x1, y0, y1 });
+    labels += text(lx, ly, str, { sz: f.bus, halo: true, rotate: deg });
   };
 
   for (const e of g.edges ?? []) {
@@ -109,10 +163,13 @@ export function renderFsmSvg(g, model, info = {}, opts = {}) {
     if (tr.label) {
       const lb = e.labels?.[0];
       if (lb && Number.isFinite(lb.x) && Number.isFinite(lb.y)) {
-        recordLabel(lb.x + lb.width / 2, lb.y + lb.height / 2 + f.bus * 0.35, tr.label);
+        const lx = lb.x + lb.width / 2, lcy = lb.y + lb.height / 2;
+        const angle = alignLabels ? (e.curve ? curveAngleAt(e.curve, e.tip, lx, lcy) : segsAngleAt(segs, lx, lcy)) : 0;
+        recordLabel(lx, lcy + f.bus * 0.35, tr.label, angle);
       } else if (segs.length) {
         const best = longest(segs);
-        recordLabel((best[0].x + best[1].x) / 2, (best[0].y + best[1].y) / 2 - 6, tr.label);
+        const angle = alignLabels ? readableAngle(best[1].x - best[0].x, best[1].y - best[0].y) : 0;
+        recordLabel((best[0].x + best[1].x) / 2, (best[0].y + best[1].y) / 2 - 6, tr.label, angle);
       } else {
         info.dropped++;
       }

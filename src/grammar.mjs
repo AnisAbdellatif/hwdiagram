@@ -6,8 +6,8 @@ export const STATE_SHAPES = ['ellipse', 'circle', 'rounded', 'rect'];
 // layer: also a stage index 0..MAX_LAYER on blocks, states and groups (checked by okLayer)
 export const MAX_LAYER = 1000;
 export const okLayer = (v) => LAYOUT.layer.includes(v) || (Number.isSafeInteger(v) && v >= 0 && v <= MAX_LAYER);
-export const LAYOUT = { direction: ['right', 'down', 'left', 'up'], density: ['compact', 'normal', 'wide'], placement: ['straight', 'compact'], engine: ['elk', 'dot'], hops: [true, false], layer: ['first', 'last'] };
-export const LAYOUT_KEYS = ['direction', 'spacing', 'density', 'placement', 'engine', 'elk', 'hops'];
+export const LAYOUT = { direction: ['right', 'down', 'left', 'up'], density: ['compact', 'normal', 'wide'], placement: ['straight', 'compact'], engine: ['elk', 'dot'], hops: [true, false], alignLabels: [true, false], layer: ['first', 'last'] };
+export const LAYOUT_KEYS = ['direction', 'spacing', 'density', 'placement', 'engine', 'elk', 'hops', 'alignLabels'];
 
 // allowed on every block / type def (type defs use `extends` instead of `type`)
 // invert: active-low ports drawn with a bubble; clocks: ports drawn and routed as clocks; nc: ports intentionally left unconnected
@@ -15,9 +15,9 @@ export const LAYOUT_KEYS = ['direction', 'spacing', 'density', 'placement', 'eng
 export const COMMON_KEYS = ['type', 'label', 'ports', 'fill', 'stroke', 'dash', 'size', 'layer', 'invert', 'clocks', 'nc', 'notes'];
 export const PORT_LIST_KEYS = ['invert', 'clocks', 'nc'];
 export const TYPE_COMMON_KEYS = ['extends', ...COMMON_KEYS.slice(1)];
-export const TOP_KEYS = ['title', 'notes', 'mode', 'inputs', 'outputs', 'blocks', 'nets', 'states', 'transitions', 'theme', 'types', 'clock', 'layout', 'groups', 'modules'];
+export const TOP_KEYS = ['title', 'caption', 'notes', 'mode', 'inputs', 'outputs', 'blocks', 'nets', 'states', 'transitions', 'theme', 'types', 'clock', 'layout', 'groups', 'modules'];
 // canonical key order used by `fmt`
-export const TOP_ORDER = ['title', 'notes', 'mode', 'theme', 'clock', 'layout', 'types', 'modules', 'inputs', 'outputs', 'blocks', 'nets', 'states', 'transitions', 'groups'];
+export const TOP_ORDER = ['title', 'caption', 'notes', 'mode', 'theme', 'clock', 'layout', 'types', 'modules', 'inputs', 'outputs', 'blocks', 'nets', 'states', 'transitions', 'groups'];
 export const DATAPATH_KEYS = ['inputs', 'outputs', 'blocks', 'nets', 'types', 'clock', 'modules'];
 export const FSM_KEYS = ['states', 'transitions'];
 export const STATE_KEYS = ['label', 'outputs', 'initial', 'accepting', 'shape', 'fill', 'stroke', 'dash', 'layer'];

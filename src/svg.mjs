@@ -29,6 +29,17 @@ const digest = (s) => {
   return [a, b, c].map((h) => (h >>> 0).toString(36).padStart(7, '0')).join('');
 };
 
+export const rotBounds = (x0, y0, x1, y1, deg, px, py) => {
+  const rad = (deg * Math.PI) / 180, c = Math.cos(rad), s = Math.sin(rad);
+  let rx0 = Infinity, ry0 = Infinity, rx1 = -Infinity, ry1 = -Infinity;
+  for (const [x, y] of [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]) {
+    const dx = x - px, dy = y - py, rx = px + dx * c - dy * s, ry = py + dx * s + dy * c;
+    if (rx < rx0) rx0 = rx; if (rx > rx1) rx1 = rx;
+    if (ry < ry0) ry0 = ry; if (ry > ry1) ry1 = ry;
+  }
+  return { x0: rx0, y0: ry0, x1: rx1, y1: ry1 };
+};
+
 /** drawing context of one render: theme, fonts, bounds tracking, text/marker helpers and the final SVG wrapper */
 export function svgContext(model, info) {
   info.labels = []; info.dropped = 0;
@@ -40,16 +51,23 @@ export function svgContext(model, info) {
   const sw = (w = 1.6, b) => S`stroke="${b?.stroke != null ? esc(b.stroke) : t.stroke}" stroke-width="${Number(w)}" stroke-linejoin="round"`
     + (b?.dash != null ? ` stroke-dasharray="${esc(b.dash)}"` : '');
   const paint = (b, fill, w) => `fill="${b.fill != null ? esc(b.fill) : fill}" ${sw(w, b)}`;
-  const text = (x, y, s, { a = 'middle', sz = f.port, bold = false, halo = false } = {}) => {
+  const text = (x, y, s, { a = 'middle', sz = f.port, bold = false, halo = false, rotate = 0 } = {}) => {
     const str = String(s), w = measure(str, sz) * (bold ? 1.1 : 1), l = a === 'middle' ? x - w / 2 : a === 'end' ? x - w : x;
+    const deg = Math.abs(rotate) >= 0.5 ? rotate : 0;
+    const px = x, py = y - sz * 0.35;
     const attrs = S` font-size="${sz}" text-anchor="${a}" fill="${t.text}"${bold ? ' font-weight="bold"' : ''}`
-      + (halo ? S` stroke="${t.bg}" stroke-width="4" stroke-linejoin="round" paint-order="stroke"` : '');
+      + (halo ? S` stroke="${t.bg}" stroke-width="4" stroke-linejoin="round" paint-order="stroke"` : '')
+      + (deg ? S` transform="rotate(${deg} ${px} ${py})"` : '');
+    const mark = (y0, y1) => {
+      if (deg) { const b = rotBounds(l, y0, l + w, y1, deg, px, py); ext(b.x0, b.y0); ext(b.x1, b.y1); }
+      else { ext(l, y0); ext(l + w, y1); }
+    };
     if (!str.includes('\n')) {
-      ext(l, y - sz); ext(l + w, y + sz * 0.3);
+      mark(y - sz, y + sz * 0.3);
       return S`<text x="${x}" y="${y}"` + attrs + `>${esc(str)}</text>`;
     }
     const lines = str.split('\n'), lh = sz * LINE, ly0 = y - ((lines.length - 1) * lh) / 2;
-    ext(l, ly0 - sz); ext(l + w, ly0 + (lines.length - 1) * lh + sz * 0.3);
+    mark(ly0 - sz, ly0 + (lines.length - 1) * lh + sz * 0.3);
     return S`<text x="${x}" y="${ly0}"` + attrs + '>' + lines.map((ln, i) => S`<tspan x="${x}" y="${ly0 + i * lh}">${esc(ln)}</tspan>`).join('') + '</text>';
   };
   /** a named element: id/class/data-name for CSS and scripts, <title> as hover tooltip */
@@ -75,13 +93,20 @@ export function svgContext(model, info) {
       + text(gn.x + 10, gn.y + f.title + 5 + extraH(gn.group.label, f.title) / 2, gn.group.label, { a: 'start', sz: f.title, bold: true }), gn.group.label);
   }).join('');
 
-  /** wrap the drawn body: title above the bounds, background, markers, debug overlay; ids get opts.idPrefix (default: content hash) */
+  /** wrap the drawn body: title above, caption below, background, markers, debug overlay; ids get opts.idPrefix (default: content hash) */
   const finish = (body, g, opts, fallbackTitle) => {
+    const midX = (bb.x0 + bb.x1) / 2;
     let title = '';
     if (model.title) {
       // text() centres multi-line text on y: lift it so the last line's baseline sits 10px above the diagram
       const tsz = f.title + 4;
-      title = text((bb.x0 + bb.x1) / 2, bb.y0 - 10 - extraH(model.title, tsz) / 2, model.title, { sz: tsz, bold: true });
+      title = text(midX, bb.y0 - 10 - extraH(model.title, tsz) / 2, model.title, { sz: tsz, bold: true });
+    }
+    let caption = '';
+    if (model.caption) {
+      // text() centres multi-line text on y: place the first line's top 10px below the diagram
+      const csz = f.io;
+      caption = `<g class="rtldraw-caption">${text(midX, bb.y1 + 10 + csz + extraH(model.caption, csz) / 2, model.caption, { sz: csz })}</g>`;
     }
     const minX = bb.x0 - 16, minY = bb.y0 - 16, W = bb.x1 - bb.x0 + 32, H = bb.y1 - bb.y0 + 32;
     const sc = scaleOf(opts);
@@ -91,7 +116,7 @@ export function svgContext(model, info) {
     const svg = S`<svg xmlns="http://www.w3.org/2000/svg" width="${Math.max(W * sc, 0.1)}" height="${Math.max(H * sc, 0.1)}" viewBox="${minX} ${minY} ${W} ${H}" font-family="${t.font}" role="img" aria-labelledby="${ID}rtldraw-title">`
       + `<title id="${ID}rtldraw-title">${esc(model.title || fallbackTitle)}</title>`
       + `<defs>${defs}</defs>`
-      + S`<rect x="${minX}" y="${minY}" width="${W}" height="${H}" fill="${t.bg}"/>${title}${body}${debugOverlay(g, info, opts, S, esc)}</svg>`;
+      + S`<rect x="${minX}" y="${minY}" width="${W}" height="${H}" fill="${t.bg}"/>${title}${body}${caption}${debugOverlay(g, info, opts, S, esc)}</svg>`;
     const pre = opts?.idPrefix != null ? enc(opts.idPrefix) : `r${digest(svg)}-`;   // encoded like names: injective
     return svg.replaceAll(ID, pre);
   };
