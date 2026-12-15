@@ -3,16 +3,21 @@
 
 export const MODES = ['datapath', 'fsm'];
 export const STATE_SHAPES = ['ellipse', 'circle', 'rounded', 'rect'];
+// layer: also a stage index 0..MAX_LAYER on blocks, states and groups (checked by okLayer)
+export const MAX_LAYER = 1000;
+export const okLayer = (v) => LAYOUT.layer.includes(v) || (Number.isSafeInteger(v) && v >= 0 && v <= MAX_LAYER);
 export const LAYOUT = { direction: ['right', 'down', 'left', 'up'], density: ['compact', 'normal', 'wide'], placement: ['straight', 'compact'], engine: ['elk', 'dot'], layer: ['first', 'last'] };
 export const LAYOUT_KEYS = ['direction', 'spacing', 'density', 'placement', 'engine', 'elk'];
 
 // allowed on every block / type def (type defs use `extends` instead of `type`)
 // invert: active-low ports drawn with a bubble; clocks: ports drawn and routed as clocks; nc: ports intentionally left unconnected
-export const COMMON_KEYS = ['type', 'label', 'ports', 'fill', 'stroke', 'dash', 'size', 'layer', 'invert', 'clocks', 'nc'];
+// notes: free text kept in the model (not drawn)
+export const COMMON_KEYS = ['type', 'label', 'ports', 'fill', 'stroke', 'dash', 'size', 'layer', 'invert', 'clocks', 'nc', 'notes'];
+export const PORT_LIST_KEYS = ['invert', 'clocks', 'nc'];
 export const TYPE_COMMON_KEYS = ['extends', ...COMMON_KEYS.slice(1)];
-export const TOP_KEYS = ['title', 'mode', 'inputs', 'outputs', 'blocks', 'nets', 'states', 'transitions', 'theme', 'types', 'clock', 'layout', 'groups', 'modules'];
+export const TOP_KEYS = ['title', 'notes', 'mode', 'inputs', 'outputs', 'blocks', 'nets', 'states', 'transitions', 'theme', 'types', 'clock', 'layout', 'groups', 'modules'];
 // canonical key order used by `fmt`
-export const TOP_ORDER = ['title', 'mode', 'theme', 'clock', 'layout', 'types', 'modules', 'inputs', 'outputs', 'blocks', 'nets', 'states', 'transitions', 'groups'];
+export const TOP_ORDER = ['title', 'notes', 'mode', 'theme', 'clock', 'layout', 'types', 'modules', 'inputs', 'outputs', 'blocks', 'nets', 'states', 'transitions', 'groups'];
 export const DATAPATH_KEYS = ['inputs', 'outputs', 'blocks', 'nets', 'types', 'clock', 'modules'];
 export const FSM_KEYS = ['states', 'transitions'];
 export const STATE_KEYS = ['label', 'outputs', 'initial', 'accepting', 'shape', 'fill', 'stroke', 'dash', 'layer'];
@@ -24,14 +29,16 @@ export const NET_STYLES = ['dashed', 'bidir', 'thick', 'color=<colour>'];
 export const SIDES = ['W', 'E', 'N', 'S'];
 // lower-cased spelling -> canonical side; in/out follow the default datapath flow (inputs west, outputs east)
 export const SIDE_ALIAS = { w: 'W', west: 'W', left: 'W', in: 'W', e: 'E', east: 'E', right: 'E', out: 'E', n: 'N', north: 'N', top: 'N', s: 'S', south: 'S', bottom: 'S' };
-export const sideOf = (s) => (typeof s === 'string' ? SIDE_ALIAS[s.trim().toLowerCase()] : undefined);
+export const sideOf = (s) => { const k = typeof s === 'string' ? s.trim().toLowerCase() : ''; return Object.hasOwn(SIDE_ALIAS, k) ? SIDE_ALIAS[k] : undefined; };
 
 // block types drawn with a clock triangle and auto-wired by `clock:`
 export const CLOCKED = new Set(['reg', 'dff', 'counter']);
 
 export const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 export const okWidth = (w) => Number.isSafeInteger(w) && w > 0;
-export const badName = (s) => !s || /[\s.,:[\]\\]|->/.test(s) || Object.hasOwn(Object.prototype, s);
+// characters XML 1.0 forbids (an SVG containing them does not load)
+export const XML_BAD = /[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/;
+export const badName = (s) => !s || /[\s\x00-\x1F.,:[\]\\]|->/.test(s) || XML_BAD.test(s) || Object.hasOwn(Object.prototype, s);
 export const BAD_NAME_HINT = "no whitespace, '.', ',', ':', '[', ']', '\\', '->' or Object.prototype names like 'constructor'";
 
 export const lev = (a, b) => {
