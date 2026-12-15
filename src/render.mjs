@@ -18,8 +18,10 @@ export function renderSvg(g, model, info = {}, opts = {}) {
     const { x, y, width: w, height: h } = n;
     ext(x, y); ext(x + w, y + h);
     if (n.io) {
-      const inp = n.io.dir === 'in';
-      body += el('io', n.id, text(inp ? x + w - 4 : x + 4, y + h / 2 + f.io * 0.35, n.id, { a: inp ? 'end' : 'start', sz: f.io }));
+      // the text hugs the port, which faces away from the diagram side the I/O sits on
+      const sd = n.io.side ?? (n.io.dir === 'in' ? 'W' : 'E');
+      const [tx, a] = sd === 'W' ? [x + w - 4, 'end'] : sd === 'E' ? [x + 4, 'start'] : [x + w / 2, 'middle'];
+      body += el('io', n.id, text(tx, y + h / 2 + f.io * 0.35, n.io.label ?? n.id, { a, sz: f.io }));
       continue;
     }
     const b = n.block, ports = (n.ports ?? []).map((p) => ({ ...p, px: x + p.x, py: y + p.y }));

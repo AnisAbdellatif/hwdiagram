@@ -249,3 +249,57 @@ test('layout placement: straight (default) reduces bends and straightens rd.y ->
   const bad = parse({ ...CHAIN, layout: { placement: 'invalid' } });
   assert.ok(bad.errors.some((e) => e.code === 'bad-layout'));
 });
+
+// model fields SPEC may not parse yet (integer/group layers, I/O side) are patched onto a parsed model
+const laid = async (spec, patch = () => {}) => {
+  const { model, errors } = parse(spec);
+  assert.deepEqual(errors, []);
+  patch(model);
+  const g = await layout(model);
+  return { model, g, x: Object.fromEntries(g.children.map((c) => [c.id, c.x + c.width / 2])) };
+};
+const CH4 = 'inputs: {i: 8}\noutputs: {o: 8}\nblocks: {a: {type: reg}, b: {type: reg}, c: {type: reg}, d: {type: reg}}\nnets: [i -> a.d, a.q -> b.d, b.q -> c.d, c.q -> d.d, d.q -> o]\n';
+
+test('ELK: layer first/last on a block inside a group pins it across the hierarchy (C-64)', async () => {
+  const { x } = await laid(CH4.replace('d: {type: reg}}', 'd: {type: reg, layer: first}}') + 'groups: {g: {members: [d]}}\n');
+  assert.ok(x.d <= Math.min(x.a, x.b, x.c) && x.d < x.b, JSON.stringify(x));
+  const { x: y } = await laid(CH4.replace('a: {type: reg}', 'a: {type: reg, layer: last}') + 'groups: {g: {members: [a, b]}}\n');
+  assert.ok(y.a > Math.max(y.c, y.d), JSON.stringify(y));
+});
+
+test('ELK fsm: layer and initial reach states inside a group (PAR-10)', async () => {
+  const fsm = 'states: {a: {}, b: {}, c: {}, d: {layer: first}, e: {initial: true}}\ntransitions: [e -> a, a -> b, b -> c, c -> d]\ngroups: {g: {members: [d]}, h: {members: [e]}}\nlayout: {engine: elk}\n';
+  const { x } = await laid(fsm);
+  assert.ok(x.d < Math.min(x.a, x.b, x.c) && x.e < Math.min(x.a, x.b, x.c), JSON.stringify(x));
+});
+
+test('ELK: integer layers order blocks as stages; a group layer applies to all members (CI-4)', async () => {
+  const par = 'inputs: {i: 8}\noutputs: {o: 8, p: 8}\nblocks: {a: {type: reg}, b: {type: reg}, c: {type: reg}, w: {type: reg}}\nnets: [i -> a.d, i -> b.d, i -> c.d, a.q -> o, b.q -> p, c.q -> w.d]\n';
+  const { x } = await laid(par, (m) => { m.blocks.a.layer = 2; m.blocks.b.layer = 0; m.blocks.c.layer = 1; });
+  assert.ok(x.b < x.c && x.c < x.a, JSON.stringify(x));
+  const { x: y } = await laid(par + 'groups: {g: {members: [a, b]}}\n', (m) => { m.groups.g.layer = 'last'; });
+  assert.ok(Math.min(y.a, y.b) > Math.max(y.c, y.w), JSON.stringify(y));
+});
+
+test('empty groups are not drawn (C-89)', async () => {
+  const { svg, warnings } = await render(CH4 + 'groups: {g: {label: Lonely, members: []}, h: {label: Kept, members: [a]}}\n');
+  assert.ok(warnings.some((w) => w.code === 'empty-group'));
+  assert.doesNotMatch(svg, /Lonely/);
+  assert.match(svg, /Kept/);
+});
+
+test('I/O label is drawn and sizes the node; I/O side picks the diagram side (C-20, CI-11)', async () => {
+  const hs = 'inputs: {s_valid: 1, s_tready: {width: 1, label: "ready\\n(back)"}}\noutputs: {m: 1}\nblocks: {u: {type: box, ports: {W: [v], E: [r, q]}}}\nnets: [s_valid -> u.v, s_tready -> u.r, u.q -> m]\n';
+  const { model, g } = await laid(hs);
+  const svg = renderSvg(g, model);
+  assert.match(svg, /<tspan[^>]*>ready<\/tspan><tspan[^>]*>\(back\)<\/tspan>/);
+  assert.doesNotMatch(svg, /<text[^>]*>s_tready</);
+  const node = g.children.find((c) => c.id === 's_tready');
+  assert.ok(node.height > g.children.find((c) => c.id === 's_valid').height, 'two-line label is taller');
+  const { g: g2, x } = await laid(hs, (m) => { m.ios.s_tready.side = 'E'; });
+  assert.ok(x.s_tready > x.u, JSON.stringify(x));
+  const io = g2.children.find((c) => c.id === 's_tready');
+  assert.ok(io.ports[0].x < 1, 'port faces west, back into the diagram');
+  const e = g2.edges.find((x) => x.net.from === 's_tready'), pts = e.sections.flatMap((sc) => [sc.startPoint, sc.endPoint]);
+  assert.ok(Math.abs(pts[0].x - (io.x + io.ports[0].x)) < 1, 'wire still starts at the input (drawn source -> sink)');
+});

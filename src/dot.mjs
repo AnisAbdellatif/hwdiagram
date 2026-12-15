@@ -16,12 +16,13 @@ const dn = (v) => {
 // an empty HTML table of exactly w x h points: dot reserves the label box rtldraw measured instead of measuring text in its own font
 const box = (w, h) => `<<table border="0" cellborder="0" cellspacing="0" cellpadding="0" width="${dn(Math.ceil(w))}" height="${dn(Math.ceil(h))}"><tr><td></td></tr></table>>`;
 
-/** layer of a state: its own, else the nearest group's, else 'first' for the initial state */
-export function stateLayer(model, s) {
-  if (s.layer != null) return s.layer;
-  for (let p = model.parent?.[s.name]; p; p = model.parent?.[p]) if (model.groups[p]?.layer != null) return model.groups[p].layer;
-  return s.initial ? 'first' : undefined;
+/** layer of a block/state: its own, else the nearest group's; undefined = free */
+export function layerOf(model, name, own) {
+  if (own != null) return own;
+  for (let p = model.parent?.[name]; p; p = model.parent?.[p]) if (model.groups?.[p]?.layer != null) return model.groups[p].layer;
 }
+/** a state's layer; the initial state defaults to first */
+export const stateLayer = (model, s) => layerOf(model, s.name, s.layer) ?? (s.initial ? 'first' : undefined);
 
 /** model: parsed fsm model; size(state) -> [w, h] px; f: font sizes; dir: ELK direction. Returns the ELK-shaped graph renderFsmSvg reads. */
 export async function layoutDot(model, size, f, dir) {

@@ -2,11 +2,15 @@
 import ELK from 'elkjs/lib/elk.bundled.js';
 import { DEFAULT_THEME, measure, fonts, extraH } from './measure.mjs';
 import { REGISTRY } from './registry.mjs';
-import { layoutDot } from './dot.mjs';
+import { layoutDot, layerOf, stateLayer } from './dot.mjs';
 
 const SIDE = { W: 'WEST', E: 'EAST', N: 'NORTH', S: 'SOUTH' };
 const DIR = { right: 'RIGHT', down: 'DOWN', left: 'LEFT', up: 'UP' };
-const IO_SIDE = { RIGHT: ['EAST', 'WEST'], LEFT: ['WEST', 'EAST'], DOWN: ['SOUTH', 'NORTH'], UP: ['NORTH', 'SOUTH'] };
+// the diagram side that inputs flow in from (outputs leave on the opposite one), per ELK direction
+const IN_SIDE = { RIGHT: 'W', LEFT: 'E', DOWN: 'N', UP: 'S' }, OPP = { W: 'E', E: 'W', N: 'S', S: 'N' };
+const LC = { first: 'FIRST', last: 'LAST' };
+// first/last -> ELK layer constraint, integer stage -> ELK partition
+const layerOpts = (l) => (typeof l === 'number' ? { 'elk.partitioning.partition': String(l) } : { 'elk.layered.layering.layerConstraint': LC[l] });
 const DENSITY = {
   compact: { between: 36, node: 18, ee: 8, en: 10 },
   normal: { between: 56, node: 28, ee: 12, en: 14 },
@@ -76,7 +80,7 @@ function stateSize(s, f) {
 
 export async function layout(model) {
   const fs = Number({ ...DEFAULT_THEME, ...model.theme }.fontSize), f = fonts(fs);
-  const lay = model.layout ?? {}, dir = DIR[lay.direction] ?? 'RIGHT', [inSide, outSide] = IO_SIDE[dir];
+  const lay = model.layout ?? {}, dir = DIR[lay.direction] ?? 'RIGHT', inSide = IN_SIDE[dir];
   if (model.mode === 'fsm' && (lay.engine ?? 'dot') === 'dot') return layoutDot(model, (s) => stateSize(s, f), f, dir);   // no ELK options needed
   const sp = DENSITY[lay.density] ?? DENSITY.normal;
   const placementOpts = PLACEMENT[lay.placement] ?? PLACEMENT.straight;
@@ -86,9 +90,16 @@ export async function layout(model) {
   };
 
   const nodeCount = Object.keys(model.states ?? {}).length + Object.keys(model.ios ?? {}).length + Object.keys(model.blocks ?? {}).length;
-  const gdefs = model.groups ?? {}, hasGroups = Object.keys(gdefs).length > 0, parent = model.parent ?? {};
+  const gdefs = model.groups ?? {}, parent = model.parent ?? {};
+  // groups with no block, I/O or state anywhere inside are not drawn: they would float as a bare label
+  const live = new Set();
+  for (const n of [...Object.keys(model.states ?? {}), ...Object.keys(model.ios ?? {}), ...Object.keys(model.blocks ?? {})]) {
+    for (let p = parent[n]; p && !live.has(p); p = parent[p]) live.add(p);
+  }
+  const hasGroups = live.size > 0;
   const rootChildren = [], byId = new Map(), groupNodes = new Map();
   for (const g of Object.values(gdefs)) {
+    if (!live.has(g.name)) continue;
     const padTop = Math.round(f.title + extraH(g.label, f.title) + 18);
     const node = {
       id: g.name, children: [], group: g,
@@ -100,6 +111,23 @@ export async function layout(model) {
     groupNodes.set(g.name, node); byId.set(g.name, node);
   }
   const place = (node) => (groupNodes.get(parent[node.id])?.children ?? rootChildren).push(node);
+  // explicit layers (own or a group's). ELK scopes layer constraints and partitions to the enclosing graph, so a layer is
+  // also lifted onto every group around the node when it is the only layer among that group's members
+  const lifted = new Map();
+  let partitioned = false;
+  const constrain = (node, l) => {
+    if (l == null) return;
+    node.layoutOptions = { ...node.layoutOptions, ...layerOpts(l) };
+    partitioned ||= typeof l === 'number';
+    for (let p = parent[node.id]; p; p = parent[p]) (lifted.get(p) ?? lifted.set(p, new Set()).get(p)).add(l);
+  };
+  const graphOpts = () => {
+    for (const [gn, ls] of lifted) if (ls.size === 1) Object.assign(groupNodes.get(gn).layoutOptions, layerOpts([...ls][0]));
+    const parts = { 'elk.partitioning.activate': 'true' };
+    if (partitioned) for (const gnode of groupNodes.values()) Object.assign(gnode.layoutOptions, parts);
+    // partitions only order nodes of one connected component
+    return partitioned ? { ...parts, 'elk.separateConnectedComponents': 'false' } : {};
+  };
 
   if (model.mode === 'fsm') {
     const loopStates = new Set(model.transitions.filter((tr) => tr.from === tr.to).map((tr) => tr.from));
@@ -111,11 +139,8 @@ export async function layout(model) {
     }
     for (const s of Object.values(model.states)) {
       const [w, h] = stateSize(s, f);
-      const lc = s.layer ? (s.layer === 'first' ? 'FIRST' : 'LAST') : s.initial ? 'FIRST' : null;
-      const node = {
-        id: s.name, width: w, height: h, state: s,
-        ...(lc && { layoutOptions: { 'elk.layered.layering.layerConstraint': lc } }),
-      };
+      const node = { id: s.name, width: w, height: h, state: s };
+      constrain(node, stateLayer(model, s));
       byId.set(s.name, node); place(node);
     }
     for (const gnode of groupNodes.values()) place(gnode);
@@ -138,7 +163,7 @@ export async function layout(model) {
         'elk.edgeLabels.placement': 'CENTER', ...placementOpts,
         'elk.layered.considerModelOrder.strategy': nodeCount <= MODEL_ORDER_MAX_NODES ? 'NODES_AND_EDGES' : 'NONE',
         ...(hasGroups && { 'elk.hierarchyHandling': 'INCLUDE_CHILDREN' }),
-        ...lay.elk,
+        ...graphOpts(), ...lay.elk,
       },
     };
     const out = flatten(await elk.layout(graph), byId, trMap, 'transition');
@@ -155,12 +180,21 @@ export async function layout(model) {
   }
 
   const info = new Map();   // port id -> { name, side }
+  const flipped = new Set(), pinned = Object.values(model.blocks).some((b) => LC[layerOf(model, b.name, b.layer)]);
   for (const [name, io] of Object.entries(model.ios)) {
+    // the requested diagram side: the inflow side is the first layer, the opposite one the last; the port faces inwards.
+    // shortcut: a side across the flow (N/S when flowing right) only turns the port, ELK layered can't pin a node to it
+    // An I/O on the side against its flow (an input on the outflow side) has its wires reversed for ELK, which rejects
+    // edges out of LAST / into FIRST nodes; with blocks pinned first/last the I/Os take a *_SEPARATE layer of their own,
+    // since ELK also rejects a LAST block driving a LAST output.
+    const side = io.side ?? (io.dir === 'in' ? inSide : OPP[inSide]), label = io.label ?? name;
+    const lc = side === inSide ? 'FIRST' : side === OPP[inSide] ? 'LAST' : null;
+    if (lc && (lc === 'FIRST') !== (io.dir === 'in')) flipped.add(name);
     // label-sized box so wires route around the IO text
     const node = {
-      id: name, width: measure(name, f.io) + 8, height: f.io + 6, io,
-      ports: [{ id: name, width: 0, height: 0, layoutOptions: { 'elk.port.side': io.dir === 'in' ? inSide : outSide } }],
-      layoutOptions: { 'elk.layered.layering.layerConstraint': io.dir === 'in' ? 'FIRST' : 'LAST', 'elk.portConstraints': 'FIXED_SIDE' },
+      id: name, width: measure(label, f.io) + 8, height: f.io + 6 + extraH(label, f.io), io: { ...io, side },
+      ports: [{ id: name, width: 0, height: 0, layoutOptions: { 'elk.port.side': SIDE[OPP[side]] } }],
+      layoutOptions: { ...(lc && { 'elk.layered.layering.layerConstraint': pinned ? `${lc}_SEPARATE` : lc }), 'elk.portConstraints': 'FIXED_SIDE' },
     };
     byId.set(name, node); place(node);
   }
@@ -180,15 +214,16 @@ export async function layout(model) {
       id: b.name, width: w, height: h, block: b, ports,
       layoutOptions: {
         'elk.portConstraints': 'FIXED_ORDER', 'elk.spacing.portsSurrounding': `[top=${bd.top},left=0,bottom=${bd.bottom},right=0]`,
-        ...(b.layer && { 'elk.layered.layering.layerConstraint': b.layer === 'first' ? 'FIRST' : 'LAST' }),
       },
     };
+    constrain(node, layerOf(model, b.name, b.layer));
     byId.set(b.name, node); place(node);
   }
   for (const gnode of groupNodes.values()) place(gnode);
 
   const nets = new Map(model.nets.map((n, i) => [`e${i}`, n]));
-  const edges = [...nets].map(([id, n]) => ({ id, sources: [n.from], targets: [n.to] }));
+  const rev = new Set([...nets].filter(([, n]) => flipped.has(n.from) || flipped.has(n.to)).map(([id]) => id));
+  const edges = [...nets].map(([id, n]) => (rev.has(id) ? { id, sources: [n.to], targets: [n.from] } : { id, sources: [n.from], targets: [n.to] }));
   const graph = {
     id: 'root', children: rootChildren, edges,
     layoutOptions: {
@@ -196,8 +231,13 @@ export async function layout(model) {
       ...spacingOpts, 'elk.layered.mergeEdges': 'true', ...placementOpts,
       'elk.layered.considerModelOrder.strategy': nodeCount <= MODEL_ORDER_MAX_NODES ? 'NODES_AND_EDGES' : 'NONE',
       ...(hasGroups && { 'elk.hierarchyHandling': 'INCLUDE_CHILDREN' }),
-      ...lay.elk,
+      ...graphOpts(), ...lay.elk,
     },
   };
-  return flatten(await elk.layout(graph), byId, nets, 'net', info);
+  const out = flatten(await elk.layout(graph), byId, nets, 'net', info);
+  for (const e of out.edges) {
+    if (!rev.has(e.id)) continue;
+    e.sections = (e.sections ?? []).reverse().map((sc) => ({ ...sc, startPoint: sc.endPoint, endPoint: sc.startPoint, bendPoints: sc.bendPoints && [...sc.bendPoints].reverse() }));
+  }
+  return out;
 }
