@@ -2,8 +2,12 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
+    branches: [main, dev]
+
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -13,9 +17,9 @@ jobs:
       matrix:
         node-version: [20, 22, 24]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
@@ -33,3 +37,29 @@ jobs:
 
       - name: Typecheck declarations
         run: npm run typecheck
+
+      - name: Verify npm package tarball
+        run: npm pack --dry-run
+
+  scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Shell scripts
+        run: |
+          mapfile -t sh < <(git ls-files '*.sh')
+          for f in "${sh[@]}"; do bash -n "$f"; done
+          shellcheck "${sh[@]}"
+
+      - name: Workflows
+        run: |
+          bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash)
+          ./actionlint -color
+
+      - name: Version manifests agree
+        run: scripts/check-version.sh

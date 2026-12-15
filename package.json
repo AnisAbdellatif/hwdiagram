@@ -1,7 +1,7 @@
 {
   "name": "rtldraw",
   "version": "0.1.0",
-  "description": "Textbook-style hardware block diagrams from a small text spec (YAML -> elkjs layout -> SVG/PDF). Made to be written by LLM agents.",
+  "description": "Textbook-style hardware block diagrams, state machines, and timing diagrams from YAML (ELK/Graphviz -> SVG/PNG/PDF). CLI, library, and MCP server.",
   "type": "module",
   "main": "./src/index.mjs",
   "types": "./types/index.d.ts",
@@ -19,9 +19,21 @@
     "schema": "node bin/rtldraw.mjs schema > schema/rtldraw.schema.json",
     "validate:examples": "node bin/rtldraw.mjs validate --strict examples/*.yaml",
     "typecheck": "npx --yes -p typescript tsc --noEmit --strict types/index.d.ts",
-    "prepublishOnly": "npm test && npm run validate:examples"
+    "prepublishOnly": "npm test && npm run validate:examples && npm run typecheck"
   },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AnisAbdellatif/rtldraw.git"
+  },
+  "homepage": "https://github.com/AnisAbdellatif/rtldraw#readme",
+  "bugs": {
+    "url": "https://github.com/AnisAbdellatif/rtldraw/issues"
+  },
+  "author": "Anis Abdellatif",
   "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
   "engines": {
     "node": ">=20"
   },
@@ -37,6 +49,7 @@
     "types",
     "prompts",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE",
     "examples/*.yaml"
   ],
@@ -44,10 +57,17 @@
   "keywords": [
     "block-diagram",
     "hardware",
+    "rtl",
+    "verilog",
+    "fsm",
+    "timing-diagram",
     "svg",
     "yaml",
     "elk",
+    "graphviz",
     "diagram",
+    "cli",
+    "mcp",
     "llm"
   ]
 }

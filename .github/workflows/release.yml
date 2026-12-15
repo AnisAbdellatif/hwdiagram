@@ -1,0 +1,169 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  # Dry run: plans, tests, packs, and dry-runs npm publish without publishing.
+  # Only works once this file is on the default branch.
+  workflow_dispatch:
+
+# Each job grants only what it needs.
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      prerelease: ${{ steps.plan.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - id: plan
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ "$REF_TYPE" = tag ]; then
+            tag=$REF_NAME
+            [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::bad tag $tag" >&2; exit 1; }
+            version=$(scripts/check-version.sh "$tag")
+          else
+            version=$(scripts/check-version.sh)   # dry run: the manifests are the truth
+            tag=v$version
+          fi
+          if [[ $version == *-* ]]; then prerelease=true; branch=dev; else prerelease=false; branch=main; fi
+          # A dry run may come from a feature branch; only a tag must be on its branch.
+          if [ "$REF_TYPE" = tag ]; then
+            git fetch --no-tags origin "$branch"
+            git merge-base --is-ancestor HEAD "origin/$branch" ||
+              { echo "::error::$tag is not on $branch: tag a commit of $branch" >&2; exit 1; }
+            # A draft from a failed run may be resumed; a published release is final.
+            if [ "$(gh release view "$tag" --json isDraft -q .isDraft 2>/dev/null)" = false ]; then
+              echo "::error::$tag is already released: fix forward with the next version" >&2; exit 1
+            fi
+          fi
+          {
+            echo "version=$version"
+            echo "tag=$tag"
+            echo "prerelease=$prerelease"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install rsvg-convert
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends librsvg2-bin
+      - run: npm ci
+      - run: npm test
+      - run: npm run validate:examples
+      - run: npm run typecheck
+      - name: Pack npm tarball
+        run: |
+          mkdir -p dist
+          npm pack --pack-destination dist
+          npm publish dist/*.tgz --dry-run --tag dry-run
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    # Only a pushed tag publishes; workflow_dispatch stops after the build.
+    if: github.ref_type == 'tag'
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write      # actions/attest
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+      - name: Checksums
+        run: cd dist && sha256sum -- * > SHA256SUMS
+      # Free plans: public repos only. Remove for a private repo.
+      - uses: actions/attest@v4
+        with:
+          subject-path: dist/*
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          PRERELEASE: ${{ needs.plan.outputs.prerelease }}
+        run: |
+          flag=()
+          [ "$PRERELEASE" = true ] && flag+=(--prerelease)
+          # Draft first, upload, then publish: works with immutable releases.
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --verify-tag --draft --title "$TAG" --generate-notes "${flag[@]}"
+          fi
+          scripts/upload-release-assets.sh "$TAG" dist/*
+          gh release edit "$TAG" --draft=false
+
+  npm:
+    if: github.ref_type == 'tag'
+    needs: [plan, publish]
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write      # npm Trusted Publishing (OIDC + provenance)
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      PRERELEASE: ${{ needs.plan.outputs.prerelease }}
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: 'https://registry.npmjs.org'
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+      - name: Publish to npm
+        run: |
+          set -euo pipefail
+          if npm view "rtldraw@${VERSION}" version >/dev/null 2>&1; then
+            echo "rtldraw@${VERSION} is already on npm; skipping"
+            exit 0
+          fi
+          if [ "$PRERELEASE" = false ]; then
+            dist_tag=latest
+          else
+            pre=${VERSION#*-}
+            dist_tag=${pre%%.*}
+            [[ $dist_tag =~ ^[0-9]+$ ]] && dist_tag=next
+          fi
+          npm publish dist/*.tgz --tag "$dist_tag" --access public
+          if [ "$PRERELEASE" = false ]; then
+            latest=$(npm view rtldraw dist-tags.latest || true)
+            echo "npm dist-tags.latest=$latest"
+          fi
