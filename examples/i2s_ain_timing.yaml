@@ -1,0 +1,60 @@
+# yaml-language-server: $schema=../schema/rtldraw.schema.json
+mode: timing
+time:
+  unit: ns
+  duration: 1800ns
+  grid: i2s_sclk
+  bands: true
+  width: 650
+
+signals:
+  i2s_sclk:
+    freq: 12MHz
+    phase: -0.25
+  i2s_adc_ws:
+    init: 0
+    at:
+      - "i2s_sclk.fall[0]: 1"
+  i2s_adc_sdat:
+    init: x
+    clock: i2s_sclk
+    edge: fall
+    start: "i2s_sclk.fall[1]"
+    bits: "1100011001100110"
+    end: x
+  clock:
+    freq: 50MHz
+  ain_left_sync:
+    init: 0
+  ain_left_data:
+    init: 0
+  ain_right_sync:
+    init: 0
+    clock: clock
+    at:
+      - "clock.rise[74]: pulse"
+  ain_right_data:
+    init: 0
+    clock: clock
+    edge: rise
+    start: "ain_right_sync.rise"
+    bits: "1100011001100110"
+    end: 0
+
+markers:
+  - at: "i2s_sclk.rise[1]"
+    label: MSB
+    pos: top
+    to: i2s_adc_sdat
+  - at: "i2s_sclk.rise[16]"
+    label: LSB
+    pos: top
+    to: i2s_adc_sdat
+  - at: "ain_right_sync.rise + 0.5 * clock"
+    label: MSB
+    pos: bottom
+    from: ain_right_sync
+  - at: "ain_right_sync.rise + 15.5 * clock"
+    label: LSB
+    pos: bottom
+    from: ain_right_data

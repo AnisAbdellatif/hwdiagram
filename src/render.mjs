@@ -2,6 +2,7 @@
 import { DEFAULT_THEME, measure, extraH } from './measure.mjs';
 import { REGISTRY } from './registry.mjs';
 import { renderFsmSvg } from './fsm.mjs';
+import { renderTimingSvg } from './timing.mjs';
 import { svgContext, idOf, num } from './svg.mjs';
 
 export { DEFAULT_THEME };
@@ -9,6 +10,7 @@ export { DEFAULT_THEME };
 /** `info` (optional out-param) receives { labels: bbox[], dropped, canvas } for layout metrics */
 export function renderSvg(g, model, info = {}, opts = {}) {
   if (model.mode === 'fsm') return renderFsmSvg(g, model, info, opts);
+  if (model.mode === 'timing') return renderTimingSvg(g, model, info, opts);
   const cx = svgContext(model, info), { S, esc, t, f, fs, bb, ext, sw, paint, text, el, marker } = cx;
   const line = (ax, ay, bx, by, w = t.wire) => (Math.hypot(bx - ax, by - ay) < 0.5 ? '' : S`<line x1="${ax}" y1="${ay}" x2="${bx}" y2="${by}" ${sw(w)}/>`);
   const c = { S, sw, paint, text, line, t, f, fs };

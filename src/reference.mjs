@@ -21,18 +21,19 @@ export function describe() {
     return `- ${x.name} [${side(x.ports)}]${o ? ` opts ${o}` : ''}: ${x.doc}`;
   });
   return [
-    'rtldraw: YAML -> SVG (datapath: ELK, FSM: auto/dot/circular/ELK). Fixed port sides (W in, E out); auto-routed.',
-    'keys: title, caption?, notes?, mode? (datapath|fsm), inputs, outputs, blocks, nets, states, transitions, layout, groups, theme, types, clock, modules.',
-    'io: {name: width | {width, label?, side?}} (W/E/N/S, west/east/north/south, left/right/top/bottom, in/out).',
-    'net: "from -> to[, to2] [: width [label]] [{dashed, bidir, thick, color=<c>}]"; slices: a[7:0] -> y[7:0]; \\n wraps.',
-    'block opts: label, ports, fill, stroke, dash, size:[w,h], layer: first|last|0..1000, invert/clocks/nc:[ports], notes.',
-    'fsm: states {name: null|"lbl"|{label?, outputs?, initial?, accepting?, shape?: ellipse|circle|rounded|rect, fill?, stroke?, dash?, layer?}}, transitions ["a -> b [: lbl] [{style}]"].',
-    'layout: {direction?: right|down|left|up, density?: compact|normal|wide, placement?: straight|compact, engine?: auto|dot|circular|elk, spacing?: px, hops?: bool, alignLabels?: bool, elk?: {k: v}}. groups: {name: {label?, members?, groups?, shape?: rect|ellipse|circle, fill?, stroke?, dash?, layer?}}.',
-    'ports: {W/E/N/S: [a, a:8, {name, width}]}. clock: implicit | <name> (auto-wires clk; clk/rst/clocks dashed).',
-    'block types [default ports]:', ...rows,
-    `shapes (box): ${t.shapes.join(', ')}`,
-    `theme: preset (${t.theme.presets.join(', ')}) or {preset?, ${Object.keys(t.theme.keys).join(', ')}}`,
-    'types: {name: {extends: <type>, ...}}. modules: {name: {inputs, outputs, blocks, nets, types?, groups?}} (private types; expand: true inlines).',
-    'ex: {inputs: {a: 8}, outputs: {y: 8}, blocks: {r: {type: reg, label: acc}}, nets: ["a -> r.d : 8", "r.q -> y : 8"]}',
+    'rtldraw: YAML -> SVG (datapath:ELK, FSM:dot/circular/ELK, timing:multi-rate).',
+    'keys: title, caption?, notes?, mode?(datapath|fsm|timing), inputs, outputs, blocks, nets, states, transitions, time, signals, markers, spans, arrows, layout, groups, theme, types, clock, modules.',
+    'io: {name: width|{width,label?,side?}} (W/E/N/S, west/east/north/south, left/right/top/bottom, in/out).',
+    'net: "a->b[,c] [:w [lbl]] [{dashed,bidir,thick,color=<c>}]"; slices a[7:0]->y[7:0]; \\n wraps.',
+    'block: label, ports, fill, stroke, dash, size:[w,h], layer:first|last|0..1000, invert/clocks/nc:[ports], notes.',
+    'fsm: states {name: null|"lbl"|{label?,outputs?,initial?,accepting?,shape?:ellipse|circle|rounded|rect,fill?,stroke?,dash?,layer?}}, transitions ["a->b [:lbl] [{style}]"].',
+    'timing: time {unit?,duration?,grid?,bands?,lines?,ticks?}, signals {name:{freq|period,phase?,duty?,init?,clock?,edge?,start?,bits?|seq?|at?}}, markers/spans/arrows.',
+    'layout: {direction?:right|down|left|up, density?:compact|normal|wide, placement?:straight|compact, engine?:auto|dot|circular|elk, spacing?, hops?, alignLabels?, elk?:{k:v}}. groups: {name:{label?,members?,groups?,shape?:rect|ellipse|circle,fill?,stroke?,dash?,layer?}}.',
+    'ports: {W/E/N/S: [a, a:8, {name,width}]}. clock: implicit|<name>.',
+    'block types:', ...rows,
+    `shapes: ${t.shapes.join(', ')}`,
+    `theme: ${t.theme.presets.join('|')} or {preset?, ${Object.keys(t.theme.keys).join(', ')}}`,
+    'types: {name:{extends:<type>,...}}. modules: {name:{inputs,outputs,blocks,nets,types?,groups?}} (expand:true inlines).',
+    'ex: {inputs:{a:8}, outputs:{y:8}, blocks:{r:{type:reg,label:acc}}, nets:["a->r.d:8","r.q->y:8"]}',
   ].join('\n');
 }

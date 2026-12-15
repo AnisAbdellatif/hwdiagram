@@ -3,7 +3,8 @@
 import YAML from 'yaml';
 import { REGISTRY } from './registry.mjs';
 import {
-  TOP_ORDER, DATAPATH_KEYS, FSM_KEYS, MODULE_KEYS, LAYOUT_KEYS, GROUP_KEYS, STATE_KEYS,
+  TOP_ORDER, DATAPATH_KEYS, FSM_KEYS, TIMING_KEYS, TIME_KEYS, SIGNAL_KEYS, MARKER_KEYS, SPAN_KEYS, ARROW_KEYS,
+  MODULE_KEYS, LAYOUT_KEYS, GROUP_KEYS, STATE_KEYS,
   COMMON_KEYS, TYPE_COMMON_KEYS, SIDES, sideOf, lev, fmtPath, badName, okWidth,
 } from './grammar.mjs';
 
@@ -294,8 +295,10 @@ function normalizeConnections(seq, sectionName, path, fixes, lookup) {
 
 function rootKeys(root) {
   const mode = string(value(root, 'mode'));
+  const timing = mode === 'timing' || (mode !== 'datapath' && mode !== 'fsm' && TIMING_KEYS.some(k => getPair(root, k)));
+  if (timing) return TOP_ORDER.filter(k => !DATAPATH_KEYS.includes(k) && !FSM_KEYS.includes(k));
   const fsm = mode === 'fsm' || (mode !== 'datapath' && FSM_KEYS.some(k => getPair(root, k)));
-  return TOP_ORDER.filter(k => !(fsm ? DATAPATH_KEYS : FSM_KEYS).includes(k));
+  return TOP_ORDER.filter(k => !TIMING_KEYS.includes(k) && !(fsm ? DATAPATH_KEYS : FSM_KEYS).includes(k));
 }
 
 function formatScope(root, path, fix, fixes, parentTypes = new Map(), modules = new Map()) {
@@ -349,10 +352,18 @@ function formatScope(root, path, fix, fixes, parentTypes = new Map(), modules = 
   if (fix) {
     const layout = value(root, 'layout');
     if (!path.length && YAML.isMap(layout)) fixKeyTypos(layout, LAYOUT_KEYS, ['layout'], fixes);
-    for (const [section, valid] of [['groups', GROUP_KEYS], ['states', STATE_KEYS]]) {
+    for (const [section, valid] of [['groups', GROUP_KEYS], ['states', STATE_KEYS], ['signals', SIGNAL_KEYS]]) {
       for (const p of entries(value(root, section))) {
         if (YAML.isMap(p.value)) fixKeyTypos(p.value, valid, [...path, section, scalarKey(p)], fixes);
       }
+    }
+    const timeMap = value(root, 'time');
+    if (!path.length && YAML.isMap(timeMap)) fixKeyTypos(timeMap, TIME_KEYS, ['time'], fixes);
+    for (const [section, valid] of [['markers', MARKER_KEYS], ['spans', SPAN_KEYS], ['arrows', ARROW_KEYS]]) {
+      const seq = value(root, section);
+      if (!path.length && YAML.isSeq(seq)) seq.items.forEach((it, idx) => {
+        if (YAML.isMap(it)) fixKeyTypos(it, valid, [section, idx], fixes);
+      });
     }
   }
   for (const section of ['nets', 'transitions']) {

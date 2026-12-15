@@ -9,11 +9,13 @@ Yosys JSON ──► yosys.mjs ──┐
                            ▼
 YAML / object ──► spec.mjs ◄──► modules.mjs (validate & expand)
                      │
-                     ▼  Model (datapath | fsm)
+                     ▼  Model (datapath | fsm | timing)
                 layout.mjs ──► ELK (datapath, FSM engine: elk)
-                     │     └──► dot.mjs ──► @hpcc-js/wasm-graphviz (FSM default)
+                     │     ├──► dot.mjs ──► @hpcc-js/wasm-graphviz (FSM default)
+                     │     └──► timing.mjs (timing deterministic timeline)
                      ▼  LayoutGraph (flat children, groups, edges, selfLoops)
                 render.mjs ──► fsm.mjs (when mode === 'fsm')
+                     │     ├──► timing.mjs (when mode === 'timing')
                      │     └──► svg.mjs ──► debug.mjs (optional --debug overlay)
                      ▼  SVG string + info { labels, dropped, canvas }
                 metrics.mjs (optional; skipped when opts.metrics === false)
@@ -47,7 +49,8 @@ Entry points:
 | `debug.mjs` | Optional `--debug` SVG overlay (group/node/label boxes, port pins, ELK bend points, dot control polygons & label anchors). | `metrics` |
 | `svg.mjs` | Shared SVG context (`esc`, `num`, `S`, `idOf`, `text`, `el`, `marker`, `groups`, `finish` with content-hash `idPrefix`). | `measure`, `debug` |
 | `fsm.mjs` | Draws FSM states, initial arrows, accepting rings, Moore dividers, transitions (ELK polylines or dot Beziers), self-loops. | `measure`, `svg` |
-| `render.mjs` | Datapath renderer: dispatches FSM to `fsm.mjs`, draws I/Os/blocks/wires/junctions/hop-overs, places slice and bus labels on a spatial grid. | `measure`, `registry`, `fsm`, `svg` |
+| `render.mjs` | Datapath renderer: dispatches FSM to `fsm.mjs` and timing to `timing.mjs`, draws I/Os/blocks/wires/junctions/hop-overs, places slice and bus labels on a spatial grid. | `measure`, `registry`, `fsm`, `timing`, `svg` |
+| `timing.mjs` | Multi-rate timing diagram parser, clock/edge resolver, deterministic timeline layout, and waveform/marker/span/arrow SVG renderer. | `grammar`, `measure`, `svg` |
 | `format.mjs` | AST-preserving YAML canonicalizer and unambiguous `--fix` engine (aliases, list inputs, object nets, `=>`, case typos, reversed slices, modules). | `grammar`, `registry` |
 | `yosys.mjs` | Converts Yosys `write_json` netlists to validated rtldraw spec objects (submodules, polarities, reset init, `inout` bidir, memory clocks). | `grammar`, `registry`, `modules` |
 | `convert.mjs` | Async `rsvg-convert` wrapper: pipes SVG on stdin with 60 s timeout and 256 MiB cap (`ConvertError`). Leaf module. | *(none)* |

@@ -3,6 +3,7 @@ import ELK from 'elkjs/lib/elk.bundled.js';
 import { DEFAULT_THEME, measure, fonts, extraH } from './measure.mjs';
 import { REGISTRY } from './registry.mjs';
 import { layoutDot, layerOf, stateLayer } from './dot.mjs';
+import { layoutTiming } from './timing.mjs';
 
 const SIDE = { W: 'WEST', E: 'EAST', N: 'NORTH', S: 'SOUTH' };
 const DIR = { right: 'RIGHT', down: 'DOWN', left: 'LEFT', up: 'UP' };
@@ -79,6 +80,7 @@ function stateSize(s, f) {
 }
 
 export async function layout(model) {
+  if (model.mode === 'timing') return layoutTiming(model);
   const fs = Number({ ...DEFAULT_THEME, ...model.theme }.fontSize), f = fonts(fs);
   const lay = model.layout ?? {}, dir = DIR[lay.direction] ?? 'RIGHT', inSide = IN_SIDE[dir];
   if (model.mode === 'fsm' && (lay.engine ?? 'auto') !== 'elk') return layoutDot(model, (s) => stateSize(s, f), f, dir);   // no ELK options needed

@@ -105,6 +105,32 @@ nets:
 `,
   },
 
+  timing: {
+    description: 'Multi-rate timing diagram with clocks, shaded unknown intervals, bus, and markers',
+    defaultFile: 'timing.yaml',
+    content: `title: SPI Transfer
+time:
+  unit: ns
+  duration: 500ns
+  grid: sclk
+  bands: true
+  ticks: true
+signals:
+  sclk: {freq: 10MHz}
+  cs_n:
+    init: 1
+    at: ["sclk.fall[0]: 0", "sclk.fall[4]: 1"]
+  mosi:
+    init: z
+    at:
+      - {at: "sclk.fall[0]", bus: "0xA5"}
+      - {at: "sclk.fall[2]", bus: "0x3C"}
+      - "sclk.fall[4]: z"
+markers:
+  - {at: "sclk.rise[1]", label: SAMPLE, pos: top}
+`,
+  },
+
   config: {
     description: 'Starter rtldraw.config.yaml with theme and reusable custom types',
     defaultFile: 'rtldraw.config.yaml',

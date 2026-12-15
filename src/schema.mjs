@@ -2,7 +2,7 @@
 import { REGISTRY, SHAPES } from './registry.mjs';
 import { THEMES } from './themes.mjs';
 import { DEFAULT_THEME } from './measure.mjs';
-import { DATAPATH_KEYS, FSM_KEYS, GROUP_SHAPES, LAYOUT, MAX_LAYER, MODES, MODULE_KEYS, SIDES, STATE_SHAPES } from './grammar.mjs';
+import { DATAPATH_KEYS, FSM_KEYS, TIMING_KEYS, TIME_UNITS, GROUP_SHAPES, LAYOUT, MAX_LAYER, MODES, MODULE_KEYS, SIDES, STATE_SHAPES } from './grammar.mjs';
 
 const width = { type: 'integer', minimum: 1 };
 const optSchema = (kind) => ({
@@ -95,7 +95,7 @@ export function schema() {
       title: { type: ['string', 'number'] },
       caption: { type: ['string', 'number'], description: 'label or text rendered underneath the diagram' },
       notes: { type: 'string', description: 'free text kept in the model (not drawn)' },
-      mode: { enum: MODES, description: 'diagram mode (auto-detected as fsm when states/transitions are present)' },
+      mode: { enum: MODES, description: 'diagram mode (auto-detected as fsm when states/transitions are present, or timing when time/signals/markers are present)' },
       inputs: { type: 'object', additionalProperties: ioEntry, description: 'name: bit width or {width, label?, side?}' },
       outputs: { type: 'object', additionalProperties: ioEntry, description: 'name: bit width or {width, label?, side?}' },
       blocks: {
@@ -189,15 +189,111 @@ export function schema() {
           properties: { extends: { type: 'string', description: 'a built-in or user type (default box)' }, ...common, ...allOpts },
         },
       },
+      time: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          unit: { enum: TIME_UNITS },
+          start: { type: ['number', 'string'] },
+          duration: { type: ['number', 'string'] },
+          grid: { type: ['string', 'number', 'boolean'] },
+          bands: { type: 'boolean' },
+          lines: { type: 'boolean' },
+          ticks: { type: 'boolean' },
+          width: { type: 'number', minimum: 100, maximum: 4000 },
+        },
+      },
+      signals: {
+        type: 'object',
+        additionalProperties: {
+          anyOf: [
+            { type: 'null' },
+            {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                label: { type: 'string' },
+                sub: { type: ['string', 'number', 'boolean'] },
+                freq: { type: 'string' },
+                period: { type: ['number', 'string'] },
+                phase: { type: ['number', 'string'] },
+                duty: { type: 'number', exclusiveMinimum: 0, exclusiveMaximum: 1 },
+                invert: { type: 'boolean' },
+                init: { type: ['string', 'number', 'boolean', 'object'] },
+                clock: { type: 'string' },
+                edge: { enum: ['rise', 'fall'] },
+                start: { type: ['number', 'string'] },
+                bits: { type: 'string' },
+                seq: { type: 'array' },
+                end: { type: ['string', 'number', 'boolean', 'object'] },
+                at: { oneOf: [{ type: 'array' }, { type: 'object' }] },
+                fill: { type: 'string' },
+                stroke: { type: 'string' },
+              },
+            },
+          ],
+        },
+      },
+      markers: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['at'],
+          properties: {
+            at: { type: ['number', 'string'] },
+            label: { type: ['string', 'number'] },
+            pos: { enum: ['top', 'bottom'] },
+            from: { type: 'string' },
+            to: { type: 'string' },
+            color: { type: 'string' },
+            dash: dashSchema,
+          },
+        },
+      },
+      spans: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['from', 'to'],
+          properties: {
+            from: { type: ['number', 'string'] },
+            to: { type: ['number', 'string'] },
+            label: { type: ['string', 'number'] },
+            pos: { type: 'string' },
+            color: { type: 'string' },
+          },
+        },
+      },
+      arrows: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['from', 'to'],
+          properties: {
+            from: { type: 'string' },
+            to: { type: 'string' },
+            label: { type: ['string', 'number'] },
+            color: { type: 'string' },
+            dash: dashSchema,
+          },
+        },
+      },
     },
     allOf: [
       {
         if: { anyOf: [{ properties: { mode: { const: 'fsm' } }, required: ['mode'] }, { required: ['states'] }, { required: ['transitions'] }] },
-        then: { not: { anyOf: DATAPATH_KEYS.map((k) => ({ required: [k] })) } },
+        then: { not: { anyOf: [...DATAPATH_KEYS, ...TIMING_KEYS].map((k) => ({ required: [k] })) } },
       },
       {
         if: { anyOf: [{ properties: { mode: { const: 'datapath' } }, required: ['mode'] }, ...DATAPATH_KEYS.map((k) => ({ required: [k] }))] },
-        then: { not: { anyOf: FSM_KEYS.map((k) => ({ required: [k] })) } },
+        then: { not: { anyOf: [...FSM_KEYS, ...TIMING_KEYS].map((k) => ({ required: [k] })) } },
+      },
+      {
+        if: { anyOf: [{ properties: { mode: { const: 'timing' } }, required: ['mode'] }, ...TIMING_KEYS.map((k) => ({ required: [k] }))] },
+        then: { not: { anyOf: [...DATAPATH_KEYS, ...FSM_KEYS].map((k) => ({ required: [k] })) } },
       },
     ],
   };

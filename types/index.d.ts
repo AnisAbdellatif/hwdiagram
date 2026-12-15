@@ -1,5 +1,5 @@
 export type Side = 'W' | 'E' | 'N' | 'S';
-export type Mode = 'datapath' | 'fsm';
+export type Mode = 'datapath' | 'fsm' | 'timing';
 export type Layer = 'first' | 'last' | number;
 export type StateShape = 'ellipse' | 'circle' | 'rounded' | 'rect';
 export type GroupShape = 'rect' | 'ellipse' | 'circle';
@@ -63,6 +63,11 @@ export interface SpecObject {
   nets?: (string | Record<string, unknown>)[];
   states?: Record<string, unknown>;
   transitions?: (string | Record<string, unknown>)[];
+  time?: Record<string, unknown>;
+  signals?: Record<string, unknown>;
+  markers?: Record<string, unknown>[];
+  spans?: Record<string, unknown>[];
+  arrows?: Record<string, unknown>[];
   layout?: LayoutConfig;
   groups?: Record<string, unknown>;
   clock?: string;

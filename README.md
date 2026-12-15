@@ -1,6 +1,6 @@
 # rtldraw
 
-Textbook-style hardware block diagrams and state machines from a short YAML spec: ports on fixed block sides, orthogonal auto-routed wires ([ELK](https://github.com/kieler/elkjs)) for datapaths, curved arcs ([Graphviz `dot`](https://graphviz.org/)) by default for FSMs, buses as one thick wire with a width label. Outputs SVG (PNG/PDF via `rsvg-convert`). Written to be driven by LLM agents.
+Textbook-style hardware block diagrams, state machines, and multi-rate timing diagrams from a short YAML spec: ports on fixed block sides, orthogonal auto-routed wires ([ELK](https://github.com/kieler/elkjs)) for datapaths, curved arcs ([Graphviz `dot`](https://graphviz.org/)) by default for FSMs, physical-time waveforms for mixed-clock timing diagrams, buses as one thick wire with a width label. Outputs SVG (PNG/PDF via `rsvg-convert`). Written to be driven by LLM agents.
 
 ```
 npm install
@@ -141,9 +141,26 @@ transitions:
 
 See [examples/fsm.yaml](examples/fsm.yaml).
 
+### Timing mode
+
+Specs with `signals:` / `time:` / `markers:` / `spans:` / `arrows:` (or explicit `mode: timing`) render physical-time multi-rate waveform diagrams without requiring a shared character grid:
+
+```yaml
+time: {unit: ns, duration: 2200ns, grid: 100ns, bands: true}
+signals:
+  i2s_sclk: {freq: 12MHz, phase: -0.25}
+  i2s_adc_sdat: {init: x, clock: i2s_sclk, edge: fall, start: "i2s_sclk.fall[1]", bits: "1100011001100110", end: x}
+  clock: {freq: 50MHz}
+  ain_right_sync: {init: 0, clock: clock, at: ["i2s_sclk.fall[18] + 0.2 * clock: pulse"]}
+markers:
+  - {at: "i2s_sclk.rise[1]", label: MSB, pos: top, to: i2s_adc_sdat}
+```
+
+Supports mixed clock frequencies (`freq`/`period`, `phase`, `duty`, `invert`), edge-relative expressions (`clk.rise[k]`, `sig.change[-1]`, `+ N * clk`, `+ 20ns`), digital states (`0`, `1`, `x`, `z`, `pulse`, `=BUS` or `{bus, fill}`), domain-stepped `bits:`/`seq:`, alternating `bands`, vertical `lines`, `ticks`, vertical `markers`, horizontal `spans`, and causal `arrows`. See [examples/i2s_ain_timing.yaml](examples/i2s_ain_timing.yaml).
+
 ### SVG output and hooks
 
-Every SVG has `role="img"`, `aria-labelledby`, and a `<title>` (the spec `title`, else `"rtldraw diagram"` for datapaths or `"rtldraw state machine"` for FSMs). IDs carry a deterministic content-hash prefix by default (`r<digest>-`, customizable via `idPrefix`, `""` for unprefixed) so multiple diagrams can be inlined in one HTML page without collisions. Named elements carry semantic hooks (`<prefix>block-<name>`, `io-<name>`, `group-<name>`, `state-<name>`, `net-e<i>`, `transition-<index>`), classes (`rtldraw-block`, `rtldraw-io`, `rtldraw-group`, `rtldraw-state`, `rtldraw-net`, `rtldraw-transition`, `rtldraw-hop`), `data-name`, `data-type` (on blocks), and `<title>` tooltips. Arrowhead markers in `<defs>` are emitted only when used.
+Every SVG has `role="img"`, `aria-labelledby`, and a `<title>` (the spec `title`, else `"rtldraw diagram"` for datapaths, `"rtldraw state machine"` for FSMs, or `"rtldraw timing diagram"` for timing). IDs carry a deterministic content-hash prefix by default (`r<digest>-`, customizable via `idPrefix`, `""` for unprefixed) so multiple diagrams can be inlined in one HTML page without collisions. Named elements carry semantic hooks (`<prefix>block-<name>`, `io-<name>`, `group-<name>`, `state-<name>`, `signal-<name>`, `net-e<i>`, `transition-<index>`), classes (`rtldraw-block`, `rtldraw-io`, `rtldraw-group`, `rtldraw-state`, `rtldraw-signal`, `rtldraw-marker`, `rtldraw-span`, `rtldraw-arrow`, `rtldraw-net`, `rtldraw-transition`, `rtldraw-hop`), `data-name`, `data-type` (on blocks), and `<title>` tooltips. Arrowhead markers in `<defs>` are emitted only when used.
 
 ## CLI
 
@@ -161,7 +178,7 @@ rtldraw mcp
 
 - Flags are validated per command (disallowed flags exit 2). File writes are atomic (temp file + rename; `init` uses exclusive creation without `--force`).
 - `render` and `validate` accept multiple input files (`-o` and `-` require a single input); batch JSON outputs `{ok, results: [{file, ...}]}`.
-- `init` scaffolds a starter spec (`datapath`, `pipeline`, `fsm`, `system`, `config`; `--list` to view, `-` for stdout, `-o` or positional path for file).
+- `init` scaffolds a starter spec (`datapath`, `pipeline`, `fsm`, `timing`, `system`, `config`; `--list` to view, `-` for stdout, `-o` or positional path for file).
 - `fmt` canonicalises formatting while preserving comments (without `--fix` it makes no semantic changes). `--fix` (on `fmt` or `validate`) applies unambiguous auto-repairs: type/option aliases, list-form inputs, object nets, `=>` arrows, case-only endpoint typos, reversed slices, single-port wrapping, side normalization, YAML net quoting, duplicate ports, and 1-edit key typos (including inside `modules:`). `validate - --fix` returns the fixed `text` in JSON; `validate <file> --fix` writes applied fixes even when other errors remain (and leaves the file untouched when no fixes apply).
 - `render --debug` overlays node/group/label bounding boxes, port pins, ELK bend points, and `dot` Bezier control polygons/label anchors on the SVG.
 - `render - --json` (or `-o - --json`) emits a JSON envelope `{ok, errors, warnings, svg, metrics}`; plain stdout render sends warnings to stderr.
@@ -222,5 +239,3 @@ Run `rtldraw mcp` to start the zero-dependency stdio JSON-RPC 2.0 MCP server exp
 ## Agent loop
 
 `describe` -> draft the spec (or `init`) -> `validate --fix --strict` -> `inspect` (check crossings/backward edges/label collisions/unconnected) -> `render --debug --png` if layout is tight -> final `render --json --png`. See [prompts/agent-prompt.md](prompts/agent-prompt.md) for a copy-pasteable LLM system prompt with few-shot examples and troubleshooting, and [ARCHITECTURE.md](ARCHITECTURE.md) for the module map and cross-module invariants.
-
-Not yet: timing diagrams (use WaveDrom).
