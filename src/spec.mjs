@@ -461,7 +461,9 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
     }
     checkFields(b0, base, bp, `block '${name}'`, ut?.module ? ['expand'] : []);
     if (ut?.module && b0.expand !== undefined && typeof b0.expand !== 'boolean') err('bad-option', `block '${name}': expand must be true or false`, [...bp, 'expand']);
-    const ent = REGISTRY[base], b = { ...ut?.def, ...b0, type: base, ...(ut && { utype: b0.type }) };
+    // module-local types are inlined by expansion; _utypes keeps their authored name for inspect
+    const utype = root._utypes && Object.hasOwn(root._utypes, name) ? root._utypes[name] : ut ? b0.type : undefined;
+    const ent = REGISTRY[base], b = { ...ut?.def, ...b0, type: base, ...(utype && { utype }) };
     const n = Number.isInteger(b.n) && b.n >= 1 && b.n <= 16 ? b.n : undefined;
     // a rejected n or parts never sizes port lists, and the made-up ports stay out of width inference and port warnings
     if ((b.n !== undefined && n === undefined) || (b.parts !== undefined && !okParts(b.parts))) badShape.add(name);
