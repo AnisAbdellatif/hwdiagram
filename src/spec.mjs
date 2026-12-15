@@ -4,7 +4,7 @@ import { DEFAULT_THEME } from './measure.mjs';
 import { REGISTRY, TYPES, SHAPES } from './registry.mjs';
 import { THEMES } from './themes.mjs';
 import { expandModules } from './modules.mjs';
-import { COMMON_KEYS, TOP_KEYS, MODES, STATE_SHAPES, STATE_KEYS, DATAPATH_KEYS, LAYOUT, LAYOUT_KEYS, GROUP_KEYS, NET_STYLES, SIDES, SIDE_ALIAS, sideOf, XML_BAD, isObj, okWidth, badName, BAD_NAME_HINT, closest, fmtPath as fmt } from './grammar.mjs';
+import { COMMON_KEYS, TOP_KEYS, MODES, STATE_SHAPES, STATE_KEYS, DATAPATH_KEYS, LAYOUT, LAYOUT_KEYS, GROUP_KEYS, IO_KEYS, PORT_LIST_KEYS, MAX_LAYER, okLayer, NET_STYLES, SIDES, SIDE_ALIAS, sideOf, XML_BAD, isObj, okWidth, badName, BAD_NAME_HINT, closest, fmtPath as fmt } from './grammar.mjs';
 
 export { TYPES };
 export { MODES, STATE_SHAPES, LAYOUT } from './grammar.mjs';
@@ -20,6 +20,7 @@ const MAX_SIZE = 4000;
 const MAX_VALID = 40;   // longer `valid` name lists are left out of diagnostics (the suggestion stays)
 const BUS = { split: 'a', concat: 'y' };   // the whole-bus port of split/concat
 const noop = () => {};
+const LAYER_MSG = `layer must be first, last or a stage index 0..${MAX_LAYER}`;
 
 
 const diag = (code, message, line = null, col = null) => ({ code, severity: 'error', message, path: '', line, col });
@@ -96,6 +97,8 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
   }
 
   if (root.title != null && typeof root.title !== 'string' && !Number.isFinite(root.title)) err('bad-option', 'title must be a string', ['title']);
+  if (root.notes != null && typeof root.notes !== 'string') err('bad-option', 'notes must be a string', ['notes']);
+  const notes = typeof root.notes === 'string' ? { notes: root.notes } : {};
   const title = typeof root.title === 'string' ? nl(root.title) : Number.isFinite(root.title) ? String(root.title) : null;
 
   const asTheme = (v) => (typeof v === 'string' ? { preset: v } : isObj(v) ? v : {});
@@ -171,6 +174,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
       if (g.label !== undefined && typeof g.label !== 'string') err('bad-option', `group '${gn}': label must be a string`, [...gp, 'label']);
       for (const k of ['fill', 'stroke']) if (g[k] !== undefined && !okColour(g[k])) err('bad-option', `group '${gn}': ${k} must be ${COLOUR}`, [...gp, k]);
       if (g.dash !== undefined && !okDash(g.dash)) err('bad-option', `group '${gn}': dash must be a positive number or a list like '4 2'`, [...gp, 'dash']);
+      if (g.layer !== undefined && !okLayer(g.layer)) err('bad-layout', `group '${gn}': ${LAYER_MSG}`, [...gp, 'layer'], { valid: LAYOUT.layer, suggestion: closest(g.layer, LAYOUT.layer) });
       const members = [];
       for (const k of ['members', 'groups']) {
         if (g[k] === undefined) continue;
@@ -184,7 +188,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
           parent.set(m, gn); members.push(m);
         });
       }
-      groups[gn] = { name: gn, label: typeof g.label === 'string' ? nl(g.label) : gn, members, ...Object.fromEntries(['fill', 'stroke', 'dash'].filter((k) => g[k] !== undefined).map((k) => [k, g[k]])) };
+      groups[gn] = { name: gn, label: typeof g.label === 'string' ? nl(g.label) : gn, members, ...Object.fromEntries(['fill', 'stroke', 'dash'].filter((k) => g[k] !== undefined).map((k) => [k, g[k]])), ...(okLayer(g.layer) && { layer: g.layer }) };
     }
     for (const gn of Object.keys(groups)) {   // nesting cycles: a -> b -> a
       const seen = [gn];
@@ -215,7 +219,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
         else if (k === 'shape') { if (!STATE_SHAPES.includes(v)) err('bad-option', `state '${name}': shape must be one of ${STATE_SHAPES.join(', ')}, got ${JSON.stringify(v)}`, kp, { valid: STATE_SHAPES, suggestion: closest(v, STATE_SHAPES) }); }
         else if (k === 'fill' || k === 'stroke') { if (!okColour(v)) err('bad-option', `state '${name}': ${k} must be ${COLOUR}`, kp); }
         else if (k === 'dash') { if (!okDash(v)) err('bad-option', `state '${name}': dash must be a positive number or a list like '4 2'`, kp); }
-        else if (k === 'layer') { if (!LAYOUT.layer.includes(v)) err('bad-layout', `state '${name}': layer must be first or last`, kp, { valid: LAYOUT.layer, suggestion: closest(v, LAYOUT.layer) }); }
+        else if (k === 'layer') { if (!okLayer(v)) err('bad-layout', `state '${name}': ${LAYER_MSG}`, kp, { valid: LAYOUT.layer, suggestion: closest(v, LAYOUT.layer) }); }
       }
       states[name] = {
         name,
@@ -227,7 +231,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
         ...(okColour(s0.fill) && { fill: s0.fill }),
         ...(okColour(s0.stroke) && { stroke: s0.stroke }),
         ...(s0.dash !== undefined && okDash(s0.dash) && { dash: s0.dash }),
-        ...(LAYOUT.layer.includes(s0.layer) && { layer: s0.layer }),
+        ...(okLayer(s0.layer) && { layer: s0.layer }),
       };
     }
     const transitions = [], connected = new Set(), stateNames = Object.keys(states);
@@ -255,7 +259,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
     if (!stateNames.length && !Object.keys(sdefs).length) err('empty-spec', 'the spec declares no states', []);
     if (stateNames.length > 1) for (const sn of stateNames) if (!connected.has(sn)) warn('unconnected-state', `state '${sn}' has no transitions`, ['states', sn]);
     return {
-      model: { mode: 'fsm', title, states, transitions, ios: {}, blocks: {}, nets: [], theme, layout: layoutOut, groups, parent: Object.fromEntries(parent) },
+      model: { mode: 'fsm', title, ...notes, states, transitions, ios: {}, blocks: {}, nets: [], theme, layout: layoutOut, groups, parent: Object.fromEntries(parent) },
       errors: diags.filter((d) => d.severity === 'error'),
       warnings: diags.filter((d) => d.severity === 'warning'),
     };
@@ -290,7 +294,9 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
       else if (kind === 'shape') { if (!Object.hasOwn(SHAPES, v)) err('unknown-shape', `${who}: unknown shape ${JSON.stringify(v)}`, kp, { valid: Object.keys(SHAPES), suggestion: closest(v, Object.keys(SHAPES)) }); }
       else if (k === 'label') { if (typeof v !== 'string') err('bad-option', `${who}: label must be a string`, kp); }
       else if (k === 'fill' || k === 'stroke') { if (!okColour(v)) err('bad-option', `${who}: ${k} must be ${COLOUR}`, kp); }
-      else if (k === 'layer') { if (!LAYOUT.layer.includes(v)) err('bad-layout', `${who}: layer must be first or last`, kp, { valid: LAYOUT.layer, suggestion: closest(v, LAYOUT.layer) }); }
+      else if (PORT_LIST_KEYS.includes(k)) { if (!(Array.isArray(v) && v.every((x) => typeof x === 'string'))) err('bad-option', `${who}: ${k} must be a list of port names like [rst_n]`, kp); }
+      else if (k === 'notes') { if (typeof v !== 'string') err('bad-option', `${who}: notes must be a string`, kp); }
+      else if (k === 'layer') { if (!okLayer(v)) err('bad-layout', `${who}: ${LAYER_MSG}`, kp, { valid: LAYOUT.layer, suggestion: closest(v, LAYOUT.layer) }); }
       else if (k === 'dash') { if (!okDash(v)) err('bad-option', `${who}: dash must be a positive number or a list like '4 2'`, kp); }
       else if (k === 'size') { if (!(Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === 'number' && Number.isFinite(x) && x > 0 && x <= MAX_SIZE))) err('bad-option', `${who}: size must be [width, height] with numbers above 0 up to ${MAX_SIZE}`, kp); }
     }
@@ -356,14 +362,15 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
   const ios = Object.create(null);   // name -> { dir: 'in'|'out', width }
   for (const [sec, dir, defs] of [['inputs', 'in', inputs], ['outputs', 'out', outputs]]) {
     for (const [k, v] of Object.entries(defs)) {
-      // name: width, or name: {width, label}
-      const w = isObj(v) ? v.width : v, label = isObj(v) ? v.label : undefined;
+      // name: width, or name: {width, label, side}
+      const w = isObj(v) ? v.width : v, label = isObj(v) ? v.label : undefined, side0 = isObj(v) ? v.side : undefined, side = sideOf(side0);
       if (badName(k)) err('bad-name', `'${k}' is not a valid name (${BAD_NAME_HINT})`, [sec, k]);
       if (!okWidth(w)) err('bad-width', `${sec}.${k}: width must be a positive integer, got ${JSON.stringify(w)}`, [sec, k]);
       if (label !== undefined && typeof label !== 'string') err('bad-option', `${sec}.${k}: label must be a string`, [sec, k, 'label']);
-      if (isObj(v)) for (const x of Object.keys(v)) if (x !== 'width' && x !== 'label') warn('unknown-key', `${sec}.${k}: unknown key '${x}'`, [sec, k, x], { valid: ['width', 'label'], suggestion: closest(x, ['width', 'label']) });
+      if (side0 !== undefined && !side) err('bad-option', `${sec}.${k}: side must be W, E, N or S, got ${JSON.stringify(side0)}`, [sec, k, 'side'], { valid: SIDES, suggestion: sideOf(closest(side0, Object.keys(SIDE_ALIAS))) });
+      if (isObj(v)) for (const x of Object.keys(v)) if (!IO_KEYS.includes(x)) warn('unknown-key', `${sec}.${k}: unknown key '${x}'`, [sec, k, x], { valid: IO_KEYS, suggestion: closest(x, IO_KEYS) });
       if (ios[k]) err('duplicate', `'${k}' is declared as both input and output`, [sec, k]);
-      ios[k] = { dir, width: okWidth(w) ? w : 1, ...(typeof label === 'string' && { label: nl(label) }) };
+      ios[k] = { dir, width: okWidth(w) ? w : 1, ...(typeof label === 'string' && { label: nl(label) }), ...(side && { side }) };
     }
   }
   // clock: implicit (no clk ports) | <name> (a 1-bit input auto-wired to every clocked block's clk port)
@@ -397,6 +404,15 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
     if (dm) dirs.set(name, new Map(Object.entries(dm)));
     // only ports the block itself spells out are reported here; type ports were checked on the type, the rest are built in
     const { ports, seen, widths } = parsePorts(raw, [...bp, 'ports'], `block '${name}'`, b0.ports !== undefined ? err : noop);
+    if (!okLayer(b.layer)) delete b.layer;
+    if (typeof b.notes !== 'string') delete b.notes;
+    const plist0 = [...seen];
+    for (const k of PORT_LIST_KEYS) {   // lists of this block's port names; registry clocks (e.g. dcfifo wclk/rclk) count as clocks
+      const user = Array.isArray(b[k]) ? b[k].filter((x) => typeof x === 'string') : [];
+      user.forEach((p, j) => { if (!seen.has(p)) err('unknown-port', `block '${name}': ${k} names no port '${p}'${Object.hasOwn(b0, k) ? '' : ` (from type '${b0.type}')`}`, Object.hasOwn(b0, k) ? [...bp, k, j] : [...bp, 'type'], hint(p, plist0)); });
+      const list = [...new Set([...(k === 'clocks' ? ent.clocks ?? [] : []), ...user])].filter((p) => seen.has(p));
+      if (list.length) b[k] = list; else delete b[k];
+    }
     const fixed = Object.entries(ent.widths?.(args) ?? {}).filter(([p]) => seen.has(p));
     blocks[name] = { ...b, name, ports, widths: { ...Object.fromEntries(fixed), ...widths }, portDirs: dm, label: typeof b.label === 'string' ? nl(b.label) : ent.label?.(name) ?? base };
   }
@@ -462,6 +478,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
       return false;
     }
     if (!pset.get(bn).has(pn)) { if (report) err('unknown-port', `${n.who}: block '${bn}' has no port '${pn}'`, n.path, hint(pn, plist.get(bn))); return false; }
+    if (report && blocks[bn].nc?.includes(pn)) err('nc-connected', `${n.who}: '${ref}' is listed in nc (intentionally unconnected) but a net uses it`, n.path);
     const d = dirs.get(bn)?.get(pn);
     if (d && d !== (role === 'from' ? 'out' : 'in')) { e('direction', `${n.who}: '${ref}' is an ${d}put port and cannot be a ${role === 'from' ? 'source' : 'target'}`, n.path); return false; }
     used.add(ref);
@@ -519,7 +536,8 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
     }
   }
   const pn = (r) => r.split('.').at(-1);
-  const role = (n) => (pn(n.from) === 'clk' || pn(n.to) === 'clk' || n.from === clockName ? 'clock' : pn(n.from) === 'rst' || pn(n.to) === 'rst' ? 'reset' : null);
+  const isClk = (r) => { const i = r.indexOf('.'); return i > 0 && !!blocks[r.slice(0, i)]?.clocks?.includes(r.slice(i + 1)); };
+  const role = (n) => (pn(n.from) === 'clk' || pn(n.to) === 'clk' || n.from === clockName || isClk(n.from) || isClk(n.to) ? 'clock' : pn(n.from) === 'rst' || pn(n.to) === 'rst' ? 'reset' : null);
   nets.forEach((n, i) => {
     const r = n.ok && role(n);
     nets[i] = { from: n.from, to: n.to, width: n.width, label: n.label, index: n.index, ...(n.fs && { fromSlice: n.fs.text }), ...(n.ts && { toSlice: n.ts.text }), ...(r && { role: r }), ...(n.line.style && { style: n.line.style }) };
@@ -527,7 +545,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
   for (const b of Object.values(blocks)) b.widths = Object.fromEntries(Object.values(b.ports).flat().filter((p) => pw.has(`${b.name}.${p}`)).map((p) => [p, pw.get(`${b.name}.${p}`)]));
   for (const [name, io] of Object.entries(ios)) if (!used.has(name)) warn('unused-io', `${io.dir}put '${name}' is not connected to any net`, [io.dir === 'in' ? 'inputs' : 'outputs', name]);
   for (const b of Object.values(blocks)) for (const [side, list] of Object.entries(b.ports)) for (const p of list) {
-    if (!used.has(`${b.name}.${p}`)) warn('unconnected-port', `block '${b.name}': port '${p}' is not connected to any net`, ['blocks', b.name, 'ports', side]);
+    if (!used.has(`${b.name}.${p}`) && !b.nc?.includes(p)) warn('unconnected-port', `block '${b.name}': port '${p}' is not connected to any net`, ['blocks', b.name, 'ports', side]);
   }
   const layoutOut = parseLayout(Object.keys(ios).length + Object.keys(blocks).length);
   const { groups, parent } = parseGroups([...Object.keys(blocks), ...Object.keys(ios)], bdefs, 'block or input/output', 'block, input/output or group');
@@ -535,7 +553,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
   if (!Object.keys(ios).length && !Object.keys(blocks).length && !Object.keys(bdefs).length) err('empty-spec', 'the spec declares no inputs, outputs or blocks', []);
 
   return {
-    model: { mode: 'datapath', title, ios, blocks, nets, theme, layout: layoutOut, groups, parent: Object.fromEntries(parent) },
+    model: { mode: 'datapath', title, ...notes, ios, blocks, nets, theme, layout: layoutOut, groups, parent: Object.fromEntries(parent) },
     errors: diags.filter((d) => d.severity === 'error'),
     warnings: diags.filter((d) => d.severity === 'warning'),
   };
