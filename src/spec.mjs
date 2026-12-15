@@ -4,10 +4,10 @@ import { DEFAULT_THEME } from './measure.mjs';
 import { REGISTRY, TYPES, SHAPES } from './registry.mjs';
 import { THEMES } from './themes.mjs';
 import { expandModules, expandedOwner, EXPANSION } from './modules.mjs';
-import { COMMON_KEYS, TOP_KEYS, MODES, STATE_SHAPES, STATE_KEYS, DATAPATH_KEYS, LAYOUT, LAYOUT_KEYS, GROUP_KEYS, IO_KEYS, PORT_LIST_KEYS, MAX_LAYER, okLayer, NET_STYLES, SIDES, SIDE_ALIAS, sideOf, XML_BAD, isObj, okWidth, badName, BAD_NAME_HINT, closest, fmtPath as fmt } from './grammar.mjs';
+import { COMMON_KEYS, TOP_KEYS, MODES, STATE_SHAPES, GROUP_SHAPES, STATE_KEYS, DATAPATH_KEYS, LAYOUT, LAYOUT_KEYS, GROUP_KEYS, IO_KEYS, PORT_LIST_KEYS, MAX_LAYER, okLayer, NET_STYLES, SIDES, SIDE_ALIAS, sideOf, XML_BAD, isObj, okWidth, badName, BAD_NAME_HINT, closest, fmtPath as fmt } from './grammar.mjs';
 
 export { TYPES };
-export { MODES, STATE_SHAPES, LAYOUT } from './grammar.mjs';
+export { MODES, STATE_SHAPES, GROUP_SHAPES, LAYOUT } from './grammar.mjs';
 // Measured: compact (NETWORK_SIMPLEX) placement goes past ~1-2 s above ~60 nodes and up to 15 s at 120.
 export const COMPACT_MAX_NODES = 60;
 const nl = (s) => s.replace(/\\n/g, '\n');   // a literal backslash-n in a label is a line break too
@@ -191,7 +191,11 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
         }
       }
     }
-    if (mode === 'fsm' && (lay.engine ?? 'dot') === 'dot') for (const k of ['placement', 'elk']) if (lay[k] !== undefined) warn('ignored-option', `layout.${k} only applies to the elk engine; this state machine is laid out by dot (set layout.engine: elk to use it)`, ['layout', k]);
+    const fsmEng = lay.engine ?? 'auto';
+    if (mode === 'fsm' && fsmEng !== 'elk') {
+      for (const k of ['placement', 'elk']) if (lay[k] !== undefined) warn('ignored-option', `layout.${k} only applies to the elk engine; this state machine uses ${fsmEng} (set layout.engine: elk to use it)`, ['layout', k]);
+      if (fsmEng === 'circular' && lay.direction !== undefined) warn('ignored-option', 'layout.direction does not apply to the circular engine', ['layout', 'direction']);
+    }
     if (out.placement === 'compact' && nodeCount > COMPACT_MAX_NODES) {
       warn('slow-layout', `layout.placement 'compact' is slow above ${COMPACT_MAX_NODES} nodes (this diagram has ${nodeCount}); using 'straight'`, ['layout', 'placement'], { suggestion: 'straight' });
       out.placement = 'straight';
@@ -208,6 +212,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
       if (!isObj(g)) { err('bad-structure', `group '${gn}' must be a mapping like {label: Control, members: [a, b]}`, gp); continue; }
       for (const k of Object.keys(g)) if (!GROUP_KEYS.includes(k)) warn('unknown-key', `group '${gn}': unknown key '${k}'`, [...gp, k], { valid: GROUP_KEYS, suggestion: closest(k, GROUP_KEYS) });
       if (g.label !== undefined && typeof g.label !== 'string') err('bad-option', `group '${gn}': label must be a string`, [...gp, 'label']);
+      if (g.shape !== undefined && !GROUP_SHAPES.includes(g.shape)) err('bad-option', `group '${gn}': shape must be one of ${GROUP_SHAPES.join(', ')}, got ${JSON.stringify(g.shape)}`, [...gp, 'shape'], { valid: GROUP_SHAPES, suggestion: closest(g.shape, GROUP_SHAPES) });
       for (const k of ['fill', 'stroke']) if (g[k] !== undefined && !okColour(g[k])) err('bad-option', `group '${gn}': ${k} must be ${COLOUR}`, [...gp, k]);
       if (g.dash !== undefined && !okDash(g.dash)) err('bad-option', `group '${gn}': dash must be a positive number or a list like '4 2'`, [...gp, 'dash']);
       if (g.layer !== undefined && !okLayer(g.layer)) err('bad-layout', `group '${gn}': ${LAYER_MSG}`, [...gp, 'layer'], { valid: LAYOUT.layer, suggestion: closest(g.layer, LAYOUT.layer) });
@@ -224,7 +229,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
           parent.set(m, gn); members.push(m);
         });
       }
-      groups[gn] = { name: gn, label: typeof g.label === 'string' ? nl(g.label) : gn, members, ...Object.fromEntries(['fill', 'stroke', 'dash'].filter((k) => g[k] !== undefined).map((k) => [k, g[k]])), ...(okLayer(g.layer) && { layer: g.layer }) };
+      groups[gn] = { name: gn, label: typeof g.label === 'string' ? nl(g.label) : gn, members, ...(GROUP_SHAPES.includes(g.shape) && { shape: g.shape }), ...Object.fromEntries(['fill', 'stroke', 'dash'].filter((k) => g[k] !== undefined).map((k) => [k, g[k]])), ...(okLayer(g.layer) && { layer: g.layer }) };
     }
     for (const gn of Object.keys(groups)) {   // nesting cycles: a -> b -> a
       const seen = [gn];

@@ -150,3 +150,68 @@ test('dot: a free state between a later and an earlier stage does not flip the s
   assert.ok(x.c < x.a && x.a < x.b, JSON.stringify(x));
   assert.deepEqual(g.warnings, []);
 });
+
+test('circular & auto FSM engine: topology detection, auto selection, explicit circular, radial initial arrow', async () => {
+  const { parse } = await import('../src/spec.mjs');
+  const { isCyclicFsm } = await import('../src/dot.mjs');
+
+  const ring = {
+    states: { IDLE: { initial: true, shape: 'circle' }, FETCH: { shape: 'circle' }, EXEC: { shape: 'circle' }, WB: { shape: 'circle' } },
+    transitions: ['IDLE -> FETCH : req', 'FETCH -> EXEC : ok', 'EXEC -> EXEC : stall', 'EXEC -> WB : done', 'WB -> IDLE : ack', 'EXEC -> IDLE : err {dashed}'],
+  };
+  const pipe = {
+    states: { S0: { initial: true }, S1: null, S2: null, S3: null },
+    transitions: ['S0 -> S1 : a', 'S1 -> S2 : b', 'S2 -> S3 : c'],
+  };
+
+  assert.equal(isCyclicFsm(parse(ring).model).isCyclic, true);
+  assert.equal(isCyclicFsm(parse(pipe).model).isCyclic, false);
+
+  // auto (default): cyclic ring -> circular, acyclic pipeline -> dot
+  const gRing = await layout(parse(ring).model);
+  assert.equal(gRing.engine, 'circular');
+  assert.equal(gRing.edges.length, 6);
+
+  const gPipe = await layout(parse(pipe).model);
+  assert.equal(gPipe.engine, 'dot');
+
+  // explicit direction or layer forces dot even on a cyclic FSM
+  const gDir = await layout(parse({ ...ring, layout: { direction: 'down' } }).model);
+  assert.equal(gDir.engine, 'dot');
+  const gLayer = await layout(parse({ ...ring, states: { ...ring.states, WB: { shape: 'circle', layer: 'last' } } }).model);
+  assert.equal(gLayer.engine, 'dot');
+
+  // explicit circular works on both acyclic and grouped FSMs, and warns if direction is set
+  const rCirc = await render({ ...pipe, layout: { engine: 'circular', direction: 'right' } });
+  assert.deepEqual(rCirc.errors, []);
+  assert.ok(rCirc.warnings.some((w) => w.code === 'ignored-option' && w.path === 'layout.direction'));
+  assert.ok(rCirc.svg.includes('r="3"'));
+
+  // ring renders cleanly with 0 crossings and 0 label collisions
+  const rRing = await render(ring);
+  assert.deepEqual(rRing.errors, []);
+  assert.equal(rRing.metrics.edgeCrossings, 0);
+  assert.equal(rRing.metrics.labelCollisions, 0);
+});
+
+test('group shapes: circle and ellipse outlines + validation', async () => {
+  const { parse } = await import('../src/spec.mjs');
+  const bad = parse({ states: { A: null, B: null }, transitions: ['A -> B'], groups: { g: { shape: 'circl', members: ['A'] } } });
+  assert.equal(bad.errors[0].code, 'bad-option');
+  assert.equal(bad.errors[0].suggestion, 'circle');
+
+  const spec = {
+    layout: { engine: 'circular' },
+    states: { A: { initial: true, shape: 'circle' }, B1: { shape: 'circle' }, B2: { shape: 'circle' }, C: { shape: 'circle' } },
+    transitions: ['A -> B1', 'B1 -> B2', 'B2 -> B1', 'B2 -> C'],
+    groups: { B: { label: 'State B', shape: 'circle', members: ['B1', 'B2'] } },
+  };
+  const rCircle = await render(spec);
+  assert.deepEqual(rCircle.errors, []);
+  assert.match(rCircle.svg, /class="rtldraw-group"[^>]*>.*?<circle /);
+  assert.ok(rCircle.svg.includes('State B'));
+
+  const rEllipse = await render({ ...spec, groups: { B: { label: 'State B', shape: 'ellipse', members: ['B1', 'B2'] } } });
+  assert.deepEqual(rEllipse.errors, []);
+  assert.match(rEllipse.svg, /class="rtldraw-group"[^>]*>.*?<ellipse /);
+});
