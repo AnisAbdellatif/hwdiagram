@@ -187,11 +187,24 @@ test('circular & auto FSM engine: topology detection, auto selection, explicit c
   assert.ok(rCirc.warnings.some((w) => w.code === 'ignored-option' && w.path === 'layout.direction'));
   assert.ok(rCirc.svg.includes('r="3"'));
 
-  // ring renders cleanly with 0 crossings and 0 label collisions
+  // ring renders cleanly with 0 crossings, 0 label collisions, and 0 label-vs-edge overlaps
   const rRing = await render(ring);
   assert.deepEqual(rRing.errors, []);
   assert.equal(rRing.metrics.edgeCrossings, 0);
   assert.equal(rRing.metrics.labelCollisions, 0);
+  const { segHitsBox } = await import('../src/dot.mjs');
+  const { DEFAULT_THEME, measure, fonts, extraH } = await import('../src/measure.mjs');
+  const f = fonts(DEFAULT_THEME.fontSize);
+  const polys = gRing.edges.map((e) => sampleCurve(e.curve, e.tip));
+  for (const e of gRing.edges) {
+    const str = e.transition.label, lb = e.labels?.[0];
+    if (!str || !lb) continue;
+    const hw = measure(str, f.bus) / 2, hh = (extraH(str, f.bus) + 1.3 * f.bus) / 2;
+    const box = { x0: lb.x - hw, x1: lb.x + hw, y0: lb.y - hh, y1: lb.y + hh };
+    for (const pts of polys) for (let k = 1; k < pts.length; k++) {
+      assert.equal(segHitsBox(pts[k - 1], pts[k], box), false, `label '${str}' overlaps an edge`);
+    }
+  }
 });
 
 test('group shapes: circle and ellipse outlines + validation', async () => {

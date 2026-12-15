@@ -1,7 +1,7 @@
 // FSM layout with Graphviz (dot layered, circo/fdp circular, auto selection): curved transitions, native self-loops, clusters for groups.
 import { Graphviz } from '@hpcc-js/wasm-graphviz';
 import { measure, extraH } from './measure.mjs';
-import { sampleCurve, edgeCrossings, labelCollisions, blockBoxes } from './metrics.mjs';
+import { sampleCurve, edgeCrossings, labelCollisions, blockBoxes, overlap } from './metrics.mjs';
 
 const RANKDIR = { RIGHT: 'LR', DOWN: 'TB', LEFT: 'RL', UP: 'BT' };
 // layout.density -> [nodesep, ranksep] in inches; normal keeps dot's long-standing rtldraw defaults
@@ -92,6 +92,79 @@ function parseGv(out, model, sid, gid, byId, engine, warnings = []) {
   return { id: 'root', mode: 'fsm', engine, children, groups, edges: edgesOut, selfLoops: [], warnings };
 }
 
+/** true if line segment a->b intersects axis-aligned box {x0, y0, x1, y1} */
+export function segHitsBox(a, b, b0) {
+  let t0 = 0, t1 = 1;
+  const dx = b.x - a.x, dy = b.y - a.y;
+  for (const [p, q] of [[-dx, a.x - b0.x0], [dx, b0.x1 - a.x], [-dy, a.y - b0.y0], [dy, b0.y1 - a.y]]) {
+    if (Math.abs(p) < 1e-9) { if (q < 0) return false; }
+    else {
+      const r = q / p;
+      if (p < 0) { if (r > t1) return false; if (r > t0) t0 = r; }
+      else { if (r < t0) return false; if (r < t1) t1 = r; }
+    }
+  }
+  return t0 <= t1;
+}
+
+/** Nudge circular-layout edge labels that overlap an edge stroke, state box, or sibling label off the curve along its normal. */
+function nudgeEdgeLabels(g, f) {
+  const polys = g.edges.map((e) => sampleCurve(e.curve, e.tip));
+  const nodes = blockBoxes(g);
+  const gx = g.children.length ? g.children.reduce((a, c) => a + c.x + c.width / 2, 0) / g.children.length : 0;
+  const gy = g.children.length ? g.children.reduce((a, c) => a + c.y + c.height / 2, 0) / g.children.length : 0;
+  const lbox = (cx, cy, hw, hh, pad = 0) => ({ x0: cx - hw - pad, x1: cx + hw + pad, y0: cy - hh - pad, y1: cy + hh + pad });
+  const placed = [];
+  const penalty = (cx, cy, hw, hh) => {
+    const eb = lbox(cx, cy, hw, hh, 3), nb = lbox(cx, cy, hw, hh, 1);
+    let edges = 0, nHits = 0, lHits = 0;
+    for (const pts of polys) {
+      for (let k = 1; k < pts.length; k++) if (segHitsBox(pts[k - 1], pts[k], eb)) { edges++; break; }
+    }
+    for (const b of nodes) if (overlap(nb, b)) nHits++;
+    for (const b of placed) if (overlap(nb, b)) lHits++;
+    return edges * 10 + nHits * 10 + lHits * 5;
+  };
+  const closestOnPoly = (pts, x, y) => {
+    let bestD = Infinity, px = pts[0].x, py = pts[0].y, tx = 1, ty = 0;
+    for (let k = 1; k < pts.length; k++) {
+      const a = pts[k - 1], b = pts[k], dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
+      if (l2 < 1e-6) continue;
+      const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / l2));
+      const qx = a.x + t * dx, qy = a.y + t * dy, d = Math.hypot(x - qx, y - qy);
+      if (d < bestD) { const len = Math.sqrt(l2); bestD = d; px = qx; py = qy; tx = dx / len; ty = dy / len; }
+    }
+    return { px, py, tx, ty };
+  };
+
+  for (let i = 0; i < g.edges.length; i++) {
+    const e = g.edges[i], str = e.transition.label, lb = e.labels?.[0];
+    if (!str || !lb || !Number.isFinite(lb.x) || !Number.isFinite(lb.y)) continue;
+    const hw = measure(str, f.bus) / 2, hh = (extraH(str, f.bus) + 1.3 * f.bus) / 2;
+    let bestX = lb.x, bestY = lb.y, bestP = penalty(lb.x, lb.y, hw, hh);
+    if (bestP > 0 && polys[i].length >= 2) {
+      const { px, py, tx, ty } = closestOnPoly(polys[i], lb.x, lb.y);
+      const nx = -ty, ny = tx;
+      const outSign = (px - gx) * nx + (py - gy) * ny >= 0 ? 1 : -1;
+      const dMin = Math.abs(nx) * hw + Math.abs(ny) * hh + 5;
+      const cands = [];
+      for (const extra of [0, 6, 12]) {
+        for (const s of [outSign, -outSign]) cands.push([px + s * nx * (dMin + extra), py + s * ny * (dMin + extra)]);
+      }
+      for (const shift of [12, -12]) {
+        for (const s of [outSign, -outSign]) cands.push([px + tx * shift + s * nx * dMin, py + ty * shift + s * ny * dMin]);
+      }
+      for (const [cx, cy] of cands) {
+        const p = penalty(cx, cy, hw, hh);
+        if (p < bestP) { bestP = p; bestX = cx; bestY = cy; if (p === 0) break; }
+      }
+      lb.x = bestX; lb.y = bestY;
+    }
+    placed.push(lbox(bestX, bestY, hw, hh, 1));
+  }
+  return g;
+}
+
 function scoreGraph(g, f) {
   const polylines = g.edges.map((e) => ({
     group: e.transition.from, curved: true, loop: e.transition.from === e.transition.to, points: sampleCurve(e.curve, e.tip),
@@ -152,7 +225,7 @@ export async function layoutDot(model, size, f, dir) {
       ${edges.join('\n')} }`;
     const out = JSON.parse(gv.layout(src, 'json', gvEng));
     if (!routed(out)) throw new Error('rtldraw layout: circular could not route every transition; use layout.engine: dot or elk');
-    return parseGv(out, model, sid, gid, byId, 'circular');
+    return nudgeEdgeLabels(parseGv(out, model, sid, gid, byId, 'circular'), f);
   };
 
   const runDot = () => {
