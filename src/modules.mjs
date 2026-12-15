@@ -4,7 +4,11 @@ import { MODULE_KEYS, isObj, badName, BAD_NAME_HINT } from './grammar.mjs';
 import { REGISTRY } from './registry.mjs';
 
 export { MODULE_KEYS };
-const MAX_DEPTH = 8;
+export const MAX_DEPTH = 8;
+export const MAX_EXPANDED_BLOCKS = 2000;
+export const MAX_EXPANDED_NETS = 8000;
+export const MAX_EXPANDED_GROUPS = 2000;
+
 const NET_RE = /^\s*(\S*?)\s*->\s*((?:[^:[]|\[[^\]]*\])*?)\s*(?::\s*(.*))?$/s;
 const WIDTH_PREFIX_RE = /^[-+]?\d*\.?\d+(?=\s|$)/;
 
@@ -69,6 +73,10 @@ function expandedModuleName(b, mods, bad) {
   return isObj(b) && b.expand === true && typeof b.type === 'string' && Object.hasOwn(mods, b.type) && !bad.has(b.type) ? b.type : null;
 }
 
+function prefixEp(u, ep) {
+  return ep.ref.includes('.') ? { ...ep, ref: `${u}/${ep.ref}` } : ep;
+}
+
 function instancePrefixOf(ref) {
   const dot = ref.indexOf('.');
   return dot > 0 ? ref.slice(0, dot) : null;
@@ -86,14 +94,17 @@ function indexNetForInstances(net, slotIdx, expandedSet, byInst) {
 
 function validateModules(mods, root, defaults, report) {
   const bad = new Set();
-  const types = copyIntoNullProto(defaults.types);
-  if (isObj(root.types)) for (const [k, v] of Object.entries(root.types)) types[k] = v;
+  const rootTypes = copyIntoNullProto(defaults.types);
+  if (isObj(root.types)) for (const [k, v] of Object.entries(root.types)) rootTypes[k] = v;
 
+  // Build lightweight interface summaries once (CI-42) so standalone validation never materializes descendants (C-12)
+  const summaries = Object.create(null);
   for (const [mn, m] of Object.entries(mods)) {
     const mp = ['modules', mn];
     if (badName(mn)) report('bad-name', `'${mn}' is not a valid module name (${BAD_NAME_HINT})`, mp);
-    if (Object.hasOwn(REGISTRY, mn) || Object.hasOwn(types, mn)) bad.add(mn);   // the clash is reported by parse
+    if (Object.hasOwn(REGISTRY, mn) || Object.hasOwn(rootTypes, mn)) bad.add(mn);   // the clash is reported by parse
     if (!isObj(m)) { report('bad-structure', `module '${mn}' must be a mapping with inputs, outputs, blocks, nets`, mp); bad.add(mn); continue; }
+    summaries[mn] = { inputs: m.inputs, outputs: m.outputs };
     for (const k of Object.keys(m)) {
       if (!MODULE_KEYS.includes(k)) {
         report('bad-module', `module '${mn}': '${k}' is not allowed in a module`, [...mp, k], { valid: MODULE_KEYS });
@@ -103,9 +114,15 @@ function validateModules(mods, root, defaults, report) {
   }
 
   // instance references (collapsed or expanded) must form a DAG no deeper than MAX_DEPTH
-  const deps = (mn) => {
-    const blks = isObj(mods[mn]?.blocks) ? mods[mn].blocks : {};
-    return [...new Set(Object.values(blks).map((b) => (isObj(b) ? b.type : null)).filter((t) => typeof t === 'string' && Object.hasOwn(mods, t)))];
+  const directDeps = new Map();
+  const depsOf = (mn) => {
+    let list = directDeps.get(mn);
+    if (!list) {
+      const blks = isObj(mods[mn]?.blocks) ? mods[mn].blocks : {};
+      list = [...new Set(Object.values(blks).map((b) => (isObj(b) ? b.type : null)).filter((t) => typeof t === 'string' && Object.hasOwn(mods, t)))];
+      directDeps.set(mn, list);
+    }
+    return list;
   };
   const depth = new Map();
   const visit = (mn, stack) => {
@@ -116,7 +133,7 @@ function validateModules(mods, root, defaults, report) {
       return Infinity;
     }
     if (!depth.has(mn)) {
-      const d = 1 + Math.max(0, ...deps(mn).map((x) => visit(x, [...stack, mn])));
+      const d = 1 + Math.max(0, ...depsOf(mn).map((x) => visit(x, [...stack, mn])));
       if (d > MAX_DEPTH && d !== Infinity) {
         report('module-depth', `module '${mn}': modules nest ${d} levels deep (max ${MAX_DEPTH})`, ['modules', mn]);
         bad.add(mn);
@@ -127,11 +144,30 @@ function validateModules(mods, root, defaults, report) {
   };
   for (const mn of Object.keys(mods)) if (isObj(mods[mn])) visit(mn, []);
 
-  // validate each module once as a standalone spec, innermost first so broken nested modules stay collapsed
+  // validate each module once against interface summaries only (no recursive flattening of collapsed hierarchies)
   for (const [mn] of [...depth].sort((a, b) => a[1] - b[1])) {
     if (bad.has(mn)) continue;
     const { inputs, outputs, blocks, nets, types: mt } = mods[mn];
-    const r = parse({ inputs, outputs, blocks, nets, types: mt, modules: mods }, { defaults: { types }, _skip: bad });
+    const usedMods = depsOf(mn);
+    // only include all summaries when a block has an unknown type, so typo suggestions still find module names
+    const hasUnknownType = isObj(blocks) && Object.values(blocks).some((b) => {
+      const t = isObj(b) ? b.type : null;
+      return typeof t === 'string' && !Object.hasOwn(REGISTRY, t) && !Object.hasOwn(rootTypes, t)
+        && !(isObj(mt) && Object.hasOwn(mt, t)) && !Object.hasOwn(mods, t);
+    });
+    const refMods = Object.create(null);
+    if (hasUnknownType) {
+      for (const k of Object.keys(summaries)) refMods[k] = summaries[k];
+    } else {
+      for (const d of usedMods) if (Object.hasOwn(summaries, d)) refMods[d] = summaries[d];
+    }
+    const refKeys = Object.keys(refMods);
+    const specObj = {
+      inputs, outputs, blocks, nets,
+      ...(mt !== undefined && { types: mt }),
+      ...(refKeys.length > 0 && { modules: refMods }),
+    };
+    const r = parse(specObj, { defaults: { types: rootTypes }, _skip: refKeys.length ? new Set(refKeys) : undefined });
     for (const d of r.errors) {
       report(d.code, `module '${mn}': ${d.message}`, ['modules', mn, ...unfmtPath(d.path)], { valid: d.valid, suggestion: d.suggestion });
     }
@@ -140,23 +176,46 @@ function validateModules(mods, root, defaults, report) {
   return bad;
 }
 
-/** Partition a module's inner nets into internal nets, input fan-out, and output drivers. */
-function indexInnerNets(innerNets, ins, outs, renameRef) {
+/** Bottom-up DP size estimate for expanding a module (without allocating any blocks/nets/groups). */
+function computeModuleSize(mn, mods, bad, cache) {
+  if (cache.has(mn)) return cache.get(mn);
+  const M = mods[mn];
+  let blocks = 0;
+  let nets = Array.isArray(M.nets) ? M.nets.length : 0;
+  let groups = isObj(M.groups) ? Object.keys(M.groups).length : 0;
+  if (isObj(M.blocks)) {
+    for (const b of Object.values(M.blocks)) {
+      const sub = expandedModuleName(b, mods, bad);
+      if (sub) {
+        const s = computeModuleSize(sub, mods, bad, cache);
+        blocks += s.blocks;
+        nets += s.nets;
+        groups += 1 + s.groups;
+      } else {
+        blocks += 1;
+      }
+    }
+  }
+  const size = { blocks, nets, groups };
+  cache.set(mn, size);
+  return size;
+}
+
+/** Partition a module's inner nets into unprefixed internal nets, input fan-out, and output drivers. */
+function indexInnerNets(innerNets, ins, outs) {
   const fan = new Map(), drv = new Map(), internal = [];
-  const renameEp = (e) => (e.ref.includes('.') ? { ...e, ref: renameRef(e.ref) } : e);
   for (const entry of innerNets) {
     const n = entry.n;
     if (!n) continue;
-    const from = renameEp(n.from);
     const isIn = ins.has(n.from.ref);
     const tos = [];
     for (const t of n.tos) {
-      if (outs.has(t.ref)) mapPush(drv, t.ref, { src: from, isIn, ws: t.sl, tail: n.tail, style: n.style });
-      else tos.push(renameEp(t));
+      if (outs.has(t.ref)) mapPush(drv, t.ref, { src: n.from, isIn, ws: t.sl, tail: n.tail, style: n.style });
+      else tos.push(t);
     }
     if (!tos.length) continue;
     if (isIn) mapPush(fan, n.from.ref, { sl: n.from.sl, tos, tail: n.tail, style: n.style });
-    else internal.push({ raw: null, n: { ...n, from, tos }, i: null, touched: true });
+    else internal.push({ raw: null, n: { ...n, tos }, i: null, touched: true });
   }
   return { fan, drv, internal };
 }
@@ -207,8 +266,9 @@ function rewriteNetForInstance(entry, ctx) {
       }
       const fsl = oneSlice(d.src.sl, n.from.sl);
       if (fsl === undefined) return [];
+      const srcEp = prefixEp(u, d.src);
       const tail = withWidth(joinTail(n.tail, d.tail, d.ws || n.from.sl), !fsl && !d.ws && ioWidth(M.outputs, y));
-      return [{ from: { ref: d.src.ref, sl: fsl }, tsl: d.ws, tail, style: n.style || d.style }];
+      return [{ from: { ref: srcEp.ref, sl: fsl }, tsl: d.ws, tail, style: n.style || d.style }];
     });
   }
 
@@ -226,7 +286,7 @@ function rewriteNetForInstance(entry, ctx) {
       for (const f of fan.get(a) ?? []) {
         if (t.sl && f.sl) { fail('slices on both sides of a module port'); continue; }
         const fsl = oneSlice(s.from.sl, f.sl);
-        const tos = f.tos.map((it) => ({ ref: it.ref, sl: oneSlice(it.sl, t.sl, s.tsl) }));
+        const tos = f.tos.map((it) => ({ ref: prefixEp(u, it).ref, sl: oneSlice(it.sl, t.sl, s.tsl) }));
         if (fsl === undefined || tos.some((it) => it.sl === undefined)) continue;
         if (!f.sl && !t.sl && !s.tsl && !f.tail && !f.style) base.tos.push(...tos);
         else {
@@ -249,12 +309,34 @@ export function expandModules(root, report, { defaults = {}, skip } = {}) {
     return root;
   }
   const bad = skip ?? validateModules(mods, root, defaults, report);
+  // short-circuit when every declared module is skipped (e.g., standalone interface-summary validation)
+  if (skip && Object.keys(mods).every((k) => bad.has(k))) return root;
   if (!isObj(root.blocks) || (root.nets !== undefined && !Array.isArray(root.nets))) return root;   // parse reports the bad structure
 
   // shortcut: module-local types are merged into the top-level types (first definition wins); add per-module type scoping if names clash
   const types = isObj(root.types) ? copyIntoNullProto(root.types) : root.types;
+  const sizeCache = new Map();
+  const flatCache = new Map();
 
-  const flattenScope = (blocks0, nets0, quiet) => {
+  const flattenModule = (mn) => {
+    if (flatCache.has(mn)) return flatCache.get(mn);
+    const M = mods[mn];
+    if (isObj(M.types) && isObj(types)) {
+      for (const [k, v] of Object.entries(M.types)) if (!Object.hasOwn(types, k)) types[k] = v;
+    }
+    const inner = flattenScope(isObj(M.blocks) ? M.blocks : {}, Array.isArray(M.nets) ? M.nets : [], true, null);
+    const childMembers = new Set();
+    for (const d of Object.values(inner.groups)) for (const m of d.members) childMembers.add(m);
+    const topMembers = [...Object.keys(inner.blocks), ...Object.keys(inner.groups)].filter((m) => !childMembers.has(m));
+    const ins = new Set(isObj(M.inputs) ? Object.keys(M.inputs) : []);
+    const outs = new Set(isObj(M.outputs) ? Object.keys(M.outputs) : []);
+    const { fan, drv, internal } = indexInnerNets(inner.nets, ins, outs);
+    const cached = { M, blocks: inner.blocks, groups: inner.groups, topMembers, ins, outs, fan, drv, internal };
+    flatCache.set(mn, cached);
+    return cached;
+  };
+
+  const flattenScope = (blocks0, nets0, quiet, budget) => {
     const blocks = Object.create(null);
     const groups = Object.create(null);
     const extra = [];
@@ -263,8 +345,26 @@ export function expandModules(root, report, { defaults = {}, skip } = {}) {
 
     for (const [u, b] of Object.entries(blocks0)) {
       const mn = expandedModuleName(b, mods, bad);
-      if (mn) { expanded.push([u, mn]); expandedSet.add(u); }
-      else blocks[u] = b;
+      if (!mn) { blocks[u] = b; continue; }
+      if (budget) {
+        const sz = computeModuleSize(mn, mods, bad, sizeCache);
+        if (budget.blocks + sz.blocks > MAX_EXPANDED_BLOCKS
+          || budget.nets + sz.nets > MAX_EXPANDED_NETS
+          || budget.groups + 1 + sz.groups > MAX_EXPANDED_GROUPS) {
+          report(
+            'module-size',
+            `expanding instance '${u}' (${mn}) exceeds the expansion limit (max ${MAX_EXPANDED_BLOCKS} blocks, ${MAX_EXPANDED_NETS} nets, ${MAX_EXPANDED_GROUPS} groups)`,
+            ['blocks', u],
+          );
+          blocks[u] = b;
+          continue;
+        }
+        budget.blocks += sz.blocks;
+        budget.nets += sz.nets;
+        budget.groups += 1 + sz.groups;
+      }
+      expanded.push([u, mn]);
+      expandedSet.add(u);
     }
 
     // parse outer nets once and index slots by expanded instance name
@@ -276,55 +376,61 @@ export function expandModules(root, report, { defaults = {}, skip } = {}) {
       }
     }
 
+    let liveNets = slots.length;
     const remainingExpanded = new Set(expandedSet);
     for (const [u, mn] of expanded) {
       remainingExpanded.delete(u);
-      const M = mods[mn];
-      const inner = flattenScope(isObj(M.blocks) ? M.blocks : {}, Array.isArray(M.nets) ? M.nets : [], true);
-      if (isObj(M.types) && isObj(types)) {
-        for (const [k, v] of Object.entries(M.types)) if (!Object.hasOwn(types, k)) types[k] = v;
-      }
-
+      const mod = flattenModule(mn);
       const rename = (r) => `${u}/${r}`;
-      const childMembers = new Set();
-      for (const [k, v] of Object.entries(inner.blocks)) {
+
+      for (const [k, v] of Object.entries(mod.blocks)) {
         if (!quiet && Object.hasOwn(blocks0, rename(k))) {
           report('duplicate', `block '${rename(k)}' clashes with a block of expanded instance '${u}'`, ['blocks', rename(k)]);
         }
         blocks[rename(k)] = v;
       }
-      for (const [g, d] of Object.entries(inner.groups)) {
-        groups[rename(g)] = { ...d, members: d.members.map((m) => (childMembers.add(m), rename(m))) };
+      for (const [g, d] of Object.entries(mod.groups)) {
+        groups[rename(g)] = { ...d, members: d.members.map(rename) };
       }
-      groups[u] = {
-        label: `${u}: ${mn}`,
-        members: [...Object.keys(inner.blocks), ...Object.keys(inner.groups)].filter((m) => !childMembers.has(m)).map(rename),
-      };
+      groups[u] = { label: `${u}: ${mn}`, members: mod.topMembers.map(rename) };
 
-      const ins = new Set(isObj(M.inputs) ? Object.keys(M.inputs) : []);
-      const outs = new Set(isObj(M.outputs) ? Object.keys(M.outputs) : []);
-      const { fan, drv, internal } = indexInnerNets(inner.nets, ins, outs, rename);
-      extra.push(...internal);
+      for (const entry of mod.internal) {
+        const n = entry.n;
+        extra.push({ raw: null, n: { ...n, from: prefixEp(u, n.from), tos: n.tos.map((t) => prefixEp(u, t)) }, i: null, touched: true });
+      }
+      liveNets += mod.internal.length;
 
       const touchedSlots = [...new Set(byInst.get(u) ?? [])].sort((a, b) => a - b);
       if (!touchedSlots.length) continue;
 
       const portAt = (e) => (e.ref.startsWith(`${u}.`) ? e.ref.slice(u.length + 1) : null);
       const outerDrv = collectOuterDrivers(touchedSlots, slots, portAt);
-      const ctx = { u, mn, M, ins, outs, fan, drv, outerDrv, portAt, quiet, report };
+      const ctx = { u, mn, M: mod.M, ins: mod.ins, outs: mod.outs, fan: mod.fan, drv: mod.drv, outerDrv, portAt, quiet, report };
 
+      let hitNetLimit = false;
       for (const slotIdx of touchedSlots) {
+        const prevLen = slots[slotIdx].length;
         const nextSlot = [];
         for (const entry of slots[slotIdx]) {
           const rewritten = rewriteNetForInstance(entry, ctx);
           for (const item of rewritten) {
+            if (budget && liveNets - prevLen + nextSlot.length + 1 > MAX_EXPANDED_NETS) {
+              if (!hitNetLimit) {
+                hitNetLimit = true;
+                report('module-size', `expanding instance '${u}' (${mn}) exceeds the expansion net limit (max ${MAX_EXPANDED_NETS} nets)`, ['blocks', u]);
+              }
+              break;
+            }
             nextSlot.push(item);
             if (item.touched && remainingExpanded.size) {
               indexNetForInstances(item.n, slotIdx, remainingExpanded, byInst);
             }
           }
+          if (hitNetLimit) break;
         }
+        liveNets += nextSlot.length - prevLen;
         slots[slotIdx] = nextSlot;
+        if (hitNetLimit) break;
       }
     }
 
@@ -334,7 +440,14 @@ export function expandModules(root, report, { defaults = {}, skip } = {}) {
     return { blocks, nets: flatNets, groups };
   };
 
-  const res = flattenScope(root.blocks, root.nets ?? [], false);
+  let baseBlocks = 0;
+  for (const b of Object.values(root.blocks)) if (!expandedModuleName(b, mods, bad)) baseBlocks++;
+  const initialBudget = {
+    blocks: baseBlocks,
+    nets: (root.nets ?? []).length,
+    groups: isObj(root.groups) ? Object.keys(root.groups).length : 0,
+  };
+  const res = flattenScope(root.blocks, root.nets ?? [], false, initialBudget);
   let groups = root.groups;
   if (Object.keys(res.groups).length && (groups === undefined || isObj(groups))) {
     groups = copyIntoNullProto(root.groups);

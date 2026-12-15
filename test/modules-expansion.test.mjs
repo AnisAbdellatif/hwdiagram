@@ -94,3 +94,95 @@ test('C-55: expandModules preserves original net indices in netOrigins across va
   assert.equal(res.nets[1], 'k -> w');
   assert.equal(res.nets[2], 'u/r.q -> u/n.a');
 });
+
+test('C-12: collapsed exponential module hierarchy validates via interface summaries without materializing leaves', () => {
+  // 7-level 4-way fan-out: 4^6 = 4,096 hidden leaves if expanded
+  const modules = {
+    m0: { inputs: { a: 8 }, outputs: { y: 8 }, blocks: { r: { type: 'reg' } }, nets: ['a -> r.d', 'r.q -> y'] },
+  };
+  for (let lvl = 1; lvl <= 6; lvl++) {
+    const blocks = {}, nets = [];
+    for (let k = 0; k < 4; k++) {
+      blocks[`c${k}`] = { type: `m${lvl - 1}`, expand: true };
+      nets.push(k === 0 ? 'a -> c0.a' : `c${k - 1}.y -> c${k}.a`);
+    }
+    nets.push('c3.y -> y');
+    modules[`m${lvl}`] = { inputs: { a: 8 }, outputs: { y: 8 }, blocks, nets };
+  }
+  const spec = {
+    modules,
+    inputs: { x: 8 },
+    outputs: { z: 8 },
+    blocks: { u: { type: 'm6' } }, // collapsed!
+    nets: ['x -> u.a', 'u.y -> z'],
+  };
+  const t0 = performance.now();
+  const r = parse(spec);
+  const dt = performance.now() - t0;
+  assert.deepEqual(r.errors, []);
+  assert.ok(dt < 1000, `collapsed hierarchy should validate quickly, took ${dt.toFixed(1)} ms`);
+});
+
+test('C-12: expanded exponential fan-out hits module-size budget cleanly instead of OOM', () => {
+  // 7-level 8-way fan-out: 8^6 = 262,144 leaves if materialized
+  const modules = {
+    m0: { inputs: { a: 8 }, outputs: { y: 8 }, blocks: { r: { type: 'reg' } }, nets: ['a -> r.d', 'r.q -> y'] },
+  };
+  for (let lvl = 1; lvl <= 6; lvl++) {
+    const blocks = {}, nets = [];
+    for (let k = 0; k < 8; k++) {
+      blocks[`c${k}`] = { type: `m${lvl - 1}`, expand: true };
+      nets.push(k === 0 ? 'a -> c0.a' : `c${k - 1}.y -> c${k}.a`);
+    }
+    nets.push('c7.y -> y');
+    modules[`m${lvl}`] = { inputs: { a: 8 }, outputs: { y: 8 }, blocks, nets };
+  }
+  const spec = {
+    modules,
+    inputs: { x: 8 },
+    outputs: { z: 8 },
+    blocks: { u: { type: 'm6', expand: true } },
+    nets: ['x -> u.a', 'u.y -> z'],
+  };
+  const t0 = performance.now();
+  const r = parse(spec);
+  const dt = performance.now() - t0;
+  assert.deepEqual(codes(r), ['module-size']);
+  assert.equal(r.errors[0].path, 'blocks.u');
+  assert.ok(dt < 1000, `budget rejection should be instant, took ${dt.toFixed(1)} ms`);
+});
+
+test('CI-42: many module definitions validate via scoped interface summaries and keep typo suggestions', () => {
+  const modules = {};
+  for (let i = 0; i < 300; i++) {
+    modules[`mod_${i}`] = {
+      inputs: { a: 8 },
+      outputs: { y: 8 },
+      blocks: { r: { type: 'reg' } },
+      nets: ['a -> r.d', 'r.q -> y'],
+    };
+  }
+  const r = parse({
+    modules,
+    inputs: { x: 8 },
+    outputs: { z: 8 },
+    blocks: { u: { type: 'mod_0' } },
+    nets: ['x -> u.a', 'u.y -> z'],
+  });
+  assert.deepEqual(r.errors, []);
+
+  // Unknown type inside a module still gets module name suggestion
+  const bad = parse({
+    modules: {
+      alpha: { inputs: { a: 8 }, outputs: { y: 8 }, blocks: { r: { type: 'reg' } }, nets: ['a -> r.d', 'r.q -> y'] },
+      wrap: { inputs: { a: 8 }, outputs: { y: 8 }, blocks: { u: { type: 'alph' } }, nets: ['a -> u.a', 'u.y -> y'] },
+    },
+    inputs: { x: 8 },
+    outputs: { z: 8 },
+    blocks: { w: { type: 'wrap' } },
+    nets: ['x -> w.a', 'w.y -> z'],
+  });
+  const e = bad.errors.find((d) => d.code === 'block-type');
+  assert.ok(e, 'expected block-type error');
+  assert.equal(e.suggestion, 'alpha');
+});
