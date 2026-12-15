@@ -1,6 +1,6 @@
 // Reusable sub-circuits: validate `modules:` and flatten `expand: true` instances into plain blocks, nets and groups.
 import { parse } from './spec.mjs';
-import { MODULE_KEYS, okLayer, isObj, okWidth, badName, BAD_NAME_HINT } from './grammar.mjs';
+import { MODULE_KEYS, COMMON_KEYS, okLayer, isObj, okWidth, badName, BAD_NAME_HINT } from './grammar.mjs';
 import { REGISTRY } from './registry.mjs';
 
 export { MODULE_KEYS };
@@ -9,6 +9,7 @@ export const MAX_EXPANDED_BLOCKS = 2000;
 export const MAX_EXPANDED_NETS = 8000;
 export const MAX_EXPANDED_GROUPS = 2000;
 
+const STYLE_WORDS = ['dashed', 'bidir', 'thick'];
 const NET_RE = /^\s*(\S*?)\s*->\s*((?:[^:[]|\[[^\]]*\])*?)\s*(?::\s*(.*))?$/s;
 const SLICE_RE = /^\[(\d+)(?::(\d+))?\]$/;
 const TAIL_WIDTH_RE = /^([-+]?\d*\.?\d+)(?=\s|$)\s*(.*)$/s;
@@ -74,6 +75,14 @@ function withWidth(tail, w) {
   return { width: w, widthRaw: String(w), label: tail.label };
 }
 
+/** Prepend effective width when a label starts with a numeric token so spec.mjs does not reparse it as a width (#10). */
+function ensureUnambiguousTail(tail, effWidth) {
+  if (tail.widthRaw == null && tail.label && TAIL_WIDTH_RE.test(tail.label) && okWidth(effWidth)) {
+    return withWidth(tail, effWidth);
+  }
+  return tail;
+}
+
 // a slice at a module port changes the net width, so only the labels of the joined nets carry over
 function joinTails(outerTail, innerTail, sliced) {
   const label = outerTail.label || innerTail.label;
@@ -92,7 +101,14 @@ function parseNet(line) {
   }
   if (typeof line !== 'string') return null;
   let style = '';
-  const stripped = line.replace(/\s*(\{[^{}]*\})\s*$/, (_, s) => { style = s; return ''; });
+  const stripped = line.replace(/\s*(\{([^{}]*)\})\s*$/, (all, full, body, off, whole) => {
+    const items = body.split(',').map((x) => x.trim()).filter(Boolean);
+    // match spec.mjs: after ': label', braces without style words are label text (e.g. Verilog {hdr, data})
+    if (whole.slice(0, off).replace(/\[[^\]]*\]/g, '').includes(':')
+      && !items.some((it) => STYLE_WORDS.includes(it) || /^colou?r\s*=/.test(it))) return all;
+    style = full;
+    return '';
+  });
   const m = NET_RE.exec(stripped);
   if (!m) return null;
   const tos = m[2].split(',').map((s) => s.trim()).filter(Boolean).map(parseEndpoint);
@@ -142,6 +158,85 @@ function prefixEp(u, ep) {
 function instancePrefixOf(ref) {
   const dot = ref.indexOf('.');
   return dot > 0 ? ref.slice(0, dot) : null;
+}
+
+/** Inline a module-local type definition directly onto a block so private types never enter root.types (#9). */
+function inlineLocalType(v, mTypes, rootTypes) {
+  if (!isObj(v) || typeof v.type !== 'string' || !isObj(mTypes) || !Object.hasOwn(mTypes, v.type)) {
+    return { block: v, origType: null };
+  }
+  const origType = v.type;
+  const chain = [];
+  const seen = new Set();
+  let cur = origType;
+  while (!Object.hasOwn(REGISTRY, cur)) {
+    if (seen.has(cur)) return { block: v, origType: null };
+    seen.add(cur);
+    const def = (Object.hasOwn(mTypes, cur) ? mTypes[cur] : null)
+      ?? (Object.hasOwn(rootTypes, cur) ? rootTypes[cur] : null);
+    if (!isObj(def)) return { block: v, origType: null };
+    chain.push(def);
+    cur = typeof def.extends === 'string' ? def.extends : 'box';
+  }
+  const base = cur;
+  const allowed = new Set([...COMMON_KEYS, ...Object.keys(REGISTRY[base].options)]);
+  const merged = {};
+  for (const def of chain.reverse()) {
+    for (const [k, val] of Object.entries(def)) {
+      if (k !== 'extends' && allowed.has(k)) merged[k] = val;
+    }
+  }
+  return { block: { ...merged, ...v, type: base }, origType };
+}
+
+/** Merge root groups with expanded module groups, pruning references to omitted empty pass-through wrappers (#16). */
+function mergeRootGroups(rootGroups, resGroups, omittedWrappers, report) {
+  const hasNew = Object.keys(resGroups).length > 0;
+  if (!hasNew && !omittedWrappers.size) return rootGroups;
+  if (rootGroups !== undefined && !isObj(rootGroups)) return rootGroups;
+
+  const groups = copyIntoNullProto(rootGroups);
+  if (omittedWrappers.size && isObj(rootGroups)) {
+    const pruned = new Set(omittedWrappers);
+    const hadMembers = new Set();
+    for (const [gn, g] of Object.entries(groups)) {
+      if (!isObj(g)) continue;
+      const mLen = Array.isArray(g.members) ? g.members.length : 0;
+      const gLen = Array.isArray(g.groups) ? g.groups.length : 0;
+      if (mLen + gLen > 0) hadMembers.add(gn);
+    }
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const [gn, g] of Object.entries(groups)) {
+        if (!isObj(g)) continue;
+        let next = g;
+        let touched = false;
+        for (const k of ['members', 'groups']) {
+          if (!Array.isArray(g[k])) continue;
+          const filtered = g[k].filter((m) => typeof m !== 'string' || !pruned.has(m));
+          if (filtered.length !== g[k].length) {
+            if (!touched) { next = { ...g }; touched = true; }
+            next[k] = filtered;
+          }
+        }
+        if (touched) {
+          groups[gn] = next;
+          const rem = (Array.isArray(next.members) ? next.members.length : 0) + (Array.isArray(next.groups) ? next.groups.length : 0);
+          if (rem === 0 && hadMembers.has(gn)) {
+            delete groups[gn];
+            pruned.add(gn);
+            changed = true;
+          }
+        }
+      }
+    }
+  }
+
+  for (const [g, d] of Object.entries(resGroups)) {
+    if (Object.hasOwn(groups, g)) report('duplicate', `group '${g}' has the same name as an expanded module instance`, ['groups', g]);
+    else groups[g] = d;
+  }
+  return Object.keys(groups).length || rootGroups !== undefined ? groups : undefined;
 }
 
 /** Resolve the effective `clk: <name>` string option on a clocked block (including inherited user types). */
@@ -569,7 +664,7 @@ function resolveOutputDrivers(inst, y, readSlice, visiting, ctx, meta) {
             const combinedTsl = composeSlice(targetSub, up.tsl);
             const combinedTail = joinTails(o.tail, joinTails(d.tail, up.tail, upSliced), upSliced);
             const portWidth = !upSliced && !combinedTsl && !up.from.sl ? (up.portWidth ?? wOut) : null;
-            out.push({ from: up.from, tsl: combinedTsl, tail: combinedTail, style: o.style || d.style || up.style, portWidth, sliced: upSliced });
+            out.push({ from: up.from, tsl: combinedTsl, tail: combinedTail, style: o.style || d.style || up.style, portWidth, sliced: upSliced, effWidth: up.effWidth ?? (ovAHi - ovALo + 1) });
           }
         } else {
           if (work.nets + out.length >= MAX_EXPANDED_NETS) { tripBudget(work, report); return []; }
@@ -582,6 +677,7 @@ function resolveOutputDrivers(inst, y, readSlice, visiting, ctx, meta) {
             style: o.style || d.style,
             portWidth,
             sliced: ptSliced,
+            effWidth: ovAHi - ovALo + 1,
           });
         }
       }
@@ -592,7 +688,7 @@ function resolveOutputDrivers(inst, y, readSlice, visiting, ctx, meta) {
     const fromSl = composeSlice(d.src.sl, drvSub);
     const srcEp = prefixEp(inst, d.src);
     const portWidth = !outSliced && !fromSl && !reqSub ? wOut : null;
-    out.push({ from: { ref: srcEp.ref, sl: fromSl }, tsl: reqSub, tail: d.tail, style: d.style, portWidth, sliced: outSliced });
+    out.push({ from: { ref: srcEp.ref, sl: fromSl }, tsl: reqSub, tail: d.tail, style: d.style, portWidth, sliced: outSliced, effWidth: ovHi - ovLo + 1 });
   }
   return out;
 }
@@ -625,10 +721,11 @@ function rewriteNetSinglePass(entry, ctx) {
       const sliced = s.sliced || Boolean(n.from.sl || s.tsl);
       let tail = joinTails(n.tail, s.tail, sliced);
       if (!sliced && okWidth(s.portWidth)) tail = withWidth(tail, s.portWidth);
-      return { from: s.from, tsl: s.tsl, tail, style: n.style || s.style };
+      else tail = ensureUnambiguousTail(tail, s.effWidth);
+      return { from: s.from, tsl: s.tsl, tail, style: n.style || s.style, effWidth: s.effWidth };
     });
   } else {
-    srcs = [{ from: n.from, tsl: null, tail: n.tail, style: n.style }];
+    srcs = [{ from: n.from, tsl: null, tail: n.tail, style: n.style, effWidth: n.from.sl && !n.from.sl.invalid ? n.from.sl.width : null }];
   }
 
   const out = [];
@@ -665,15 +762,15 @@ function rewriteNetSinglePass(entry, ctx) {
         const sliced = Boolean(f.fromSl || t.sl || s.tsl);
         const joinedTail = joinTails(s.tail, f.tail, sliced);
         const attachW = !sliced && okWidth(wIn) ? wIn : null;
-        const finalTail = attachW != null ? withWidth(joinedTail, attachW) : joinedTail;
+        const finalTail = ensureUnambiguousTail(attachW != null ? withWidth(joinedTail, attachW) : joinedTail, ovHi - ovLo + 1);
         const finalStyle = s.style || f.style;
 
         const canMergeIntoBase = !srcSub && !f.style && !f.tail.label && f.tail.widthRaw == null
-          && (attachW == null || baseWidth == null || baseWidth === attachW);
+          && (finalTail.width == null || baseWidth == null || baseWidth === finalTail.width);
         if (canMergeIntoBase) {
-          if (attachW != null && base.tail.widthRaw == null) {
-            base.tail = withWidth(base.tail, attachW);
-            baseWidth = attachW;
+          if (finalTail.width != null && base.tail.widthRaw == null) {
+            base.tail = withWidth(base.tail, finalTail.width);
+            baseWidth = finalTail.width;
           }
           base.tos.push(...tos);
         } else {
@@ -705,37 +802,7 @@ export function expandModules(root, report, { defaults = {}, skip } = {}) {
 
   const rootTypes = copyIntoNullProto(defaults.types);
   if (isObj(root.types)) for (const [k, v] of Object.entries(root.types)) rootTypes[k] = v;
-
-  // Per-module scoped types: lazily initialized even when root.types is absent (C-13) and scoped per module (CI-22)
-  let mergedTypes = isObj(root.types) ? copyIntoNullProto(root.types) : root.types;
-  const reservedTypes = new Set([
-    ...Object.keys(REGISTRY),
-    ...Object.keys(mods),
-    ...(isObj(defaults.types) ? Object.keys(defaults.types) : []),
-    ...(isObj(root.types) ? Object.keys(root.types) : []),
-  ]);
-  const registerModuleTypes = (mn, mTypes) => {
-    const localMap = new Map();
-    if (!isObj(mTypes)) return localMap;
-    const entries = Object.entries(mTypes);
-    if (!entries.length) return localMap;
-    if (mergedTypes === undefined) mergedTypes = Object.create(null);
-    for (const [k] of entries) {
-      let scoped = `${mn}/${k}`;
-      for (let n = 2; reservedTypes.has(scoped); n++) scoped = `${mn}/${k}_${n}`;
-      reservedTypes.add(scoped);
-      localMap.set(k, scoped);
-    }
-    if (isObj(mergedTypes)) {
-      for (const [k, def] of entries) {
-        const scoped = localMap.get(k);
-        mergedTypes[scoped] = isObj(def) && typeof def.extends === 'string' && localMap.has(def.extends)
-          ? { ...def, extends: localMap.get(def.extends) }
-          : def;
-      }
-    }
-    return localMap;
-  };
+  const implicitClock = root.clock === 'implicit';
 
   const sizeCache = new Map();
   const flatCache = new Map();
@@ -758,7 +825,6 @@ export function expandModules(root, report, { defaults = {}, skip } = {}) {
     const M = mods[mn];
     const ins = ioWidthMap(M.inputs);
     const outs = ioWidthMap(M.outputs);
-    const localTypes = registerModuleTypes(mn, M.types);
 
     const rawBlocks = isObj(M.blocks) ? M.blocks : {};
     const rawNets = Array.isArray(M.nets) ? M.nets : [];
@@ -768,34 +834,36 @@ export function expandModules(root, report, { defaults = {}, skip } = {}) {
       if (parsed) for (const t of parsed.tos) explicitTargets.add(t.ref);
     }
 
-    // Rewrite direct block type references to scoped type names and synthesize clk: <module_input> nets (C-15)
+    // Inline module-local types onto blocks (#9) and synthesize clk: <module_input> nets respecting root clock policy (#8, C-15)
     const scopedBlocks = Object.create(null);
+    const directUserTypes = Object.create(null);
     const modNets = [...rawNets];
     for (const [k, v] of Object.entries(rawBlocks)) {
       if (expandedModuleName(v, mods, bad) || !isObj(v)) {
         scopedBlocks[k] = v;
         continue;
       }
-      let copy = v;
-      if (typeof v.type === 'string' && localTypes.has(v.type)) {
-        copy = { ...copy, type: localTypes.get(v.type) };
-      }
       const effClk = resolveBlockClk(v, M.types, rootTypes);
+      const { block: inlined, origType } = inlineLocalType(v, M.types, rootTypes);
+      let copy = inlined;
+      if (origType !== null) directUserTypes[k] = origType;
       if (effClk !== null && ins.has(effClk)) {
         copy = { ...copy, clk: true };
-        if (!explicitTargets.has(`${k}.clk`)) modNets.push(`${effClk} -> ${k}.clk`);
+        if (!implicitClock && !explicitTargets.has(`${k}.clk`)) modNets.push(`${effClk} -> ${k}.clk`);
       }
       scopedBlocks[k] = copy;
     }
 
     const inner = flattenScope(scopedBlocks, modNets, ['modules', mn], `module '${mn}': `, false);
     if (work.exceeded) return null;
+    const userTypes = copyIntoNullProto(directUserTypes);
+    for (const [k, tn] of Object.entries(inner.userTypes)) userTypes[k] = tn;
     const groups = mergeAuthoredGroups(M.groups, inner.blocks, inner.groups);
     const childMembers = new Set();
     for (const d of Object.values(groups)) for (const m of d.members) childMembers.add(m);
     const topMembers = [...Object.keys(inner.blocks), ...Object.keys(groups)].filter((m) => !childMembers.has(m));
     const { fan, drv, internal } = indexInnerNets(inner.nets, ins, outs);
-    const cached = { blocks: inner.blocks, groups, topMembers, ins, outs, fan, drv, internal };
+    const cached = { blocks: inner.blocks, groups, topMembers, userTypes, ins, outs, fan, drv, internal };
     flatCache.set(mn, cached);
     return cached;
   };
@@ -803,6 +871,8 @@ export function expandModules(root, report, { defaults = {}, skip } = {}) {
   const flattenScope = (blocks0, nets0, pathPrefix, msgPrefix, isRoot) => {
     const blocks = Object.create(null);
     const groups = Object.create(null);
+    const userTypes = Object.create(null);
+    const omittedWrappers = new Set();
     const extra = [];
     const expanded = [];
     const expandedSet = new Set();
@@ -834,7 +904,7 @@ export function expandModules(root, report, { defaults = {}, skip } = {}) {
 
     // Parse all nets in this scope once
     const parsedEntries = nets0.map((line, i) => ({ raw: line, n: parseNet(line), i, touched: false }));
-    if (!expanded.length) return { blocks, nets: parsedEntries, groups };
+    if (!expanded.length) return { blocks, nets: parsedEntries, groups, userTypes, omittedWrappers };
 
     // At root, validate the authored graph collapsed via spec.mjs before removing expanded instances
     const { badNetIndices, invalidInstanceFields } = isRoot && summaries
@@ -846,7 +916,7 @@ export function expandModules(root, report, { defaults = {}, skip } = {}) {
     for (const [u, mn, instDef] of expanded) {
       if (isRoot) { work.blameInst = u; work.blameMod = mn; }
       const mod = flattenModule(mn);
-      if (!mod || work.exceeded) return { blocks, nets: [], groups };
+      if (!mod || work.exceeded) return { blocks, nets: [], groups, userTypes, omittedWrappers };
       expandedMap.set(u, { mn, mod });
 
       const rename = (r) => `${u}/${r}`;
@@ -858,6 +928,10 @@ export function expandModules(root, report, { defaults = {}, skip } = {}) {
           blocks[rk] = v;
         }
       }
+      for (const [k, tn] of Object.entries(mod.userTypes)) {
+        const rk = rename(k);
+        if (Object.hasOwn(blocks, rk) && !Object.hasOwn(userTypes, rk)) userTypes[rk] = tn;
+      }
       for (const [g, d] of Object.entries(mod.groups)) {
         const rg = rename(g);
         if (Object.hasOwn(groups, rg) || Object.hasOwn(blocks, rg)) {
@@ -866,13 +940,16 @@ export function expandModules(root, report, { defaults = {}, skip } = {}) {
           groups[rg] = { ...d, members: d.members.map(rename) };
         }
       }
-      if (Object.hasOwn(groups, u) || Object.hasOwn(blocks, u)) {
+      if (!mod.topMembers.length) {
+        // Pure pass-through module with no blocks/groups: omit empty generated wrapper (#16)
+        omittedWrappers.add(u);
+      } else if (Object.hasOwn(groups, u) || Object.hasOwn(blocks, u)) {
         report('duplicate', `${msgPrefix}group '${u}' clashes with an existing block or group`, [...pathPrefix, 'groups', u]);
       } else {
         groups[u] = makeInstanceGroup(u, mn, instDef, mod.topMembers.map(rename), invalidInstanceFields?.get(u));
       }
 
-      if (mod.internal.length && !chargeNets(mod.internal.length, work, report)) return { blocks, nets: [], groups };
+      if (mod.internal.length && !chargeNets(mod.internal.length, work, report)) return { blocks, nets: [], groups, userTypes, omittedWrappers };
       for (const entry of mod.internal) {
         const n = entry.n;
         extra.push({ raw: null, n: { ...n, from: prefixEp(u, n.from), tos: n.tos.map((t) => prefixEp(u, t)) }, i: null, touched: true });
@@ -890,33 +967,27 @@ export function expandModules(root, report, { defaults = {}, skip } = {}) {
     const flatNets = [];
     for (const entry of parsedEntries) {
       const rewritten = rewriteNetSinglePass(entry, ctx);
-      if (work.exceeded) return { blocks, nets: [], groups };
+      if (work.exceeded) return { blocks, nets: [], groups, userTypes, omittedWrappers };
       for (const item of rewritten) flatNets.push(item);
     }
     for (const entry of extra) flatNets.push(entry);
-    return { blocks, nets: flatNets, groups };
+    return { blocks, nets: flatNets, groups, userTypes, omittedWrappers };
   };
 
   const res = flattenScope(root.blocks, root.nets ?? [], [], '', true);
   // If dynamic expansion budget was exceeded mid-flight, keep the authored collapsed root alongside the module-size error
   if (work.exceeded) return root;
 
-  let groups = root.groups;
-  if (Object.keys(res.groups).length && (groups === undefined || isObj(groups))) {
-    groups = copyIntoNullProto(root.groups);
-    for (const [g, d] of Object.entries(res.groups)) {
-      if (Object.hasOwn(groups, g)) report('duplicate', `group '${g}' has the same name as an expanded module instance`, ['groups', g]);
-      else groups[g] = d;
-    }
-  }
+  const groups = mergeRootGroups(root.groups, res.groups, res.omittedWrappers, report);
   const outNets = res.nets.map((x) => (x.touched ? formatNet(x.n) : x.raw));
   const netOrigins = res.nets.map((x) => x.i);
+  const hasUtypes = Object.keys(res.userTypes).length > 0;
   return {
     ...root,
     blocks: res.blocks,
     nets: outNets,
     netOrigins,
     ...(groups !== undefined && { groups }),
-    ...(mergedTypes !== undefined && { types: mergedTypes }),
+    ...(hasUtypes && { _utypes: res.userTypes }),
   };
 }

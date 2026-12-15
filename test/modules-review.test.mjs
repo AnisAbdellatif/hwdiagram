@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parse } from '../src/spec.mjs';
+import { expandModules } from '../src/modules.mjs';
 
 const codes = (r) => r.errors.map((e) => e.code);
 
@@ -314,4 +315,136 @@ test('review #15: shared fan-out to 1,500 expanded siblings runs linearly in a s
   assert.deepEqual(r.errors, []);
   assert.equal(r.model.nets.length, N);
   assert.ok(dt < 500, `shared fan-out to ${N} siblings should be linear, took ${dt.toFixed(1)} ms`);
+});
+
+test('review #8: global clock: implicit hides module clk port instead of breaking with unknown-port', () => {
+  const M = {
+    inputs: { c: 1, d: 8 },
+    outputs: { q: 8 },
+    blocks: { r: { type: 'reg', clk: 'c' } },
+    nets: ['d -> r.d', 'r.q -> q'],
+  };
+  const r = parse({
+    clock: 'implicit',
+    modules: { M },
+    inputs: { sys: 1, x: 8 },
+    outputs: { z: 8 },
+    blocks: { u: { type: 'M', expand: true } },
+    nets: ['sys -> u.c', 'x -> u.d', 'u.q -> z'],
+  });
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(netsOf(r), ['u/r.q -> z:8', 'x -> u/r.d:8']);
+});
+
+test('review #9: module-local types are private, report warnings at module path, and expose original name via _utypes', () => {
+  // Root block referencing M/T must fail with block-type (not resolve private type)
+  const r1 = parse({
+    modules: {
+      M: {
+        types: { T: { label: 'private', fil: 'red' } },
+        blocks: { l: { type: 'T' } },
+      },
+    },
+    blocks: {
+      u: { type: 'M', expand: true },
+      r: { type: 'M/T' },
+    },
+  });
+  assert.deepEqual(codes(r1), ['block-type']);
+  assert.equal(r1.errors[0].path, 'blocks.r.type');
+  assert.equal(r1.model.blocks['u/l'].label, 'private');
+  // Typo warning must be at modules.M.types.T.fil, NOT types.M/T.fil
+  assert.ok(r1.warnings.some((w) => w.code === 'unknown-key' && w.path === 'modules.M.types.T.fil'));
+  assert.ok(!r1.warnings.some((w) => w.path.startsWith('types.M/T')));
+
+  // expandModules exposes original local type name via _utypes without mutating root.types
+  const errs = [];
+  const expanded = expandModules({
+    modules: { M: { types: { T: { label: 'private' } }, blocks: { l: { type: 'T' } } } },
+    blocks: { u: { type: 'M', expand: true } },
+  }, (...a) => errs.push(a));
+  assert.equal(expanded.types, undefined);
+  assert.equal(expanded._utypes['u/l'], 'T');
+});
+
+test('review #10: numeric-leading labels stay labels across sliced expansion and invalid {style} stays bad-net-style', () => {
+  const M = {
+    inputs: { a: 8 },
+    blocks: { r: { type: 'box', ports: { W: ['p'] } } },
+    nets: ['a[3:0] -> r.p'],
+  };
+
+  // "8 2026 payload" -> width 4, label "2026 payload" (not width 2026!)
+  const r1 = parse({
+    modules: { M },
+    inputs: { x: 8 },
+    blocks: { u: { type: 'M', expand: true } },
+    nets: ['x -> u.a : 8 2026 payload'],
+  });
+  assert.deepEqual(r1.errors, []);
+  assert.equal(r1.model.nets[0].width, 4);
+  assert.equal(r1.model.nets[0].label, '2026 payload');
+
+  // "8 4 bits" -> width 4, label "4 bits" (not "bits"!)
+  const r2 = parse({
+    modules: { M },
+    inputs: { x: 8 },
+    blocks: { u: { type: 'M', expand: true } },
+    nets: ['x -> u.a : 8 4 bits'],
+  });
+  assert.deepEqual(r2.errors, []);
+  assert.equal(r2.model.nets[0].width, 4);
+  assert.equal(r2.model.nets[0].label, '4 bits');
+
+  // "x -> u.a {oops}" must still report bad-net-style (not turn into label "{oops}")
+  const MPlain = {
+    inputs: { a: 8 },
+    blocks: { r: { type: 'box', ports: { W: ['p'] } } },
+    nets: ['a -> r.p'],
+  };
+  const r3 = parse({
+    modules: { M: MPlain },
+    inputs: { x: 8 },
+    blocks: { u: { type: 'M', expand: true } },
+    nets: ['x -> u.a {oops}'],
+  });
+  assert.deepEqual(codes(r3), ['bad-net-style']);
+
+  // Valid Verilog concatenation label ": 8 {hdr, data}" survives expansion
+  const r4 = parse({
+    modules: { M: MPlain },
+    inputs: { x: 8 },
+    blocks: { u: { type: 'M', expand: true } },
+    nets: ['x -> u.a : 8 {hdr, data}'],
+  });
+  assert.deepEqual(r4.errors, []);
+  assert.equal(r4.model.nets[0].label, '{hdr, data}');
+});
+
+test('review #16: pure pass-through expansion omits empty wrapper group and prunes enclosing group references', () => {
+  const r1 = parse({
+    modules: { M: P8 },
+    inputs: { x: 8 },
+    outputs: { z: 8 },
+    blocks: { u: { type: 'M', expand: true } },
+    nets: ['x -> u.a', 'u.y -> z'],
+  });
+  assert.deepEqual(r1.errors, []);
+  assert.deepEqual(r1.warnings, []);
+  assert.equal(r1.model.groups.u, undefined);
+  assert.deepEqual(netsOf(r1), ['x -> z:8']);
+
+  // Enclosing group referencing both a real block and a pure pass-through prunes u cleanly
+  const r2 = parse({
+    modules: { M: P8 },
+    inputs: { x: 8 },
+    outputs: { z: 8 },
+    blocks: { u: { type: 'M', expand: true }, k: { type: 'reg' } },
+    groups: { top: { members: ['u', 'k'] }, pt_only: { members: ['u'] } },
+    nets: ['x -> u.a', 'u.y -> k.d', 'k.q -> z'],
+  });
+  assert.deepEqual(r2.errors, []);
+  assert.deepEqual(r2.warnings, []);
+  assert.deepEqual(r2.model.groups.top.members, ['k']);
+  assert.equal(r2.model.groups.pt_only, undefined);
 });
