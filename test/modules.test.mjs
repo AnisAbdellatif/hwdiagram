@@ -58,7 +58,8 @@ test('module errors', () => {
   const cyc = parse('modules:\n  p: {inputs: {a: 1}, blocks: {q: {type: q}}, nets: [a -> q.a]}\n  q: {inputs: {a: 1}, blocks: {p: {type: p}}}\nblocks: {u: {type: p}}\n');
   assert.ok(codes(cyc).includes('module-cycle'));
   const sl = parse(`modules:\n  s:\n    inputs: {a: 8}\n    outputs: {y: 4}\n    blocks: {n: {type: not}}\n    nets: ["a[3:0] -> n.a", n.y -> y]\n${io}blocks: {u: {type: s, expand: true}}\nnets: ["x -> u.a[7:0]", "u.y -> z[3:0]"]\n`);
-  assert.deepEqual(codes(sl), ['module-slice']);
+  assert.deepEqual(sl.errors, []);
+  assert.deepEqual(nets(sl), ['u/n.y -> z[3:0]:4', 'x[3:0] -> u/n.a:4']);
   const inner = parse(`modules:\n  b:\n    inputs: {a: 8}\n    outputs: {y: 8}\n    blocks: {n: {type: nope}}\n    nets: [a -> n.a, n.y -> y]\n${io}blocks: {u: {type: b, expand: true}}\nnets: [x -> u.a, u.y -> z]\n`);
   const e = inner.errors.find((d) => d.code === 'block-type');
   assert.equal(e.path, 'modules.b.blocks.n.type'); assert.equal(e.line, 5);
