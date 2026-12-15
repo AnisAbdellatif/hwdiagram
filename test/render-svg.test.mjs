@@ -144,13 +144,26 @@ test('slice labels sit at their net\'s tap and never overprint, however many sha
   assert.equal(many.metrics.labelCollisions, 0);
 });
 
-test('measure: per-glyph ASCII widths, average for other glyphs, double for wide ones (CI-29)', async () => {
+test('measure: per-glyph ASCII widths, conservative widths for other glyphs, wide ones wider (CI-29)', async () => {
   const { measure } = await import('../src/measure.mjs');
   assert.ok(measure('WWWWWW', 10) > 3 * measure('iiiiii', 10));
   assert.ok(measure('MAX_DATA', 10) > measure('max_data', 10));
-  assert.equal(measure('é', 10), 5.8);
+  assert.equal(measure('é', 10), 7.5);
+  assert.equal(measure('Ж', 10), 9.5);
+  assert.equal(measure('e\u0301', 10), measure('e', 10), 'combining marks add no width');
   assert.equal(measure('漢', 10), 11.6);
   assert.equal(measure('ab\nW', 10), measure('W', 10) > measure('ab', 10) ? measure('W', 10) : measure('ab', 10));
+});
+
+test('non-ASCII I/O labels are not clipped (CI-29 review #12)', async () => {
+  for (const l of ['Ж'.repeat(18), 'Ω'.repeat(18), 'ж'.repeat(18)]) {
+    const r = await render(`inputs: {i: {width: 1, label: "${l}"}}\noutputs: {o: 1}\nnets: [i -> o]\n`);
+    assert.deepEqual(r.errors, []);
+    const vb = /viewBox="([\d.-]+) /.exec(r.svg)[1], t = /<text x="([\d.-]+)"[^>]*text-anchor="end"[^>]*>([^<]*)<\/text>/.exec(r.svg);
+    // real Liberation Sans advance widths (em): Ж 0.923, Ω 0.748, ж 0.669; 12 px default font
+    const real = { Ж: 0.923, Ω: 0.748, ж: 0.669 }[l[0]] * 18 * 12;
+    assert.ok(+t[1] - real >= +vb, `${l[0]}: text starts at ${+t[1] - real}, canvas at ${vb}`);
+  }
 });
 
 test('opts.hops draws one hop per crossing of different sources; off by default (CI-30)', async () => {
