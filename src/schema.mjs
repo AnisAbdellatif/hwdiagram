@@ -93,6 +93,7 @@ export function schema() {
     additionalProperties: false,
     properties: {
       title: { type: ['string', 'number'] },
+      caption: { type: ['string', 'number'], description: 'label or text rendered underneath the diagram' },
       notes: { type: 'string', description: 'free text kept in the model (not drawn)' },
       mode: { enum: MODES, description: 'diagram mode (auto-detected as fsm when states/transitions are present)' },
       inputs: { type: 'object', additionalProperties: ioEntry, description: 'name: bit width or {width, label?, side?}' },
@@ -159,6 +160,7 @@ export function schema() {
           spacing: { type: 'number', exclusiveMinimum: 0, maximum: 1000 },
           elk: { type: 'object', additionalProperties: { type: 'string' } },
           hops: { type: 'boolean', description: 'datapath only: draw a hop where wires of different nets cross (API option hops overrides)' },
+          alignLabels: { type: 'boolean', description: 'fsm only: rotate transition labels to align with their arrows (default false)' },
         },
       },
       groups: {

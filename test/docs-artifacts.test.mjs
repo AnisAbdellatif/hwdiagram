@@ -21,6 +21,7 @@ test('every examples/*.yaml has schema header and passes strict validation', () 
 test('schema() covers new spec constructs, limits, mode exclusivity, and $id', () => {
   const s = api.schema();
   assert.equal(s.$id, 'urn:rtldraw:schema:v1');
+  assert.ok(s.properties.caption);
   assert.ok(s.properties.notes);
   assert.ok(Array.isArray(s.properties.inputs.additionalProperties.oneOf));
   assert.ok(s.properties.inputs.additionalProperties.oneOf[1].properties.side);
@@ -33,6 +34,7 @@ test('schema() covers new spec constructs, limits, mode exclusivity, and $id', (
   assert.equal(blk.layer.oneOf[1].maximum, 1000);
   assert.ok(s.properties.groups.additionalProperties.properties.layer);
   assert.ok(s.properties.layout.properties.hops);
+  assert.ok(s.properties.layout.properties.alignLabels);
   assert.ok(s.properties.modules.additionalProperties.properties.groups);
   assert.ok(s.properties.modules.additionalProperties.properties.types);
   assert.equal(s.allOf.length, 2);
@@ -40,7 +42,7 @@ test('schema() covers new spec constructs, limits, mode exclusivity, and $id', (
 
 test('describe() covers core datapath, FSM, layout, module, and block features', () => {
   const d = api.describe();
-  for (const tok of ['notes', 'engine', 'dot', 'elk', 'placement', 'hops', 'layer', 'invert', 'clocks', 'nc', 'modules', 'pipereg', 'dcfifo']) {
+  for (const tok of ['caption', 'notes', 'engine', 'dot', 'elk', 'placement', 'hops', 'alignLabels', 'layer', 'invert', 'clocks', 'nc', 'modules', 'pipereg', 'dcfifo']) {
     assert.ok(d.includes(tok), `describe() missing '${tok}'`);
   }
 });

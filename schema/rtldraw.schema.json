@@ -11,6 +11,13 @@
         "number"
       ]
     },
+    "caption": {
+      "type": [
+        "string",
+        "number"
+      ],
+      "description": "label or text rendered underneath the diagram"
+    },
     "notes": {
       "type": "string",
       "description": "free text kept in the model (not drawn)"
@@ -1301,6 +1308,10 @@
         "hops": {
           "type": "boolean",
           "description": "datapath only: draw a hop where wires of different nets cross (API option hops overrides)"
+        },
+        "alignLabels": {
+          "type": "boolean",
+          "description": "fsm only: rotate transition labels to align with their arrows (default false)"
         }
       }
     },

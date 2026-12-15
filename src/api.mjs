@@ -71,7 +71,7 @@ export async function inspect(spec, opts) {
       from: tr.from, to: tr.to, label: tr.label,
       ...(tr.style && { style: tr.style }),
     }));
-    return { ok: true, mode: 'fsm', errors, warnings, title: model.title, states, transitions, ...(groupList.length && { groups: groupList }), metrics };
+    return { ok: true, mode: 'fsm', errors, warnings, title: model.title, ...(model.caption != null && { caption: model.caption }), states, transitions, ...(groupList.length && { groups: groupList }), metrics };
   }
   const from = new Set(model.nets.map((n) => n.from)), to = new Set(model.nets.map((n) => n.to));
   const dir = (b, p) => b.portDirs?.[p] ?? (from.has(`${b.name}.${p}`) ? 'out' : to.has(`${b.name}.${p}`) ? 'in' : null);
@@ -89,7 +89,7 @@ export async function inspect(spec, opts) {
   const unconnected = Object.values(model.blocks).flatMap((b) => Object.values(b.ports).flat().map((p) => `${b.name}.${p}`))
     .concat(Object.keys(model.ios)).filter((r) => !from.has(r) && !to.has(r));
   const ios = Object.entries(model.ios).map(([name, io]) => ({ name, ...io }));
-  return { ok: true, errors, warnings, title: model.title, ios, blocks, nets, ...(groupList.length && { groups: groupList }), unconnected, metrics };
+  return { ok: true, errors, warnings, title: model.title, ...(model.caption != null && { caption: model.caption }), ios, blocks, nets, ...(groupList.length && { groups: groupList }), unconnected, metrics };
 }
 
 
