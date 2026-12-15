@@ -88,3 +88,12 @@ test('several slice labels on one bus endpoint are stacked, a repeated slice is 
   const { svg } = await render('inputs: {a: 2}\noutputs: {x: 1, y: 1}\nnets: ["a[1] -> x", "a[1] -> y"]\n');
   assert.equal(svg.split('>[1]<').length - 1, 1);
 });
+
+test('measure: per-glyph ASCII widths, average for other glyphs, double for wide ones (CI-29)', async () => {
+  const { measure } = await import('../src/measure.mjs');
+  assert.ok(measure('WWWWWW', 10) > 3 * measure('iiiiii', 10));
+  assert.ok(measure('MAX_DATA', 10) > measure('max_data', 10));
+  assert.equal(measure('é', 10), 5.8);
+  assert.equal(measure('漢', 10), 11.6);
+  assert.equal(measure('ab\nW', 10), measure('W', 10) > measure('ab', 10) ? measure('W', 10) : measure('ab', 10));
+});

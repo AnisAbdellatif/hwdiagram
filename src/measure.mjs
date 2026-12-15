@@ -8,11 +8,23 @@ export const DEFAULT_THEME = {
 // East Asian wide/fullwidth + emoji ranges render ~2 columns wide
 const WIDE = /[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6\u{1F300}-\u{1FAFF}\u{20000}-\u{3FFFD}]/u;
 
-/** approximate rendered width of `str` in px (sans-serif average glyph ~0.58em); multi-line text: the widest line */
+// Helvetica/Arial (= Liberation Sans) advance widths in em for printable ASCII 0x20..0x7E, padded 5% for other sans fonts
+const ASCII = [
+  278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556,
+  556, 556, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778,
+  667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278, 556,
+  556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
+].map((w) => (w / 1000) * 1.05);
+
+/** approximate rendered width of `str` in px (per-glyph for ASCII, 0.58em average for other glyphs, 2x for wide ones); multi-line text: the widest line */
 export function measure(str, fontSize) {
   let n = 0, m = 0;
-  for (const c of String(str ?? '')) { if (c === '\n') { m = Math.max(m, n); n = 0; } else n += WIDE.test(c) ? 2 : 1; }
-  return Math.max(m, n) * fontSize * 0.58;
+  for (const c of String(str ?? '')) {
+    if (c === '\n') { m = Math.max(m, n); n = 0; continue; }
+    const k = c.charCodeAt(0) - 32;
+    n += c.length === 1 && k >= 0 && k < ASCII.length ? ASCII[k] : WIDE.test(c) ? 1.16 : 0.58;
+  }
+  return Math.max(m, n) * fontSize;
 }
 export const LINE = 1.2;   // line height in em
 /** height a multi-line text adds over a single line */
