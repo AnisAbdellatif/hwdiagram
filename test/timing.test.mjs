@@ -81,7 +81,7 @@ test('timing: inspect() reports mode, time window, signals, markers, spans, and 
   assert.equal(res.markers.length, 4);
   assert.deepEqual(res.spans, []);
   assert.deepEqual(res.arrows, []);
-  assert.equal(res.time.durationNs, 2200);
+  assert.equal(res.time.durationNs, 1800);
 });
 
 test('timing: diagnostics catch unknown signals, cycles, mixed-mode keys, out-of-range, duplicates, and dense clocks', async () => {

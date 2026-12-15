@@ -2,10 +2,10 @@
 mode: timing
 time:
   unit: ns
-  duration: 2200ns
-  grid: 100ns
+  duration: 1800ns
+  grid: i2s_sclk
   bands: true
-  width: 760
+  width: 650
 
 signals:
   i2s_sclk:
@@ -19,7 +19,7 @@ signals:
     init: x
     clock: i2s_sclk
     edge: fall
-    start: i2s_sclk.fall[1]
+    start: "i2s_sclk.fall[1]"
     bits: "1100011001100110"
     end: x
   clock:
@@ -32,21 +32,21 @@ signals:
     init: 0
     clock: clock
     at:
-      - "i2s_sclk.fall[18] + 0.2 * clock: pulse"
+      - "clock.rise[74]: pulse"
   ain_right_data:
     init: 0
     clock: clock
     edge: rise
-    start: ain_right_sync.rise
+    start: "ain_right_sync.rise"
     bits: "1100011001100110"
     end: 0
 
 markers:
-  - at: i2s_sclk.rise[1]
+  - at: "i2s_sclk.rise[1]"
     label: MSB
     pos: top
     to: i2s_adc_sdat
-  - at: i2s_sclk.rise[16]
+  - at: "i2s_sclk.rise[16]"
     label: LSB
     pos: top
     to: i2s_adc_sdat
