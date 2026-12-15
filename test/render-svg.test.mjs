@@ -98,6 +98,41 @@ test('several slice labels on one bus endpoint are stacked, a repeated slice is 
   assert.equal(svg.split('>[1]<').length - 1, 1);
 });
 
+const sliceTexts = (svg, str) => [...svg.matchAll(/<text x="([\d.-]+)" y="([\d.-]+)"[^>]*>(\[[^<]*\])<\/text>/g)].filter((m) => !str || m[3] === str).map((m) => ({ x: +m[1], y: +m[2], s: m[3] }));
+const netPts = (svg, name) => {
+  const d = new RegExp(`<path d="([^"]*)"[^>]*data-name="${name.replace(/[[\]]/g, '\\$&').replace('->', '-&gt;')}"`).exec(svg)[1];
+  return [...d.matchAll(/[ML]([\d.-]+) ([\d.-]+)/g)].map((m) => ({ x: +m[1], y: +m[2] }));
+};
+const segDist = (p, pts) => Math.min(...pts.slice(1).map((b, i) => {
+  const a = pts[i], t = Math.max(0, Math.min(1, ((p.x - a.x) * (b.x - a.x) + (p.y - a.y) * (b.y - a.y)) / ((b.x - a.x) ** 2 + (b.y - a.y) ** 2 || 1)));
+  return Math.hypot(p.x - a.x - t * (b.x - a.x), p.y - a.y - t * (b.y - a.y));
+}));
+
+test('slice labels: one per endpoint, slice and end; same slice string on different endpoints both shown (C-63 review #9)', async () => {
+  const r = await render('theme: {fontSize: 25}\ninputs: {a: 1, b: 1}\nblocks: {r: {type: box, ports: {W: [a:2, b:2]}}}\nnets: ["a -> r.a[0]", "b -> r.b[0]"]\n');
+  assert.deepEqual(r.errors, []);
+  assert.equal(sliceTexts(r.svg, '[0]').length, 2);
+  assert.equal(r.metrics.labelCollisions, 0);
+});
+
+test('slice labels sit at their net\'s tap and never overprint, however many share an endpoint (C-63, CI-27 review #10)', async () => {
+  const r = await render('inputs: {y: 12}\noutputs: {a: 4, b: 4, c: 4}\nnets: ["y[3:0] -> a", "y[7:4] -> b", "y[11:8] -> c"]\n');
+  for (const [s, to] of [['[3:0]', 'a'], ['[7:4]', 'b'], ['[11:8]', 'c']]) {
+    const [t] = sliceTexts(r.svg, s), mid = { x: t.x + 12, y: t.y - 4 };
+    const own = segDist(mid, netPts(r.svg, `y${s} -> ${to}`));
+    for (const o of ['a', 'b', 'c'].filter((o) => o !== to)) {
+      // the label is nearer its own wire than the other branches (the shared trunk is common to all)
+      assert.ok(own <= segDist(mid, netPts(r.svg, `y${['[3:0]', '[7:4]', '[11:8]'][['a', 'b', 'c'].indexOf(o)]} -> ${o}`)) + 0.5, `${s} at ${JSON.stringify(t)}`);
+    }
+  }
+  const n = 66, many = await render(`inputs: {${[...Array(n)].map((_, k) => `i${k}: 1`).join(', ')}}\noutputs: {q: ${n}}\nblocks: {r: {type: reg, ports: {W: ["d:${n}"], E: ["q:${n}"]}}}\nnets: [${[...Array(n)].map((_, k) => `"i${k} -> r.d[${k}]"`).join(', ')}, r.q -> q]\n`);
+  assert.deepEqual(many.errors, []);
+  const ts = sliceTexts(many.svg);
+  assert.equal(ts.length, n);
+  assert.equal(new Set(ts.map((t) => `${t.x},${t.y}`)).size, n, 'no two slice labels at one spot');
+  assert.equal(many.metrics.labelCollisions, 0);
+});
+
 test('measure: per-glyph ASCII widths, average for other glyphs, double for wide ones (CI-29)', async () => {
   const { measure } = await import('../src/measure.mjs');
   assert.ok(measure('WWWWWW', 10) > 3 * measure('iiiiii', 10));
