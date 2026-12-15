@@ -547,3 +547,50 @@ test('CI-26: preserve offset/upto source bit ranges and full widths on sliced-on
   assert.ok(s2.nets.includes('x[3:2] -> y[1:0] : 2 x[7:6], y[9:8]'));
   assert.ok(s2.nets.includes('k2_10.y -> y[3:2] : 2 y[11:10]'));
 });
+
+test('CI-23: mixed-direction inout bus preserves both driven output and external input slices', async () => {
+  const { spec, warnings } = fromYosys(load('inout_mixed'));
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /port 'pad' is inout with mixed bit directions/);
+  assert.deepEqual(spec.inputs.pad_1, { width: 1, label: 'pad[1]' });
+  assert.deepEqual(spec.outputs.pad_0, { width: 1, label: 'pad[0]' });
+  assert.ok(spec.nets.includes('not.y -> pad_0 : 1 {bidir}'));
+  assert.ok(spec.nets.includes('pad_1 -> sense : 1 {bidir}'));
+  assert.ok(spec.nets.includes('d -> not.a : 1'));
+
+  const yaml = YAML.stringify(spec);
+  const parsed = parse(yaml);
+  assert.deepEqual(parsed.errors, []);
+  assert.deepEqual(parsed.warnings, []);
+  const h = harness({ 'inout.yaml': yaml });
+  assert.equal(await run(['validate', '--strict', 'inout.yaml'], h.deps), 0);
+  const rendered = await render(spec);
+  assert.deepEqual(rendered.errors, []);
+
+  // Multi-bit contiguous slices with non-zero offset preserve range labels and sub-slicing
+  const multi = {
+    modules: {
+      top: {
+        ports: {
+          d: { direction: 'input', bits: [2, 3] },
+          pad: { direction: 'inout', offset: 4, bits: [4, 5, 6, 7] },
+          sense_hi: { direction: 'output', bits: [7] },
+          sense_lo: { direction: 'output', bits: [6] },
+        },
+        cells: {
+          inv: { type: '$not', port_directions: { A: 'input', Y: 'output' }, connections: { A: [2, 3], Y: [4, 5] } },
+        },
+      },
+    },
+  };
+  const { spec: ms, warnings: mw } = fromYosys(multi);
+  assert.equal(mw.length, 1);
+  assert.deepEqual(ms.outputs.pad_5_4, { width: 2, label: 'pad[5:4]' });
+  assert.deepEqual(ms.inputs.pad_7_6, { width: 2, label: 'pad[7:6]' });
+  assert.ok(ms.nets.includes('inv.y -> pad_5_4 : 2 {bidir}'));
+  assert.ok(ms.nets.includes('pad_7_6[1] -> sense_hi : 1 pad[7] {bidir}'));
+  assert.ok(ms.nets.includes('pad_7_6[0] -> sense_lo : 1 pad[6] {bidir}'));
+  const mp = parse(ms);
+  assert.deepEqual(mp.errors, []);
+  assert.deepEqual(mp.warnings, []);
+});

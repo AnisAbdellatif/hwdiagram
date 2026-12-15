@@ -96,14 +96,14 @@ function convertModule(name, mods, ctx) {
     if (direction === 'output') {
       spec.outputs[n] = ioDecl(n, bits, offset, upto);
       sinks.push({ ref: n, bits, offset, upto });
-      portMap.set(p, { name: n, dir: 'out', width: bits.length });
+      portMap.set(p, { width: bits.length, slices: [{ name: n, lo: 0, len: bits.length, dir: 'out' }] });
     } else if (direction === 'inout') {
       inouts.push({ rawP: p, name: n, bits, offset, upto });
     } else {
       if (direction !== 'input') warnings.push(`port '${p}' is ${direction}; treated as an input`);
       spec.inputs[n] = ioDecl(n, bits, offset, upto);
       bits.forEach((b, i) => drv.set(b, { ref: n, i, w: bits.length, offset, upto }));
-      portMap.set(p, { name: n, dir: 'in', width: bits.length });
+      portMap.set(p, { width: bits.length, slices: [{ name: n, lo: 0, len: bits.length, dir: 'in' }] });
     }
   }
 
@@ -178,11 +178,13 @@ function convertModule(name, mods, ctx) {
         for (const [p, bits] of Object.entries(conn)) {
           const info = sub.portMap.get(p);
           if (Array.isArray(bits) && bits.length > 0) {
-            ports.push([info.name, bits, info.dir]);
-            connected.add(info.name);
+            for (const s of info.slices) {
+              ports.push([s.name, bits.slice(s.lo, s.lo + s.len), s.dir]);
+              connected.add(s.name);
+            }
           }
         }
-        const nc = [...sub.portMap.values()].map((info) => info.name).filter((pn) => !connected.has(pn));
+        const nc = [...sub.portMap.values()].flatMap((info) => info.slices.map((s) => s.name)).filter((pn) => !connected.has(pn));
         block = { type: sub.modKey, ...(nc.length && { nc }) };
         for (const [k, v] of sub.usedModules) usedModules.set(k, v);
         usedModules.set(sub.modKey, sub.spec);
@@ -261,19 +263,41 @@ function convertModule(name, mods, ctx) {
 
   for (const c of cells) for (const [p, bits, d] of c.ports) if (d === 'out') bits.forEach((b, i) => drv.set(b, { ref: `${c.name}.${p}`, i, w: bits.length }));
 
-  // Resolve inout ports after cell outputs: internally driven -> bidirectional output, else bidirectional input.
+  // Resolve inout ports after cell outputs: per-bit/range direction so mixed buses preserve both slices.
   for (const { rawP, name: n, bits, offset, upto } of inouts) {
-    const driven = bits.some((b) => typeof b === 'number' && drv.has(b));
-    if (driven) {
+    const driven = bits.map((b) => (typeof b === 'number' ? drv.has(b) : true));
+    if (driven.every(Boolean)) {
       spec.outputs[n] = ioDecl(n, bits, offset, upto);
       sinks.push({ ref: n, bits, offset, upto, bidir: true });
-      portMap.set(rawP, { name: n, dir: 'out', width: bits.length });
+      portMap.set(rawP, { width: bits.length, slices: [{ name: n, lo: 0, len: bits.length, dir: 'out' }] });
       warnings.push(`port '${rawP}' is inout; drawn as a bidirectional output`);
-    } else {
+    } else if (driven.every((f) => !f)) {
       spec.inputs[n] = ioDecl(n, bits, offset, upto);
       bits.forEach((b, i) => drv.set(b, { ref: n, i, w: bits.length, offset, upto, bidir: true }));
-      portMap.set(rawP, { name: n, dir: 'in', width: bits.length });
+      portMap.set(rawP, { width: bits.length, slices: [{ name: n, lo: 0, len: bits.length, dir: 'in' }] });
       warnings.push(`port '${rawP}' is inout; drawn as a bidirectional input`);
+    } else {
+      const slices = [];
+      for (let i = 0, j; i < bits.length; i = j) {
+        const isOut = driven[i];
+        for (j = i + 1; j < bits.length && driven[j] === isOut; j++);
+        const len = j - i, sliceBits = bits.slice(i, j);
+        const range = fmtRange(i, len, bits.length, offset, upto);
+        const sn = uniq(`${n}_${range.slice(1, -1).replace(':', '_')}`);
+        const decl = { width: len, label: `${n}${range}` };
+        const runOffset = upto ? offset + bits.length - i - len : offset + i;
+        if (isOut) {
+          spec.outputs[sn] = decl;
+          sinks.push({ ref: sn, labelName: n, bits: sliceBits, offset: runOffset, upto, bidir: true });
+          slices.push({ name: sn, lo: i, len, dir: 'out' });
+        } else {
+          spec.inputs[sn] = decl;
+          sliceBits.forEach((b, k) => drv.set(b, { ref: sn, labelName: n, i: k, w: len, offset: runOffset, upto, bidir: true }));
+          slices.push({ name: sn, lo: i, len, dir: 'in' });
+        }
+      }
+      portMap.set(rawP, { width: bits.length, slices });
+      warnings.push(`port '${rawP}' is inout with mixed bit directions; split into bidirectional input and output slices`);
     }
   }
 
@@ -311,7 +335,7 @@ function convertModule(name, mods, ctx) {
       if (isC) {
         const v = bits.slice(i, j).reverse().join(''), lit = `${len}'b${v}`;
         if (!consts.has(lit)) { const k = uniq(`k${len}_${v}`); consts.set(lit, k); spec.blocks[k] = { type: 'const', label: lit }; }
-        const dstRange = len < bits.length && (sink.offset || sink.upto) ? `${ref}${fmtRange(i, len, bits.length, sink.offset, sink.upto)}` : '';
+        const dstRange = len < bits.length && (sink.offset || sink.upto) ? `${sink.labelName ?? ref}${fmtRange(i, len, bits.length, sink.offset, sink.upto)}` : '';
         const lbl = dstRange ? ` ${dstRange}` : '';
         spec.nets.push(`${consts.get(lit)}.y -> ${to} : ${len}${lbl}${style}`);
         (len === bits.length ? fullConn : slicedConn).add(ref);
@@ -319,8 +343,8 @@ function convertModule(name, mods, ctx) {
       else {
         (len === d.w ? fullConn : slicedConn).add(d.ref);
         (len === bits.length ? fullConn : slicedConn).add(ref);
-        const srcRange = len < d.w && (d.offset || d.upto) ? `${d.ref}${fmtRange(d.i, len, d.w, d.offset, d.upto)}` : null;
-        const dstRange = len < bits.length && (sink.offset || sink.upto) ? `${ref}${fmtRange(i, len, bits.length, sink.offset, sink.upto)}` : null;
+        const srcRange = len < d.w && (d.offset || d.upto) ? `${d.labelName ?? d.ref}${fmtRange(d.i, len, d.w, d.offset, d.upto)}` : null;
+        const dstRange = len < bits.length && (sink.offset || sink.upto) ? `${sink.labelName ?? ref}${fmtRange(i, len, bits.length, sink.offset, sink.upto)}` : null;
         const rangeLbl = srcRange && dstRange ? `${srcRange}, ${dstRange}` : srcRange ?? dstRange;
         const rawSig = !rangeLbl ? netNames.internal.get(bits.slice(i, j).join(',')) : null;
         const sig = rawSig ? cleanNetLabel(rawSig) : '';

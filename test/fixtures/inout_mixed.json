@@ -1,0 +1,70 @@
+{
+  "creator": "Yosys 0.66 (git sha1 86f2ddebce7e98ce7cacc27e8a5c14cb53b51b51)",
+  "modules": {
+    "main": {
+      "attributes": {
+        "cells_not_processed": "00000000000000000000000000000001",
+        "src": "test/fixtures/inout_mixed.v:1.1-8.10"
+      },
+      "ports": {
+        "d": {
+          "direction": "input",
+          "bits": [ 2 ]
+        },
+        "pad": {
+          "direction": "inout",
+          "bits": [ 3, 4 ]
+        },
+        "sense": {
+          "direction": "output",
+          "bits": [ 4 ]
+        }
+      },
+      "cells": {
+        "$not$test/fixtures/inout_mixed.v:6$1": {
+          "hide_name": 1,
+          "type": "$not",
+          "parameters": {
+            "A_SIGNED": "00000000000000000000000000000000",
+            "A_WIDTH": "00000000000000000000000000000001",
+            "Y_WIDTH": "00000000000000000000000000000001"
+          },
+          "attributes": {
+            "src": "test/fixtures/inout_mixed.v:6.19-6.21"
+          },
+          "port_directions": {
+            "A": "input",
+            "Y": "output"
+          },
+          "connections": {
+            "A": [ 2 ],
+            "Y": [ 3 ]
+          }
+        }
+      },
+      "netnames": {
+        "d": {
+          "hide_name": 0,
+          "bits": [ 2 ],
+          "attributes": {
+            "src": "test/fixtures/inout_mixed.v:2.9-2.10"
+          }
+        },
+        "pad": {
+          "hide_name": 0,
+          "bits": [ 3, 4 ],
+          "attributes": {
+            "src": "test/fixtures/inout_mixed.v:3.15-3.18"
+          }
+        },
+        "sense": {
+          "hide_name": 0,
+          "bits": [ 4 ],
+          "attributes": {
+            "src": "test/fixtures/inout_mixed.v:4.10-4.15"
+          }
+        }
+      }
+    }
+  }
+}
