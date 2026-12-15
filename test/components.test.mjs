@@ -220,3 +220,42 @@ test('examples/digital_components.yaml parses clean and renders well-formed SVG'
   const svg = renderSvg(await layout(model), model);
   assertWellFormedSvg(svg, 'digital_components');
 });
+
+test('pipereg has 1..16 independent lanes, a shared clock and a tall register outline', async () => {
+  const { model, errors } = parse({
+    clock: 'clock_in', inputs: { a: 12, b: 3 },
+    blocks: { p: { type: 'pipereg', lanes: 2 }, single: { type: 'pipereg' }, last: { type: 'reg' } },
+    nets: ['a -> p.in0', 'b -> p.in1', 'p.out0 -> single.in0', 'p.out1 -> last.d'],
+  });
+  assert.deepEqual(errors, []);
+  assert.deepEqual(model.blocks.p.ports, { W: ['in0', 'in1'], E: ['out0', 'out1'], N: [], S: ['clk'] });
+  assert.deepEqual(model.blocks.single.ports.W, ['in0']);
+  assert.deepEqual(model.nets.filter(n => n.from.startsWith('p.')).map(n => n.width), [12, 3]);
+  assert.ok(model.nets.some(n => n.from === 'clock_in' && n.to === 'p.clk' && n.role === 'clock'));
+  const graph = await layout(model);
+  const p = graph.children.find(n => n.id === 'p');
+  assert.ok(p.height > p.width);
+  assert.match(renderSvg(graph, model), /<path [^>]+stroke-width="1\.2"/);
+  for (const lanes of [0, 17, 1e9]) {
+    const bad = parse({ blocks: { p: { type: 'pipereg', lanes } } });
+    assert.ok(bad.errors.some(e => e.code === 'bad-option'));
+  }
+  assert.equal(parse({ blocks: { p: { type: 'pipereg', lanes: 16 } } }).model.blocks.p.ports.E.length, 16);
+});
+
+test('dcfifo links data widths and combines default and explicit clock triangles', async () => {
+  const { model, errors } = parse({
+    inputs: { data: 24, wr: 1, rd: 1, wc: 1, rc: 1 },
+    outputs: { empty: 1, full: 1 },
+    blocks: { q: { type: 'dcfifo' }, dst: { type: 'op' } },
+    nets: ['data -> q.wdata', 'wr -> q.wr', 'rd -> q.rd', 'wc -> q.wclk', 'rc -> q.rclk',
+      'q.rdata -> dst.a', 'q.full -> full', 'q.empty -> empty'],
+  });
+  assert.deepEqual(errors, []);
+  assert.equal(model.nets.find(n => n.from === 'q.rdata').width, 24);
+  for (const name of ['wr', 'rd', 'wclk', 'rclk', 'empty', 'full']) assert.equal(model.blocks.q.widths[name], 1);
+  model.blocks.q.clocks = ['wclk', 'rd'];
+  const svg = renderSvg(await layout(model), model);
+  assert.doesNotMatch(svg, />(?:rclk|wclk)<\/text>/);
+  assert.equal(svg.match(/<path [^>]*stroke-width="1\.2"/g).length, 3);
+});

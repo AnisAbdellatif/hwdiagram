@@ -120,7 +120,7 @@ function circleDraw(c, { x, y, w, h, ports }, b) {
 const circleOp = (sym, what) => ({
   options: {}, ports: () => ({ W: ['a', 'b'], E: ['y'] }), dirs: sideDirs, label: () => sym,
   size: (b, { f }) => { const d = Math.max(46, f.sym * 2.1); return [d, d]; }, draw: circleDraw,
-  example: `blocks: {u: {type: ${what}}}`, doc: `circled '${sym}' operator, inputs a, b -> output y`,
+  example: `blocks: {u: {type: ${what}}}`, doc: `circled '${sym}'${what === 'cmp' ? ', equal-width inputs, 1-bit y' : ''}`,
 });
 
 function andDraw(c, { x, y, w, h }, b) {
@@ -156,7 +156,7 @@ const nGate = (draw, what) => ({
   options: { n: 'int' }, ports: (b) => ({ W: idx('in', b.n), E: ['y'] }), dirs: sideDirs,
   widthGroups: (b) => [[...idx('in', b.n), 'y']],
   label: () => '', size: gateSize, draw: gateDraw(draw === andDraw ? marked(draw) : draw),
-  example: `blocks: {g: {type: ${what}, n: 3}}`, doc: `${what.toUpperCase()} gate, inputs in0..in{n-1} (n default 2) -> output y`,
+  example: `blocks: {g: {type: ${what}, n: 3}}`, doc: `${what.toUpperCase()} gate, in0..in{n-1} (default n=2)`,
 });
 
 function boxMargins(b, fs) {
@@ -237,13 +237,26 @@ export const REGISTRY = {
     widths: () => ({ en: 1, clk: 1, rst: 1 }), widthGroups: () => [['d', 'q']],
     size: boxSize, margins: boxMargins, draw: boxDraw,
     example: 'blocks: {r: {type: reg, label: count, en: true, rst: async, init: 0}}',
-    doc: 'clocked register: d (+ en when en: true) -> q, clock triangle; clk: true adds S port clk (clk: name wires it from that input); rst: true|async|sync adds S port rst; init: value is shown',
+    doc: 'register with optional en, S clk (true or input name), S rst (true|async|sync) and displayed init',
+  },
+  pipereg: {
+    options: { lanes: 'int', clk: 'clock' }, clocks: ['clk'], label: () => '',
+    ports: (b) => ({ W: idx('in', b.lanes, 1), E: idx('out', b.lanes, 1), S: ['clk'] }), dirs: sideDirs,
+    widths: () => ({ clk: 1 }),
+    widthGroups: (b) => idx('in', b.lanes, 1).map((name, i) => [name, `out${i}`]),
+    size: (b, { f }) => [Math.max(28, measure(b.label, f.op) + 18),
+      Math.max(64, 24 * Math.max(b.ports.W.length, b.ports.E.length) + 28) + (b.label ? f.op + extraH(b.label, f.op) + 6 : 0)],
+    margins: (b, fs) => ({ top: b.label ? fonts(fs).op + extraH(b.label, fonts(fs).op) + 8 : 6, bottom: 14 }),
+    draw: marked((c, { x, y, w, h }, b) => c.S`<rect x="${x}" y="${y}" width="${w}" height="${h}" ${c.paint(b, c.t.reg)}/>`
+      + (b.label ? c.text(x + w / 2, y + c.f.op + 4 + extraH(b.label, c.f.op) / 2, b.label, { sz: c.f.op }) : '')),
+    example: 'blocks: {stage: {type: pipereg, lanes: 2}}',
+    doc: 'pipeline register, inN -> outN per lane (1..16, default 1), shared clk',
   },
   mux: {
     options: { n: 'int', labels: 'list' }, ports: (b) => ({ W: idx('in', b.n), S: ['sel'], E: ['y'] }), dirs: sideDirs,
     widthGroups: (b) => [[...idx('in', b.n), 'y']],
     label: () => '', size: muxSize, draw: muxDraw,
-    example: 'blocks: {m: {type: mux, n: 4, labels: [a, b, c, d]}}', doc: 'multiplexer trapezoid: in0..in{n-1} + sel -> y; labels names the inputs',
+    example: 'blocks: {m: {type: mux, n: 4, labels: [a, b, c, d]}}', doc: 'multiplexer, labels for in0..in{n-1}',
   },
   op: {
     options: { binary: 'bool' }, ports: (b) => ({ W: ['a', ...(b.binary ? ['b'] : [])], E: ['y'] }), dirs: sideDirs,
@@ -293,7 +306,7 @@ export const REGISTRY = {
     options: { n: 'int', labels: 'list' }, ports: (b) => ({ W: ['a'], S: ['sel'], E: idx('y', b.n) }), dirs: sideDirs,
     widthGroups: (b) => [['a', ...idx('y', b.n)]],
     label: () => '', size: muxSize, draw: muxDraw,
-    example: 'blocks: {d: {type: demux, n: 4}}', doc: 'demux trapezoid: a + sel -> y0..y{n-1}; labels names outputs',
+    example: 'blocks: {d: {type: demux, n: 4}}', doc: 'demultiplexer, labels for y0..y{n-1}',
   },
   alu: {
     options: { flags: 'bool' }, ports: (b) => ({ W: ['a', 'b'], S: ['op'], E: ['y', ...(b.flags ? ['flags'] : [])] }), dirs: sideDirs,
@@ -361,6 +374,14 @@ export const REGISTRY = {
     widths: () => ({ wr: 1, rd: 1, full: 1, empty: 1, clk: 1, rst: 1 }), widthGroups: () => [['din', 'dout']], label: (name) => name,
     size: boxSize, margins: boxMargins, draw: boxDraw,
     example: 'blocks: {q: {type: fifo, rst: sync}}', doc: 'FIFO: din, wr, rd -> dout, full, empty; optional S clk/rst',
+  },
+  dcfifo: {
+    options: {}, clocks: ['wclk', 'rclk'], label: (name) => name,
+    ports: () => ({ W: ['wdata', 'wr', 'wclk'], E: ['rdata', 'empty', 'full'], S: ['rd', 'rclk'] }), dirs: sideDirs,
+    widths: () => ({ wr: 1, rd: 1, wclk: 1, rclk: 1, full: 1, empty: 1 }), widthGroups: () => [['wdata', 'rdata']],
+    size: boxSize, margins: boxMargins, draw: boxDraw,
+    example: 'blocks: {q: {type: dcfifo}}',
+    doc: 'dual-clock FIFO with wclk and rclk',
   },
   split: bar('E', 'split', 'o', 'a'),
   concat: bar('W', 'concat', 'in', 'y'),
