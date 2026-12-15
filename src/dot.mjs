@@ -46,27 +46,57 @@ export async function layoutDot(model, size, f, dir) {
     return `subgraph ${gid.get(name)} { label=${box(lw, lh)} labeljust=l margin=16 ${(kids.get(name) ?? []).map(emit).join(' ')} }`;
   };
   const top = [...groupNames, ...Object.keys(model.states)].filter((n) => !model.parent?.[n]);
-  // layers: rank sets hold only ungrouped states (dot ranks clusters separately), so grouped states are placed with
-  // invisible edges: a grouped first/last state against every other state, integer stages pairwise between neighbours.
-  // weight=1: dot drops weight-0 edges that cross a cluster boundary
-  const lay = model.layout ?? {}, ranks = [], byLayer = new Map(), grouped = (n) => model.parent?.[n] != null;
-  for (const s of states) { const l = stateLayer(model, s); if (l != null) (byLayer.get(l) ?? byLayer.set(l, []).get(l)).push(s.name); }
-  const invis = (a, b) => ranks.push(`${sid.get(a)} -> ${sid.get(b)} [style=invis];`);
-  for (const [l, ns] of byLayer) {
-    const free = ns.filter((n) => !grouped(n)).map((n) => sid.get(n));
-    if (free.length) ranks.push(`{rank=${l === 'first' ? 'min' : l === 'last' ? 'max' : 'same'}; ${free.join(' ')}}`);
-    if (l === 'first' || l === 'last') {
-      for (const n of ns.filter(grouped)) for (const o of states) if (stateLayer(model, o) !== l) l === 'first' ? invis(n, o.name) : invis(o.name, n);
-    }
+  // layers. newrank (only when a grouped state has a layer: it reorders other diagrams) lets rank=same reach into clusters, but it ignores rank=min/max for clustered states (and a rank=same
+  // tying them to an ungrouped one). So: ungrouped first/last states take rank=min/max, grouped ones are tied together
+  // and placed before (after) every state they don't already reach along forward edges with invisible edges; stages
+  // are tied by rank=same and chained by one invisible edge each. Real transitions running against the stages get
+  // constraint=false so they can't push (or, in a cycle, flip) the ranks.
+  // shortcut: reachability ignores which forward edge dot reverses to break a cycle without layers, so such a cycle can
+  // still rank a state before a grouped first state; add the invisible edge for every state if that shows up
+  const lay = model.layout ?? {}, ranks = [], byLayer = new Map(), layer = new Map(), grouped = (n) => model.parent?.[n] != null;
+  for (const s of states) {
+    const l = stateLayer(model, s);
+    if (l == null) continue;
+    layer.set(s.name, l);
+    (byLayer.get(l) ?? byLayer.set(l, []).get(l)).push(s.name);
   }
-  const ints = [...byLayer.keys()].filter((k) => typeof k === 'number').sort((a, b) => a - b);
-  for (let i = 1; i < ints.length; i++) for (const a of byLayer.get(ints[i - 1])) for (const b of byLayer.get(ints[i])) invis(a, b);
+  const ord = (l) => (l === 'first' ? -Infinity : l === 'last' ? Infinity : l);   // undefined -> NaN: never ordered
+  const against = (tr) => {
+    const u = layer.get(tr.from), v = layer.get(tr.to);
+    if (v === 'first' && u !== 'first') return grouped(tr.to);   // rank=min already holds an ungrouped first state
+    if (u === 'last' && v !== 'last') return grouped(tr.from);
+    return ord(u) > ord(v);
+  };
+  const ids = (ns) => ns.map((n) => sid.get(n)).join(' ');
+  const invis = (a, b) => ranks.push(`${sid.get(a)} -> ${sid.get(b)} [style=invis weight=0];`);
+  const fwd = new Map(), back = new Map(), link = (a, b) => {
+    (fwd.get(a) ?? fwd.set(a, []).get(a)).push(b);
+    (back.get(b) ?? back.set(b, []).get(b)).push(a);
+  };
+  for (const tr of model.transitions) if (!against(tr)) link(tr.from, tr.to);
+  const stages = [...byLayer.keys()].sort((a, b) => ord(a) - ord(b));
+  for (let i = 1; i < stages.length; i++) { const a = byLayer.get(stages[i - 1])[0], b = byLayer.get(stages[i])[0]; invis(a, b); link(a, b); }
+  const reach = (from, adj) => {
+    const seen = new Set(from), todo = [...from];
+    while (todo.length) for (const m of adj.get(todo.pop()) ?? []) if (!seen.has(m)) { seen.add(m); todo.push(m); }
+    return seen;
+  };
+  for (const l of stages) {
+    const ns = byLayer.get(l), first = l === 'first';
+    if (!first && l !== 'last') { if (ns.length > 1) ranks.push(`{rank=same; ${ids(ns)}}`); continue; }
+    const free = ns.filter((n) => !grouped(n)), held = ns.filter(grouped);
+    if (free.length) ranks.push(`{rank=${first ? 'min' : 'max'}; ${ids(free)}}`);
+    if (!held.length) continue;
+    if (held.length > 1) ranks.push(`{rank=same; ${ids(held)}}`);
+    const seen = reach(held, first ? fwd : back);
+    for (const s of states) if (!seen.has(s.name) && layer.get(s.name) !== l) first ? invis(held[0], s.name) : invis(s.name, held[0]);
+  }
   const edges = model.transitions.map((tr, i) => {
     const lbl = tr.label ? ` label=${box(measure(tr.label, f.bus) + 10, f.bus + extraH(tr.label, f.bus) + 6)}` : '';
-    return `${sid.get(tr.from)} -> ${sid.get(tr.to)} [id="t${i}"${lbl}];`;
+    return `${sid.get(tr.from)} -> ${sid.get(tr.to)} [id="t${i}"${lbl}${against(tr) ? ' constraint=false' : ''}];`;
   });
   const [nodesep, ranksep] = SEP[lay.density] ?? SEP.normal;
-  const src = `digraph { rankdir=${RANKDIR[dir]} nodesep=${nodesep} ranksep=${lay.spacing != null ? pt(lay.spacing) : ranksep} edge [arrowhead=none]
+  const src = `digraph { ${[...layer.keys()].some(grouped) ? 'newrank=true ' : ''}rankdir=${RANKDIR[dir]} nodesep=${nodesep} ranksep=${lay.spacing != null ? pt(lay.spacing) : ranksep} edge [arrowhead=none]
     ${top.map(emit).join('\n')}
     ${ranks.join(' ')}
     ${edges.join('\n')} }`;

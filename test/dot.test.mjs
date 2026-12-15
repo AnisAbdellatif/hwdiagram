@@ -106,3 +106,21 @@ test('smallest fontSize keeps transition labels visible', async () => {
   assert.deepEqual(errors, []);
   assert.match(svg, /font-size="5"[^>]*>go</);
 });
+
+test('dot: grouped initial/first/last states and integer stages hold against opposing transitions (C-58, CI-4 review #4/#7)', async () => {
+  const { parse } = await import('../src/spec.mjs');
+  const at = async (yaml) => { const { model, errors } = parse(yaml); assert.deepEqual(errors, []); return xOf(await layout(model)); };
+  const G = 'groups: {g: {members: [a, b, c]}}\ntransitions: [a -> b, b -> c]\n';
+  for (const c of ['{initial: true}', '{layer: first}']) {
+    const x = await at(`states: {a: {}, b: {}, c: ${c}}\n${G}`);
+    assert.ok(x.c < Math.min(x.a, x.b), `c ${c}: ${JSON.stringify(x)}`);
+  }
+  const l = await at(`states: {a: {initial: true, layer: last}, b: {}, c: {}}\n${G}`);
+  assert.ok(l.a > Math.max(l.b, l.c), JSON.stringify(l));
+  for (const g of ['', 'groups: {g: {members: [a, c]}}\n']) {
+    const x = await at(`states: {a: {layer: 2}, b: {layer: 1}, c: {layer: 0}}\ntransitions: [a -> b, b -> c]\n${g}`);
+    assert.ok(x.c < x.b && x.b < x.a, `${g} ${JSON.stringify(x)}`);
+  }
+  const s = await at('states: {a: {layer: 0}, b: {layer: 0}, c: {layer: 1}}\ngroups: {g: {members: [a, b]}}\ntransitions: [a -> b, b -> c]\n');
+  assert.ok(Math.abs(s.a - s.b) < 1 && s.c > s.a, `same stage, same rank inside a group: ${JSON.stringify(s)}`);
+});
