@@ -77,6 +77,7 @@ function stateSize(s, f) {
 export async function layout(model) {
   const fs = Number({ ...DEFAULT_THEME, ...model.theme }.fontSize), f = fonts(fs);
   const lay = model.layout ?? {}, dir = DIR[lay.direction] ?? 'RIGHT', [inSide, outSide] = IO_SIDE[dir];
+  if (model.mode === 'fsm' && (lay.engine ?? 'dot') === 'dot') return layoutDot(model, (s) => stateSize(s, f), f, dir);   // no ELK options needed
   const sp = DENSITY[lay.density] ?? DENSITY.normal;
   const placementOpts = PLACEMENT[lay.placement] ?? PLACEMENT.straight;
   const spacingOpts = {
@@ -84,7 +85,7 @@ export async function layout(model) {
     'elk.spacing.nodeNode': String(sp.node), 'elk.spacing.edgeEdge': String(sp.ee), 'elk.spacing.edgeNode': String(sp.en),
   };
 
-  const nodeCount = Object.keys(model.states ?? {}).length + Object.keys(model.ios).length + Object.keys(model.blocks).length;
+  const nodeCount = Object.keys(model.states ?? {}).length + Object.keys(model.ios ?? {}).length + Object.keys(model.blocks ?? {}).length;
   const gdefs = model.groups ?? {}, hasGroups = Object.keys(gdefs).length > 0, parent = model.parent ?? {};
   const rootChildren = [], byId = new Map(), groupNodes = new Map();
   for (const g of Object.values(gdefs)) {
@@ -101,7 +102,6 @@ export async function layout(model) {
   const place = (node) => (groupNodes.get(parent[node.id])?.children ?? rootChildren).push(node);
 
   if (model.mode === 'fsm') {
-    if ((lay.engine ?? 'dot') === 'dot') return layoutDot(model, (s) => stateSize(s, f), f, dir);
     const loopStates = new Set(model.transitions.filter((tr) => tr.from === tr.to).map((tr) => tr.from));
     for (const [gn, gnode] of groupNodes) {
       if (gnode.group.members.some((m) => loopStates.has(m))) {

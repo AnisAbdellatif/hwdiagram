@@ -20,7 +20,6 @@ export const extraH = (str, fontSize) => (String(str ?? '').split('\n').length -
 
 import { CLOCKED } from './grammar.mjs';
 
-/** font sizes of each text role, derived from theme.fontSize */
 /** box/reg vertical bands: N-port label row, header (N row + title) and bottom (S labels + clock) */
 export function bands(b, fs) {
   const f = fonts(fs), clocked = CLOCKED.has(b.type);
@@ -29,7 +28,8 @@ export function bands(b, fs) {
   return { hN, hL, titleY: hN + f.title + 4 + hL / 2, top: hN + f.title + 13 + hI + hL, bottom: (b.ports.S.length ? f.port + 8 : 0) + (clocked ? 14 : 6) };
 }
 
-export const fonts =(fs) => ({ port: fs, title: fs + 2, op: fs + 1, io: fs + 1, bus: fs - 1, mux: fs - 2, sym: fs * 2 });
+/** font sizes of each text role, derived from theme.fontSize; small roles never drop below 1px (invisible labels) */
+export const fonts = (fs) => ({ port: fs, title: fs + 2, op: fs + 1, io: fs + 1, bus: Math.max(1, fs - 1), mux: Math.max(1, fs - 2), sym: fs * 2 });
 
 export const validScale = (s) => typeof s === 'number' && Number.isFinite(s) && s > 0 && s <= 20;
 /** output scale from render opts (default 1.6); throws on a bad value */

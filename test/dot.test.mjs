@@ -40,3 +40,69 @@ test('fsm example metrics under dot are non-trivial', async () => {
   const { metrics: m } = await render(readFileSync(new URL('../examples/fsm.yaml', import.meta.url), 'utf8'));
   assert.ok(m.bendCount > 0 && m.backwardEdges > 0, JSON.stringify(m));
 });
+
+import { layout } from '../src/layout.mjs';
+import { renderFsmSvg } from '../src/fsm.mjs';
+import { computeMetrics } from '../src/metrics.mjs';
+
+// hand-built fsm model (states/groups the parser may reject, e.g. a backslash, or fields SPEC adds later)
+const fsmModel = (states, transitions, groups = {}, layout = {}) => {
+  const parent = {};
+  for (const g of Object.values(groups)) for (const m of g.members) parent[m] = g.name;
+  return {
+    mode: 'fsm', theme: {}, layout: { engine: 'dot', ...layout }, parent, groups,
+    states: Object.fromEntries(Object.entries(states).map(([name, s]) => [name, { name, label: name, shape: 'ellipse', ...s }])),
+    transitions: transitions.map(([from, to, label = null], i) => ({ from, to, label, index: i + 1 })),
+  };
+};
+const xOf = (g) => Object.fromEntries(g.children.map((c) => [c.id, c.x + c.width / 2]));
+
+test('dot: backslashes in state and group names survive (synthetic dot ids)', async () => {
+  const m = fsmModel({ 'a\\b': { initial: true }, c: {} }, [['a\\b', 'c', 'x\\y']], { 'g\\x': { name: 'g\\x', label: 'G\\X', members: ['c'] } });
+  const g = await layout(m);
+  assert.deepEqual(g.children.map((c) => c.id).sort(), ['a\\b', 'c']);
+  assert.equal(g.groups[0].group.name, 'g\\x');
+  const svg = renderFsmSvg(g, m);
+  assert.match(svg, />a\\b</);
+  assert.match(svg, />G\\X</);
+});
+
+test('dot: first/last/initial and group layers apply to states inside groups (newrank)', async () => {
+  const m = fsmModel({ a: {}, b: {}, c: {}, d: { layer: 'first' }, e: { initial: true } },
+    [['e', 'a'], ['a', 'b'], ['b', 'c'], ['c', 'd']], { g: { name: 'g', label: 'g', members: ['d', 'e'] } });
+  const x = xOf(await layout(m));
+  assert.ok(x.d <= Math.min(x.a, x.b, x.c) && x.e <= Math.min(x.a, x.b, x.c), JSON.stringify(x));
+  const m2 = fsmModel({ a: { initial: true }, b: {}, c: {}, d: {} }, [['a', 'b'], ['a', 'c'], ['c', 'd']],
+    { g: { name: 'g', label: 'g', members: ['b'], layer: 'last' } });
+  const x2 = xOf(await layout(m2));
+  assert.ok(x2.b >= Math.max(x2.a, x2.c, x2.d), JSON.stringify(x2));
+});
+
+test('dot: integer layers order states as stages', async () => {
+  const m = fsmModel({ x: { layer: 0 }, y: { layer: 1 }, z: { layer: 2 }, w: { layer: 1 } }, [['x', 'z'], ['x', 'y']]);
+  const x = xOf(await layout(m));
+  assert.ok(x.x < x.y && x.y < x.z, JSON.stringify(x));
+  assert.ok(Math.abs(x.y - x.w) < 1, 'same layer, same rank');
+});
+
+test('dot: density and spacing change separation; labels reserve the measured box, never dot font metrics', async () => {
+  const w = async (l) => (await layout(fsmModel({ a: { initial: true }, b: {}, c: {} }, [['a', 'b'], ['a', 'c']], {}, l))).children
+    .reduce((m, c) => Math.max(m, c.x + c.width), 0);
+  assert.ok(await w({ density: 'compact' }) < await w({}));
+  assert.ok(await w({}) < await w({ density: 'wide' }));
+  assert.ok(await w({ spacing: 300 }) > await w({}) + 200);
+  const long = 'WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW';
+  const m = fsmModel({ a: { initial: true }, b: {} }, [['a', 'b', long], ['b', 'a', long]], {}, { direction: 'down' });
+  m.theme = { fontSize: 1e308 };   // would put an exponent in the dot source; now a clear error
+  await assert.rejects(layout(m), /out of range for the dot engine/);
+  m.theme = {};
+  const g = await layout(m), info = {};
+  renderFsmSvg(g, m, info);
+  assert.equal(computeMetrics(g, info, 'down').labelCollisions, 0);
+});
+
+test('fontSize 1 keeps transition labels visible', async () => {
+  const { svg, errors } = await render('theme: {fontSize: 1}\nstates: {A: {initial: true}, B: {}}\ntransitions: ["A -> B: go"]\n');
+  assert.deepEqual(errors, []);
+  assert.match(svg, /font-size="1"[^>]*>go</);
+});
