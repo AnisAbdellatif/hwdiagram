@@ -172,34 +172,52 @@ test('C-42: repeated anonymous cells scale linearly and respect pre-existing suf
   assert.ok(dt < 500, `expected linear-time import for ${n} cells, got ${dt.toFixed(1)}ms`);
 });
 
-test('C-43: Object.prototype keys (__proto__, constructor, toString) do not collide or corrupt output', () => {
-  const json = {
-    modules: {
-      top: {
-        ports: {
-          __proto__: { direction: 'input', bits: [2] },
-          toString: { direction: 'output', bits: [5] },
+test('C-43: Object.prototype keys (__proto__, constructor, toString) do not collide or corrupt output', async () => {
+  const json = JSON.parse(`{
+    "modules": {
+      "top": {
+        "ports": {
+          "__proto__": { "direction": "input", "bits": [2] },
+          "toString": { "direction": "output", "bits": [5] }
         },
-        cells: {
-          c1: {
-            type: 'constructor',
-            port_directions: { A: 'input', toString: 'input', Y: 'output' },
-            connections: { A: [2], toString: [2], Y: [3] },
+        "cells": {
+          "c1": {
+            "type": "constructor",
+            "port_directions": { "A": "input", "toString": "input", "Y": "output" },
+            "connections": { "A": [2], "toString": [2], "Y": [3] }
           },
-          '$add$1': {
-            type: '$add',
-            port_directions: { A: 'input', B: 'input', toString: 'input', Y: 'output' },
-            connections: { A: [3], B: [2], toString: [2], Y: [5] },
-          },
-        },
-      },
-    },
-  };
-  const { spec } = fromYosys(json);
+          "$add$1": {
+            "type": "$add",
+            "port_directions": { "A": "input", "B": "input", "toString": "input", "Y": "output" },
+            "connections": { "A": [3], "B": [2], "toString": [2], "Y": [5] }
+          }
+        }
+      }
+    }
+  }`);
+  assert.ok(Object.hasOwn(json.modules.top.ports, '__proto__'));
+  const { spec, warnings } = fromYosys(json);
+  assert.deepEqual(warnings, []);
+  assert.equal(spec.inputs.__proto___, 1);
+  assert.ok(!Object.hasOwn(spec.inputs, '__proto__'));
+  assert.equal(spec.outputs.toString_, 1);
+  assert.deepEqual([...spec.nets].sort(), [
+    '__proto___ -> add.B : 1',
+    '__proto___ -> add.toString_ : 1',
+    '__proto___ -> c1.A : 1',
+    '__proto___ -> c1.toString_ : 1',
+    'add.Y -> toString_ : 1',
+    'c1.Y -> add.A : 1',
+  ]);
   const yaml = YAML.stringify(spec);
   assert.ok(!yaml.includes('function toString'));
-  assert.deepEqual(parse(spec).errors, []);
-  assert.deepEqual(parse(yaml).errors, []);
+  const ps = parse(spec);
+  assert.deepEqual(ps.errors, []);
+  assert.deepEqual(ps.warnings, []);
+  const py = parse(yaml);
+  assert.deepEqual(py.errors, []);
+  assert.deepEqual(py.warnings, []);
+  assert.equal(await run(['validate', '--strict', 'proto.yaml'], harness({ 'proto.yaml': yaml }).deps), 0);
   assert.equal(spec.blocks.c1.type, 'box');
   assert.equal(spec.blocks.c1.label, 'constructor');
 });
@@ -546,4 +564,220 @@ test('CI-26: preserve offset/upto source bit ranges and full widths on sliced-on
   assert.deepEqual(s2.outputs.y, { width: 4, label: 'y[11:8]' });
   assert.ok(s2.nets.includes('x[3:2] -> y[1:0] : 2 x[7:6], y[9:8]'));
   assert.ok(s2.nets.includes('k2_10.y -> y[3:2] : 2 y[11:10]'));
+});
+
+test('CI-23: mixed-direction inout bus preserves both driven output and external input slices', async () => {
+  const { spec, warnings } = fromYosys(load('inout_mixed'));
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /port 'pad' is inout with mixed bit directions/);
+  assert.deepEqual(spec.inputs.pad_1, { width: 1, label: 'pad[1]' });
+  assert.deepEqual(spec.outputs.pad_0, { width: 1, label: 'pad[0]' });
+  assert.ok(spec.nets.includes('not.y -> pad_0 : 1 {bidir}'));
+  assert.ok(spec.nets.includes('pad_1 -> sense : 1 {bidir}'));
+  assert.ok(spec.nets.includes('d -> not.a : 1'));
+
+  const yaml = YAML.stringify(spec);
+  const parsed = parse(yaml);
+  assert.deepEqual(parsed.errors, []);
+  assert.deepEqual(parsed.warnings, []);
+  const h = harness({ 'inout.yaml': yaml });
+  assert.equal(await run(['validate', '--strict', 'inout.yaml'], h.deps), 0);
+  const rendered = await render(spec);
+  assert.deepEqual(rendered.errors, []);
+
+  // Multi-bit contiguous slices with non-zero offset preserve range labels and sub-slicing
+  const multi = {
+    modules: {
+      top: {
+        ports: {
+          d: { direction: 'input', bits: [2, 3] },
+          pad: { direction: 'inout', offset: 4, bits: [4, 5, 6, 7] },
+          sense_hi: { direction: 'output', bits: [7] },
+          sense_lo: { direction: 'output', bits: [6] },
+        },
+        cells: {
+          inv: { type: '$not', port_directions: { A: 'input', Y: 'output' }, connections: { A: [2, 3], Y: [4, 5] } },
+        },
+      },
+    },
+  };
+  const { spec: ms, warnings: mw } = fromYosys(multi);
+  assert.equal(mw.length, 1);
+  assert.deepEqual(ms.outputs.pad_5_4, { width: 2, label: 'pad[5:4]' });
+  assert.deepEqual(ms.inputs.pad_7_6, { width: 2, label: 'pad[7:6]' });
+  assert.ok(ms.nets.includes('inv.y -> pad_5_4 : 2 {bidir}'));
+  assert.ok(ms.nets.includes('pad_7_6[1] -> sense_hi : 1 pad[7] {bidir}'));
+  assert.ok(ms.nets.includes('pad_7_6[0] -> sense_lo : 1 pad[6] {bidir}'));
+  const mp = parse(ms);
+  assert.deepEqual(mp.errors, []);
+  assert.deepEqual(mp.warnings, []);
+});
+
+test('CI-23: cached submodule reuse respects parser MAX_DEPTH in both instance orders', async () => {
+  const makeChain = (order) => {
+    const modules = {};
+    for (let i = 1; i <= 8; i++) {
+      modules[`l${i}`] = {
+        ports: { a: { direction: 'input', bits: [2] }, y: { direction: 'output', bits: [3] } },
+        cells: {
+          [`u${i + 1}`]: {
+            type: `l${i + 1}`,
+            port_directions: { a: 'input', y: 'output' },
+            connections: { a: [2], y: [3] },
+          },
+        },
+      };
+    }
+    modules.l9 = {
+      ports: { a: { direction: 'input', bits: [2] }, y: { direction: 'output', bits: [3] } },
+      cells: {
+        inv: { type: '$not', port_directions: { A: 'input', Y: 'output' }, connections: { A: [2], Y: [3] } },
+      },
+    };
+    const cells = {};
+    for (const [inst, mod, outBit] of order) {
+      cells[inst] = { type: mod, port_directions: { a: 'input', y: 'output' }, connections: { a: [2], y: [outBit] } };
+    }
+    modules.top = {
+      attributes: { top: '00000000000000000000000000000001' },
+      ports: {
+        a: { direction: 'input', bits: [2] },
+        y_short: { direction: 'output', bits: [3] },
+        y_long: { direction: 'output', bits: [4] },
+      },
+      cells,
+    };
+    return { modules };
+  };
+
+  // Order 1: shallow l5 first (caches l5..l9 of height 5), then deep l1 (l4 has budget 4 -> l5 falls back to box)
+  const shallowFirst = fromYosys(makeChain([['u_short', 'l5', 3], ['u_long', 'l1', 4]]));
+  assert.deepEqual(shallowFirst.warnings, []);
+  assert.equal(shallowFirst.spec.blocks.u_short.type, 'l5');
+  assert.equal(shallowFirst.spec.blocks.u_long.type, 'l1');
+  assert.equal(shallowFirst.spec.modules.l4.blocks.u5.type, 'box');
+  assert.equal(shallowFirst.spec.modules.l4.blocks.u5.label, 'l5');
+  assert.ok(shallowFirst.spec.modules.l9);
+  const yaml1 = YAML.stringify(shallowFirst.spec);
+  assert.deepEqual(parse(yaml1).errors, []);
+  assert.deepEqual(parse(yaml1).warnings, []);
+  assert.equal(await run(['validate', '--strict', 's1.yaml'], harness({ 's1.yaml': yaml1 }).deps), 0);
+
+  // Order 2: deep l1 first (caches l1..l8 with l9 as box), then shallow l5 (reuses cached l5 of height 4)
+  const deepFirst = fromYosys(makeChain([['u_long', 'l1', 4], ['u_short', 'l5', 3]]));
+  assert.deepEqual(deepFirst.warnings, []);
+  assert.equal(deepFirst.spec.blocks.u_long.type, 'l1');
+  assert.equal(deepFirst.spec.blocks.u_short.type, 'l5');
+  assert.equal(deepFirst.spec.modules.l8.blocks.u9.type, 'box');
+  assert.equal(deepFirst.spec.modules.l9, undefined);
+  const yaml2 = YAML.stringify(deepFirst.spec);
+  assert.deepEqual(parse(yaml2).errors, []);
+  assert.deepEqual(parse(yaml2).warnings, []);
+  assert.equal(await run(['validate', '--strict', 's2.yaml'], harness({ 's2.yaml': yaml2 }).deps), 0);
+});
+
+test('CI-23: memory clock polarities decode per-port bits for mixed and uniform vectors', async () => {
+  // Real Yosys memory_collect fixture: posedge clk0 (bit 1) + negedge clk1 (bit 0), WR_CLK_POLARITY = "10"
+  const { spec, warnings } = fromYosys(load('mem_mixed'));
+  assert.deepEqual(warnings, []);
+  const mem = spec.blocks.mem;
+  assert.equal(mem.type, 'ram');
+  assert.deepEqual(mem.clocks, ['WR_CLK_0', 'WR_CLK_1']);
+  assert.deepEqual(mem.invert, ['WR_CLK_0']);
+  assert.ok(mem.ports.W.includes('WR_CLK_0:1'));
+  assert.ok(mem.ports.W.includes('WR_CLK_1:1'));
+  assert.ok(spec.nets.includes('clk1 -> mem.WR_CLK_0 : 1'));
+  assert.ok(spec.nets.includes('clk0 -> mem.WR_CLK_1 : 1'));
+  const yaml = YAML.stringify(spec);
+  assert.deepEqual(parse(yaml).errors, []);
+  assert.deepEqual(parse(yaml).warnings, []);
+  assert.equal(await run(['validate', '--strict', 'mem.yaml'], harness({ 'mem.yaml': yaml }).deps), 0);
+  assert.deepEqual((await render(spec)).errors, []);
+
+  // Uniform vectors keep a single clock port; mixed enable/disabled splits; unknown polarity warns with bit index
+  const makeMem = (params, wrClk = [2, 3]) => fromYosys({
+    modules: {
+      m: {
+        ports: {
+          c0: { direction: 'input', bits: [2] },
+          c1: { direction: 'input', bits: [3] },
+          q: { direction: 'output', bits: [4] },
+        },
+        cells: {
+          u_ram: {
+            type: '$mem_v2',
+            parameters: params,
+            port_directions: { WR_CLK: 'input', RD_DATA: 'output' },
+            connections: { WR_CLK: wrClk, RD_DATA: [4] },
+          },
+        },
+      },
+    },
+  });
+
+  const uniNeg = makeMem({ WR_CLK_ENABLE: '11', WR_CLK_POLARITY: '00' });
+  assert.deepEqual(uniNeg.warnings, []);
+  assert.deepEqual(uniNeg.spec.blocks.u_ram.clocks, ['WR_CLK']);
+  assert.deepEqual(uniNeg.spec.blocks.u_ram.invert, ['WR_CLK']);
+  assert.ok(uniNeg.spec.blocks.u_ram.ports.W.includes('WR_CLK:2'));
+
+  const uniPos = makeMem({ WR_CLK_ENABLE: '11', WR_CLK_POLARITY: '11' });
+  assert.deepEqual(uniPos.warnings, []);
+  assert.deepEqual(uniPos.spec.blocks.u_ram.clocks, ['WR_CLK']);
+  assert.equal(uniPos.spec.blocks.u_ram.invert, undefined);
+  assert.ok(uniPos.spec.blocks.u_ram.ports.W.includes('WR_CLK:2'));
+
+  const halfSync = makeMem({ WR_CLK_ENABLE: '10', WR_CLK_POLARITY: '00' }, ['x', 3]);
+  assert.deepEqual(halfSync.warnings, []);
+  assert.deepEqual(halfSync.spec.blocks.u_ram.clocks, ['WR_CLK_1']);
+  assert.deepEqual(halfSync.spec.blocks.u_ram.invert, ['WR_CLK_1']);
+  assert.ok(halfSync.spec.blocks.u_ram.ports.W.includes('WR_CLK_0:1'));
+
+  const unkPol = makeMem({ WR_CLK_ENABLE: '11', WR_CLK_POLARITY: '1x' });
+  assert.ok(unkPol.warnings.some((w) => /u_ram.*WR_CLK.*bit\(s\) 0/.test(w)));
+});
+
+test('CI-23: parameterized $paramod modules with A/Y ports map to modules instead of generic op', async () => {
+  const { spec, warnings } = fromYosys(load('paramod'));
+  assert.deepEqual(warnings, []);
+  assert.equal(spec.blocks.u_inv.type, 'param_leaf');
+  assert.equal(spec.blocks.u_pass.type, 'param_leaf_2');
+  assert.equal(spec.modules.param_leaf.blocks.not.type, 'not');
+  assert.deepEqual(spec.modules.param_leaf_2.nets, ['A -> Y : 1']);
+  assert.ok(spec.nets.includes('a -> u_inv.A : 1'));
+  assert.ok(spec.nets.includes('u_inv.Y -> y_inv : 1'));
+
+  const yaml = YAML.stringify(spec);
+  assert.deepEqual(parse(yaml).errors, []);
+  assert.deepEqual(parse(yaml).warnings, []);
+  assert.equal(await run(['validate', '--strict', 'p.yaml'], harness({ 'p.yaml': yaml }).deps), 0);
+
+  // Expanding u_inv reveals the inverter inside the parameterized module
+  const expanded = structuredClone(spec);
+  expanded.blocks.u_inv.expand = true;
+  const ep = parse(expanded);
+  assert.deepEqual(ep.errors, []);
+  assert.deepEqual(ep.warnings, []);
+  assert.ok(Object.values(ep.model.blocks).some((b) => b.type === 'not'));
+  assert.deepEqual((await render(expanded)).errors, []);
+
+  // A blackbox $paramod with A/Y ports falls back to a generic box (not an op)
+  const bb = fromYosys({
+    modules: {
+      '$paramod\\ext\\W=1': {
+        attributes: { blackbox: '1', hdlname: 'ext' },
+        ports: { A: { direction: 'input', bits: [2] }, Y: { direction: 'output', bits: [3] } },
+      },
+      top: {
+        attributes: { top: '1' },
+        ports: { a: { direction: 'input', bits: [2] }, y: { direction: 'output', bits: [3] } },
+        cells: {
+          u0: { type: '$paramod\\ext\\W=1', port_directions: { A: 'input', Y: 'output' }, connections: { A: [2], Y: [3] } },
+        },
+      },
+    },
+  });
+  assert.equal(bb.spec.blocks.u0.type, 'box');
+  assert.equal(bb.spec.blocks.u0.label, 'ext');
+  assert.deepEqual(parse(bb.spec).errors, []);
 });
