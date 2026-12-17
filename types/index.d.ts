@@ -125,7 +125,7 @@ export interface LayoutConfig {
   direction?: 'right' | 'down' | 'left' | 'up';
   density?: 'compact' | 'normal' | 'wide';
   placement?: 'straight' | 'compact';
-  engine?: 'auto' | 'dot' | 'circular' | 'elk';
+  engine?: 'auto' | 'grid' | 'dot' | 'circular' | 'elk';
   spacing?: number;
   elk?: Record<string, string>;
   hops?: boolean;

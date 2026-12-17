@@ -1283,11 +1283,12 @@
         "engine": {
           "enum": [
             "auto",
+            "grid",
             "dot",
             "circular",
             "elk"
           ],
-          "description": "fsm only: auto (default; circular for cyclic FSMs, dot otherwise), dot (layered), circular (ring/radial), or elk (orthogonal)"
+          "description": "fsm only: auto (default; circular for cyclic FSMs, dot otherwise), grid (curved, grid placement), dot (layered), circular (ring/radial), or elk (orthogonal)"
         },
         "placement": {
           "enum": [

@@ -1,0 +1,37 @@
+title: AXI Read Channel Master
+mode: fsm
+states:
+  RESET: { initial: true }
+  IDLE: { outputs: "arvalid=0" }
+  ADDR: { outputs: "arvalid=1" }
+  WAIT: {}
+  BEAT: { outputs: "rready=1" }
+  LAST: { accepting: true, outputs: "done=1" }
+  STALL: { outputs: "rready=0" }
+  RETRY: {}
+  ERR: { shape: rounded, outputs: "irq=1" }
+  FLUSH: {}
+transitions:
+  - "RESET -> IDLE : rst_n"
+  - "IDLE -> IDLE : !req"
+  - "IDLE -> ADDR : req"
+  - "ADDR -> ADDR : !arready"
+  - "ADDR -> WAIT : arready"
+  - "WAIT -> BEAT : rvalid"
+  - "BEAT -> BEAT : rvalid && !rlast"
+  - "BEAT -> STALL : !buf_ok"
+  - "STALL -> BEAT : buf_ok"
+  - "BEAT -> LAST : rlast"
+  - "LAST -> IDLE : 1"
+  - "WAIT -> RETRY : timeout"
+  - "RETRY -> ADDR : retries < 3"
+  - "RETRY -> ERR : retries == 3 {color=#c0392b}"
+  - "BEAT -> ERR : rresp != OKAY {color=#c0392b}"
+  - "ERR -> FLUSH : ack"
+  - "FLUSH -> IDLE : empty {dashed}"
+  - "FLUSH -> FLUSH : !empty"
+  - "IDLE -> RESET : soft_rst {dashed}"
+groups:
+  burst:
+    label: Burst
+    members: [WAIT, BEAT, STALL, LAST]

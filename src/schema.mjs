@@ -155,7 +155,7 @@ export function schema() {
         properties: {
           direction: { enum: LAYOUT.direction },
           density: { enum: LAYOUT.density },
-          engine: { enum: LAYOUT.engine, description: 'fsm only: auto (default; circular for cyclic FSMs, dot otherwise), dot (layered), circular (ring/radial), or elk (orthogonal)' },
+          engine: { enum: LAYOUT.engine, description: 'fsm only: auto (default; circular for cyclic FSMs, dot otherwise), grid (curved, grid placement), dot (layered), circular (ring/radial), or elk (orthogonal)' },
           placement: { enum: LAYOUT.placement },
           spacing: { type: 'number', exclusiveMinimum: 0, maximum: 1000 },
           elk: { type: 'object', additionalProperties: { type: 'string' } },
