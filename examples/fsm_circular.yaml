@@ -1,0 +1,46 @@
+# yaml-language-server: $schema=../schema/rtldraw.schema.json
+title: MESI Cache Coherence FSM
+caption: "Figure 1: Circular layout with arrow-aligned labels and elliptical state group"
+mode: fsm
+layout:
+  engine: circular
+  alignLabels: true
+
+states:
+  I:
+    label: INVALID
+    initial: true
+    outputs: "valid=0"
+    fill: "#f9d6d5"
+  S:
+    label: SHARED
+    outputs: "valid=1\ndirty=0"
+    fill: "#d9f0d9"
+  E:
+    label: EXCLUSIVE
+    outputs: "valid=1\ndirty=0"
+    fill: "#dce9f9"
+  M:
+    label: MODIFIED
+    accepting: true
+    outputs: "valid=1\ndirty=1"
+    fill: "#fde9c9"
+
+transitions:
+  - "I -> S : pr_rd / bus_rd"
+  - "I -> E : pr_rd_uniq"
+  - "S -> E : pr_wr / bus_upgr"
+  - "E -> M : pr_wr"
+  - "M -> S : bus_rd / wb {dashed}"
+  - "M -> I : bus_rdx / wb {color=#c0392b, thick}"
+  - "S -> I : bus_rdx {color=#c0392b}"
+  - "E -> I : bus_rdx {color=#c0392b}"
+  - "M -> M : pr_wr"
+
+groups:
+  clean:
+    label: Clean Valid
+    shape: ellipse
+    members: [S, E]
+    fill: "#eef6ff"
+    stroke: "#4a76a8"

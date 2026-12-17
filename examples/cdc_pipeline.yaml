@@ -1,0 +1,58 @@
+# yaml-language-server: $schema=../schema/rtldraw.schema.json
+# Dual-clock FIFO CDC bridge with a multi-lane pipeline register and wire hops.
+title: CDC Pipeline Bridge
+caption: "Dual-clock FIFO crossing with 2-lane pipeline register and wire-crossing hops"
+layout:
+  direction: right
+  hops: true
+
+inputs:
+  wclk: 1
+  rclk: 1
+  din_a: 16
+  din_b: 16
+  wr_en: 1
+  rd_en: 1
+
+outputs:
+  dout_a: 16
+  dout_b: 16
+  fifo_full: 1
+  fifo_empty: 1
+
+blocks:
+  pipe_in: {type: pipereg, label: "Input\nPipe", lanes: 2}
+  cat: {type: concat, parts: [16, 16]}
+  cdc: {type: dcfifo, label: "CDC\nFIFO"}
+  sp: {type: split, parts: [16, 16]}
+  pipe_out: {type: pipereg, label: "Output\nPipe", lanes: 2}
+
+groups:
+  wr_dom:
+    label: Write Clock Domain
+    members: [pipe_in, cat]
+    fill: "#eef6ff"
+    stroke: "#4a76a8"
+  rd_dom:
+    label: Read Clock Domain
+    members: [sp, pipe_out]
+    fill: "#f0faf0"
+    stroke: "#3d7a3d"
+
+nets:
+  - wclk -> pipe_in.clk, cdc.wclk
+  - rclk -> cdc.rclk, pipe_out.clk
+  - din_a -> pipe_in.in0
+  - din_b -> pipe_in.in1
+  - pipe_in.out0 -> cat.in0
+  - pipe_in.out1 -> cat.in1
+  - cat.y -> cdc.wdata
+  - wr_en -> cdc.wr
+  - rd_en -> cdc.rd
+  - cdc.full -> fifo_full
+  - cdc.empty -> fifo_empty
+  - cdc.rdata -> sp.a
+  - sp.o0 -> pipe_out.in0
+  - sp.o1 -> pipe_out.in1
+  - pipe_out.out0 -> dout_a
+  - pipe_out.out1 -> dout_b
