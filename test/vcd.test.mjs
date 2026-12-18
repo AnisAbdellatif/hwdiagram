@@ -317,4 +317,35 @@ test('vcd: review regressions — bounds, initial interval, precision, late wind
   const rBigScope = fromVcd(hdrLines.join('\n'));
   assert.equal(Object.keys(rBigScope.spec.signals).length, 32);
   assert.ok(JSON.stringify(rBigScope.spec).length < 10000);
+
+  // Round-4 M1: 1fs trace ending 1fs past an unobserved rising edge (1350000ns) must NOT invent a 6th segment
+  const fsClk = `$timescale 1fs $end\n$var wire 1 ! c $end\n$enddefinitions $end\n#0 0!\n#150000000000 1!\n#450000000000 0!\n#750000000000 1!\n#1050000000000 0!\n#1350000000001\n`;
+  const rFsClk = fromVcd(fsClk);
+  const rendFsClk = await render(rFsClk.spec);
+  assert.equal(rendFsClk.ok, true, JSON.stringify(rendFsClk.errors));
+  assert.equal(rendFsClk.model.timing.signals[0].segments.length, 5, 'must not invent 6th segment at 1350000ns');
+
+  // Round-4 M2: 1fs pulse in 20ms trace AND 1ps pulse in 20s trace both preserve 3 segments with 0 warnings
+  for (const [ts, endTick] of [['1fs', '20000000000000'], ['1ps', '20000000000000']]) {
+    const vcd = `$timescale ${ts} $end\n$var wire 1 ! p $end\n$enddefinitions $end\n#0 0!\n#1 1!\n#2 0!\n#${endTick}\n`;
+    const rLong = fromVcd(vcd, { detectClocks: false });
+    const rendLong = await render(rLong.spec);
+    assert.equal(rendLong.ok, true, JSON.stringify(rendLong.errors));
+    assert.deepEqual(rendLong.warnings, [], `unexpected warnings for ${ts} pulse in long trace`);
+    assert.equal(rendLong.model.timing.signals[0].segments.length, 3, `pulse vanished for ${ts} long trace`);
+  }
+
+  // Round-4 M4: 32KiB parent scope + 512 sibling scopes with wildcard '*.sig0' does not amplify heap memory
+  const parent32k = 'P'.repeat(32768);
+  const sibLines = ['$timescale 1ns $end', `$scope module ${parent32k} $end`];
+  for (let i = 0; i < 512; i++) {
+    sibLines.push(`$scope module c${i} $end`, `$var wire 1 v${i} sig${i} $end`, '$upscope $end');
+  }
+  sibLines.push('$upscope $end', '$enddefinitions $end', '#0 0v0', '#10 1v0');
+  const sibVcd = sibLines.join('\n');
+  const heapBefore = process.memoryUsage().heapUsed;
+  const rSib = fromVcd(sibVcd, { signals: '*.sig0', detectClocks: false });
+  const heapDelta = process.memoryUsage().heapUsed - heapBefore;
+  assert.deepEqual(Object.keys(rSib.spec.signals), ['sig0']);
+  assert.ok(heapDelta < 4 * 1024 * 1024, `expected bounded heap delta (<4MB), got ${(heapDelta / 1024 / 1024).toFixed(2)}MB`);
 });

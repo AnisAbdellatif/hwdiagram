@@ -1,5 +1,6 @@
 // IEEE 1364 VCD (Value Change Dump) -> hwdiagram timing spec converter.
 import { badName } from './grammar.mjs';
+import { clockSegments, normPhase, timeEps } from './timing.mjs';
 
 const SCALE_NS = { fs: 1e-6, ps: 1e-3, ns: 1, us: 1e3, ms: 1e6, s: 1e9 };
 const UNIT_ORDER = [
@@ -97,11 +98,40 @@ function formatVector(bits, width, radix) {
   return `=0b${padded}`;
 }
 
-/** O(N*M) non-backtracking wildcard matcher supporting '*' and '?' (immune to ReDoS). */
-function matchGlob(pattern, str) {
+/** O(N*M) linear glob matcher directly over dot-joined segment arrays without concatenating path strings. */
+function matchGlobSegments(pattern, segs) {
+  let totalLen = 0;
+  for (let i = 0; i < segs.length; i++) totalLen += segs[i].length + (i > 0 ? 1 : 0);
+
+  const charAt = (pos) => {
+    let cur = pos;
+    for (let i = 0; i < segs.length; i++) {
+      if (i > 0) {
+        if (cur === 0) return '.';
+        cur--;
+      }
+      const seg = segs[i];
+      if (cur < seg.length) return seg[cur];
+      cur -= seg.length;
+    }
+    return '';
+  };
+
+  // Fast literal suffix check after last '*' to skip long parent scopes in O(suffix)
+  const lastStar = pattern.lastIndexOf('*');
+  if (lastStar >= 0 && lastStar < pattern.length - 1) {
+    const sufLen = pattern.length - 1 - lastStar;
+    if (sufLen > totalLen) return false;
+    for (let k = 0; k < sufLen; k++) {
+      const pc = pattern[pattern.length - 1 - k];
+      if (pc !== '?' && pc !== charAt(totalLen - 1 - k)) return false;
+    }
+  }
+
   let pi = 0, si = 0, starIdx = -1, matchIdx = 0;
-  while (si < str.length) {
-    if (pi < pattern.length && (pattern[pi] === '?' || pattern[pi] === str[si])) {
+  while (si < totalLen) {
+    const sc = charAt(si);
+    if (pi < pattern.length && (pattern[pi] === '?' || pattern[pi] === sc)) {
       pi++; si++;
     } else if (pi < pattern.length && pattern[pi] === '*') {
       starIdx = pi++;
@@ -115,6 +145,23 @@ function matchGlob(pattern, str) {
   }
   while (pi < pattern.length && pattern[pi] === '*') pi++;
   return pi === pattern.length;
+}
+
+/** Exact equality against dot-joined segments without allocating a concatenated path string. */
+function equalsSegments(target, segs) {
+  let totalLen = 0;
+  for (let i = 0; i < segs.length; i++) totalLen += segs[i].length + (i > 0 ? 1 : 0);
+  if (target.length !== totalLen) return false;
+  let pos = 0;
+  for (let i = 0; i < segs.length; i++) {
+    if (i > 0) {
+      if (target[pos++] !== '.') return false;
+    }
+    const seg = segs[i];
+    if (!target.startsWith(seg, pos)) return false;
+    pos += seg.length;
+  }
+  return true;
 }
 
 function detectPeriodicClock(initVal, events, startNs, endNs) {
@@ -136,47 +183,44 @@ function detectPeriodicClock(initVal, events, startNs, endNs) {
   if (!(period > 0) || !Number.isFinite(period)) return null;
   const durationNs = endNs - startNs;
   const cycles = Math.max(1, durationNs / period);
-  if (!Number.isFinite(cycles) || cycles > 2000) return null;
+  if (!Number.isFinite(cycles) || cycles > 2000 || cycles > edges.length + 4) return null;
 
   const tol = Math.max(1e-9, period * 1e-4);
-  const edgeEps = Math.min(1e-6, Math.max(1e-15, durationNs * 1e-12));
+
+  // Build exact observed segments using the same local timeEps semantics as timing.mjs
+  const obsSegs = [];
+  let curState = initVal, curT = startNs;
+  for (const ev of edges) {
+    if (ev.t < startNs - timeEps(startNs, ev.t)) { curState = ev.to; continue; }
+    if (ev.t > endNs + timeEps(endNs, ev.t)) break;
+    const t = Math.max(startNs, Math.min(endNs, ev.t));
+    if (t - curT > timeEps(curT, t)) obsSegs.push({ t0: curT, t1: t, state: curState });
+    curState = ev.to;
+    curT = t;
+  }
+  if (endNs - curT > timeEps(curT, endNs) || !obsSegs.length) obsSegs.push({ t0: curT, t1: endNs, state: curState });
 
   // Check duty cycle: time from first rise to immediately following fall
   const firstRise = rises[0];
-  const nextFall = falls.find((f) => f > firstRise + edgeEps);
-  const prevFall = falls.find((f) => f < firstRise - edgeEps);
+  const nextFall = falls.find((f) => f > firstRise + timeEps(firstRise, f));
+  const prevFall = falls.find((f) => f < firstRise - timeEps(firstRise, f));
   const hiDur = nextFall !== undefined ? nextFall - firstRise : (period - (firstRise - prevFall));
   const duty = hiDur / period;
   if (!(duty > 0.05 && duty < 0.95)) return null;
 
-  const obsRises = rises.filter((t) => t > startNs + edgeEps && t < endNs - edgeEps);
-  const obsFalls = falls.filter((t) => t > startNs + edgeEps && t < endNs - edgeEps);
-
-  // Verify any candidate (effPeriod, effPhase, effDuty) reproduces the EXACT observed initial state and every edge in (startNs, endNs)
+  // Validate candidate using the EXACT clockSegments() renderer so synthesized output can never diverge
   const matchesCandidate = (effPeriod, effPhase, effDuty) => {
-    const normP = ((effPhase % 1) + 1) % 1;
-    const probeDt = Math.min(edgeEps, durationNs * 0.01);
-    const rel = ((probeDt / effPeriod - normP) % 1 + 1) % 1;
-    const startState = rel < effDuty - 1e-9 ? '1' : '0';
-    if (startState !== initVal) return false;
-
-    const checkSeries = (offset, obs) => {
-      const spanCycles = durationNs / effPeriod;
-      if (!Number.isFinite(spanCycles) || spanCycles > obs.length + 4) return false;
-      const anchor = startNs + offset * effPeriod;
-      let kMin = Math.floor((startNs + edgeEps - anchor) / effPeriod) + 1;
-      let kMax = Math.ceil((endNs - edgeEps - anchor) / effPeriod) - 1;
-      while (kMin <= kMax && anchor + kMin * effPeriod <= startNs + edgeEps) kMin++;
-      while (kMax >= kMin && anchor + kMax * effPeriod >= endNs - edgeEps) kMax--;
-      const count = kMax >= kMin ? kMax - kMin + 1 : 0;
-      if (!Number.isFinite(count) || count !== obs.length) return false;
-      for (let i = 0; i < count; i++) {
-        const expected = anchor + (kMin + i) * effPeriod;
-        if (Math.abs(obs[i] - expected) > tol) return false;
-      }
-      return true;
-    };
-    return checkSeries(normP, obsRises) && checkSeries(normP + effDuty, obsFalls);
+    const synth = clockSegments(
+      { startNs, periodNs: effPeriod, phase: normPhase(effPhase), duty: effDuty, invert: false },
+      startNs,
+      endNs,
+    );
+    if (synth.length !== obsSegs.length) return false;
+    for (let i = 0; i < synth.length; i++) {
+      if (synth[i].state !== obsSegs[i].state) return false;
+      if (i < synth.length - 1 && Math.abs(synth[i].t1 - obsSegs[i].t1) > tol) return false;
+    }
+    return true;
   };
 
   let phase = ((firstRise - startNs) / period) % 1;
@@ -188,7 +232,6 @@ function detectPeriodicClock(initVal, events, startNs, endNs) {
   const cleanDutyRaw = Math.round(duty * 1e6) / 1e6;
   const cleanDuty = Math.abs(cleanDutyRaw - 0.5) < 1e-12 ? 0.5 : cleanDutyRaw;
 
-  // Prefer clean freq string only if the rounded frequency also passes full revalidation
   const freq = fmtFreq(period, durationNs);
   if (freq) {
     const fm = /^([\d.]+)(GHz|MHz|kHz|Hz)$/.exec(freq);
@@ -282,24 +325,25 @@ export function fromVcd(vcdText, opts = {}) {
 
   if (!vars.length) throw new Error('VCD contains no $var signal declarations');
 
-  const scopePathCache = new Map([[0, '']]);
-  const getScopePath = (scopeId) => {
-    const cached = scopePathCache.get(scopeId);
-    if (cached !== undefined) return cached;
-    const parts = [];
-    for (let id = scopeId; id > 0; id = scopeNodes[id].parent) parts.push(scopeNodes[id].name);
-    parts.reverse();
-    const path = parts.join('.');
-    scopePathCache.set(scopeId, path);
-    return path;
+  const getSegments = (v) => {
+    const segs = [];
+    for (let id = v.scopeId; id > 0; id = scopeNodes[id].parent) segs.push(scopeNodes[id].name);
+    segs.reverse();
+    segs.push(v.leaf);
+    return segs;
   };
-  const getFullPath = (v) => {
-    const sp = getScopePath(v.scopeId);
-    return sp ? `${sp}.${v.leaf}` : v.leaf;
+  const buildScopedName = (v) => {
+    const segs = getSegments(v);
+    let out = '';
+    for (let i = 0; i < segs.length && out.length < 64; i++) {
+      if (i > 0) out += '_';
+      out += segs[i].slice(0, 64 - out.length);
+    }
+    return cleanSigName(out);
   };
   const rawKeyOf = (v) => `${v.scopeId}\0${v.rawRef}\0${v.extraBit}`;
 
-  // 2. Select signals (deduplicate by compact scopeId + declaration identity; avoid materializing full paths unless needed)
+  // 2. Select signals without ever materializing or caching expanded scope path strings
   let selected = [];
   let matchedCount = 0;
   if (opts.signals) {
@@ -313,8 +357,8 @@ export function fromVcd(vcdText, opts = {}) {
       let foundAny = false;
       for (const v of vars) {
         const hit = hasWild
-          ? (matchGlob(req, v.leaf) || (v.scopeId > 0 && matchGlob(req, getFullPath(v))))
-          : (v.leaf === req || (needsScope && getFullPath(v) === req));
+          ? (matchGlobSegments(req, [v.leaf]) || (v.scopeId > 0 && matchGlobSegments(req, getSegments(v))))
+          : (v.leaf === req || (needsScope && equalsSegments(req, getSegments(v))));
         if (!hit) continue;
         foundAny = true;
         const rk = rawKeyOf(v);
@@ -345,7 +389,7 @@ export function fromVcd(vcdText, opts = {}) {
   for (const v of selected) leafCounts.set(v.leaf, (leafCounts.get(v.leaf) ?? 0) + 1);
   const usedNames = new Set();
   const sigInfos = selected.map((v) => {
-    const base = leafCounts.get(v.leaf) > 1 ? cleanSigName(getFullPath(v).replace(/\./g, '_')) : cleanSigName(v.leaf);
+    const base = leafCounts.get(v.leaf) > 1 ? buildScopedName(v) : cleanSigName(v.leaf);
     let name = base, k = 2;
     while (usedNames.has(name)) name = `${base}_${k++}`;
     usedNames.add(name);
@@ -471,7 +515,6 @@ export function fromVcd(vcdText, opts = {}) {
   }
   const durationNs = endNs - startNs;
   const unitInfo = pickUnit(durationNs);
-  const winTol = Math.min(1e-9, Math.max(1e-15, durationNs * 1e-12));
 
   // 5. Build timing spec signals
   const signals = {};
@@ -481,9 +524,9 @@ export function fromVcd(vcdText, opts = {}) {
     let init = preInit.get(s.name);
     const inWin = [];
     for (const c of chgs) {
-      if (c.t <= startNs + winTol) {
+      if (c.t <= startNs + timeEps(startNs, c.t)) {
         init = c.v;
-      } else if (c.t <= endNs + winTol) {
+      } else if (c.t <= endNs + timeEps(endNs, c.t)) {
         const prevVal = inWin.length ? inWin.at(-1).v : init;
         if (c.v !== prevVal) inWin.push(c);
       }

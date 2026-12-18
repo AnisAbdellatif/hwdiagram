@@ -9,8 +9,8 @@ const FREQ_LABEL = { hz: 'Hz', khz: 'kHz', mhz: 'MHz', ghz: 'GHz' };
 const MARKER_POS = ['top', 'bottom'];
 const EDGES = ['rise', 'fall'];
 const MAX_CLOCK_CYCLES = 2000;
-const scaleEps = (spanNs) => Math.max(1e-15, Math.abs(spanNs) * 1e-13);
-const normPhase = (p) => { const m = ((p % 1) + 1) % 1; return m >= 1 - 1e-12 ? 0 : m; };
+export const timeEps = (a, b = a) => Math.max(1e-15, 64 * Number.EPSILON * Math.max(Math.abs(a), Math.abs(b)));
+export const normPhase = (p) => { const m = ((p % 1) + 1) % 1; return m >= 1 - 1e-12 ? 0 : m; };
 
 function parseTimeVal(v, defaultUnit = 'ns') {
   if (typeof v === 'number' && Number.isFinite(v)) {
@@ -73,27 +73,26 @@ function clockEdgeAt(clk, kind, idx) {
   return clk.startNs + (k0 + idx + offset) * clk.periodNs;
 }
 
-function clockSegments(clk, startNs, endNs) {
+export function clockSegments(clk, startNs, endNs) {
   const segs = [], edges = [];
-  const eps = scaleEps(endNs - startNs);
   const kMin = Math.floor((startNs - clk.startNs) / clk.periodNs - clk.phase) - 1;
   const kMax = Math.ceil((endNs - clk.startNs) / clk.periodNs - clk.phase) + 1;
   const maxIter = MAX_CLOCK_CYCLES + 4;
   for (let k = kMin, iter = 0; k <= kMax && iter <= maxIter; k++, iter++) {
     const tr = clk.startNs + (k + clk.phase) * clk.periodNs;
     const tf = clk.startNs + (k + clk.phase + clk.duty) * clk.periodNs;
-    if (tr > startNs + eps && tr < endNs - eps) edges.push(tr);
-    if (tf > startNs + eps && tf < endNs - eps) edges.push(tf);
+    if (tr > startNs + timeEps(startNs, tr) && tr < endNs - timeEps(endNs, tr)) edges.push(tr);
+    if (tf > startNs + timeEps(startNs, tf) && tf < endNs - timeEps(endNs, tf)) edges.push(tf);
   }
   edges.sort((a, b) => a - b);
   let prev = startNs;
-  let state = clockStateAt(clk, startNs + Math.min(eps, (endNs - startNs) * 0.01));
+  let state = clockStateAt(clk, startNs + Math.min(timeEps(startNs, endNs), (endNs - startNs) * 0.01));
   for (const t of edges) {
-    if (t - prev > eps) segs.push({ t0: prev, t1: t, state });
+    if (t - prev > timeEps(prev, t)) segs.push({ t0: prev, t1: t, state });
     state = state === '1' ? '0' : '1';
     prev = t;
   }
-  if (endNs - prev > eps || !segs.length) segs.push({ t0: prev, t1: Math.max(prev, endNs), state });
+  if (endNs - prev > timeEps(prev, endNs) || !segs.length) segs.push({ t0: prev, t1: Math.max(prev, endNs), state });
   return segs;
 }
 
@@ -403,9 +402,8 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
     }
 
     events.sort((a, b) => a.t - b.t);
-    const evEps = scaleEps(durationNs ?? (events.length ? Math.max(Math.abs(events.at(-1).t - events[0].t), Math.abs(events.at(-1).t)) : 1));
     for (let i = 1; i < events.length; i++) {
-      if (Math.abs(events[i].t - events[i - 1].t) <= evEps && events[i].explicit && events[i - 1].explicit) {
+      if (Math.abs(events[i].t - events[i - 1].t) <= timeEps(events[i].t, events[i - 1].t) && events[i].explicit && events[i - 1].explicit) {
         warn('duplicate-event', `signal '${name}': multiple events at the same time (${Math.round(events[i].t * 100) / 100}ns)`, events[i].path);
       }
     }
@@ -463,7 +461,7 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
     const fill = optColour(s0.fill, null, `span #${i + 1}`, [...mp, 'fill']);
     if (t0 !== null && t1 !== null) {
       const a = Math.min(t0, t1), b = Math.max(t0, t1);
-      if (b - a <= scaleEps(durationNs ?? Math.max(Math.abs(b), 1))) warn('bad-timing', `span #${i + 1}: zero-width interval`, mp);
+      if (b - a <= timeEps(a, b)) warn('bad-timing', `span #${i + 1}: zero-width interval`, mp);
       spans.push({ t0: a, t1: b, label, pos, color, ...(fill && { fill }), path: mp });
     }
   });
@@ -492,7 +490,7 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
     for (const sp of spans) if (sp.t1 > maxT) maxT = sp.t1;
     for (const ar of arrows) maxT = Math.max(maxT, ar.t0, ar.t1);
     const step = gridNs ?? Object.values(clocks)[0]?.periodNs ?? 100;
-    durationNs = maxT > tStart + scaleEps(maxT - tStart) ? Math.ceil((maxT - tStart) / step + 1) * step : 10 * step;
+    durationNs = maxT > tStart + timeEps(tStart, maxT) ? Math.ceil((maxT - tStart) / step + 1) * step : 10 * step;
   }
   let tEnd = tStart + durationNs;
   if (!Number.isFinite(durationNs) || !Number.isFinite(tEnd)) {
@@ -500,13 +498,12 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
     durationNs = 1000;
     tEnd = tStart + durationNs;
   }
-  const eps = scaleEps(durationNs);
   if (gridNs !== null && !(durationNs / gridNs <= MAX_CLOCK_CYCLES)) {
     warn('dense-grid', `time.grid has ~${Math.round(durationNs / gridNs)} steps in window (omitted above ${MAX_CLOCK_CYCLES})`, ['time', 'grid']);
     gridNs = null;
   }
 
-  const outOfRange = (t) => t < tStart - eps || t > tEnd + eps;
+  const outOfRange = (t) => t < tStart - timeEps(tStart, t) || t > tEnd + timeEps(tEnd, t);
   for (const m of markers) if (outOfRange(m.t)) warn('timing-out-of-range', `marker '${m.label || 'unnamed'}' falls outside [${tStart}, ${tEnd}]ns`, m.path);
   for (const sp of spans) if (outOfRange(sp.t0) || outOfRange(sp.t1)) warn('timing-out-of-range', `span '${sp.label || 'unnamed'}' extends outside [${tStart}, ${tEnd}]ns`, sp.path);
   for (const ar of arrows) if (outOfRange(ar.t0) || outOfRange(ar.t1)) warn('timing-out-of-range', `arrow '${ar.label || 'unnamed'}' falls outside [${tStart}, ${tEnd}]ns`, ar.path);
@@ -529,14 +526,14 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
     const segments = [];
     let cur = sig.init, curT = tStart;
     for (const ev of allEvs) {
-      if (ev.t < tStart - eps) { cur = ev.val; continue; }
-      if (ev.t > tEnd + eps) break;
+      if (ev.t < tStart - timeEps(tStart, ev.t)) { cur = ev.val; continue; }
+      if (ev.t > tEnd + timeEps(tEnd, ev.t)) break;
       const t = Math.max(tStart, Math.min(tEnd, ev.t));
-      if (t - curT > eps) segments.push({ t0: curT, t1: t, ...cur });
+      if (t - curT > timeEps(curT, t)) segments.push({ t0: curT, t1: t, ...cur });
       cur = ev.val;
       curT = t;
     }
-    if (tEnd - curT > eps || !segments.length) segments.push({ t0: curT, t1: tEnd, ...cur });
+    if (tEnd - curT > timeEps(curT, tEnd) || !segments.length) segments.push({ t0: curT, t1: tEnd, ...cur });
     return { name: sig.name, label: sig.label, sub: sig.sub, kind: sig.kind, ...(sig.fill && { fill: sig.fill }), ...(sig.stroke && { stroke: sig.stroke }), segments };
   }).filter(Boolean);
 
@@ -640,15 +637,14 @@ export function layoutTiming(model) {
     items.forEach((it, idx) => map.set(it.m, lanes[idx]));
     return { map, count };
   };
-  const eps = scaleEps(time.durationNs);
-  const visibleMarkers = markers.filter((m) => m.label && m.t >= time.startNs - eps && m.t <= time.endNs + eps);
+  const visibleMarkers = markers.filter((m) => m.label && m.t >= time.startNs - timeEps(time.startNs, m.t) && m.t <= time.endNs + timeEps(time.endNs, m.t));
   const topMarkers = packMarkerList(visibleMarkers.filter((m) => m.pos === 'top' && (!m.from || m.from === firstSig)));
   const botMarkers = packMarkerList(visibleMarkers.filter((m) => m.pos === 'bottom' && (!m.to || m.to === lastSig)));
   const rowTopMarkers = new Map(signals.map((s) => [s.name, packMarkerList(visibleMarkers.filter((m) => m.pos === 'top' && m.from === s.name && s.name !== firstSig))]));
   const rowBotMarkers = new Map(signals.map((s) => [s.name, packMarkerList(visibleMarkers.filter((m) => m.pos === 'bottom' && m.to === s.name && s.name !== lastSig))]));
 
   const packSpans = (pos) => {
-    const items = spans.filter((sp) => sp.pos === pos && sp.t1 >= time.startNs - eps && sp.t0 <= time.endNs + eps)
+    const items = spans.filter((sp) => sp.pos === pos && sp.t1 >= time.startNs - timeEps(time.startNs, sp.t1) && sp.t0 <= time.endNs + timeEps(time.endNs, sp.t0))
       .map((sp) => {
         const x0 = xOf(Math.max(time.startNs, sp.t0)), x1 = xOf(Math.min(time.endNs, sp.t1));
         const lw = sp.label ? measure(sp.label, ssz) : 0, cx = (x0 + x1) / 2;
@@ -732,7 +728,6 @@ export function renderTimingSvg(g, model, info, opts) {
   const { S, esc, t, ext, text, el, marker: arrowMarker } = cx;
   const { time, markers, spans, arrows } = model.timing;
   const { rows, traceX, traceW, topY, botY, groupGutterW = 0, topMarkers, botMarkers, rowTopMarkers, rowBotMarkers, topSpans, botSpans, rowSpans, labelSz, subSz } = g;
-  const eps = scaleEps(time.durationNs);
   const xOf = (tNs) => traceX + ((tNs - time.startNs) / time.durationNs) * traceW;
   const rowByName = new Map(rows.map((r) => [r.id, r]));
   if (!rows.length) ext(0, topY);
@@ -750,13 +745,13 @@ export function renderTimingSvg(g, model, info, opts) {
     for (let k = kMin, iter = 0; k <= kMax && iter <= maxIter; k++, iter++) {
       const t0 = time.startNs + time.gridPhaseNs + k * step;
       const t1 = time.startNs + time.gridPhaseNs + (k + 1) * step;
-      if (time.lines && t0 >= time.startNs - eps && t0 <= time.endNs + eps) {
+      if (time.lines && t0 >= time.startNs - timeEps(time.startNs, t0) && t0 <= time.endNs + timeEps(time.endNs, t0)) {
         const lx = xOf(t0);
         linesSvg += S`<line x1="${lx}" y1="${topY - 6}" x2="${lx}" y2="${botY + 6}" stroke="${t.muted}" stroke-width="0.6" stroke-dasharray="2 3" opacity="0.5"/>`;
       }
       if (time.bands && Math.abs(k % 2) === 1) {
         const c0 = Math.max(time.startNs, t0), c1 = Math.min(time.endNs, t1);
-        if (c1 - c0 > eps) {
+        if (c1 - c0 > timeEps(c0, c1)) {
           const x0 = xOf(c0), w = xOf(c1) - x0;
           bandsSvg += S`<rect x="${x0}" y="${topY - 6}" width="${w}" height="${botY - topY + 12}" fill="${fill}"/>`;
         }
@@ -798,7 +793,7 @@ export function renderTimingSvg(g, model, info, opts) {
   {
     let hlSvg = '';
     for (const sp of spans) {
-      if (!sp.fill || sp.t1 < time.startNs - eps || sp.t0 > time.endNs + eps) continue;
+      if (!sp.fill || sp.t1 < time.startNs - timeEps(time.startNs, sp.t1) || sp.t0 > time.endNs + timeEps(time.endNs, sp.t0)) continue;
       const x0 = xOf(Math.max(time.startNs, sp.t0)), x1 = xOf(Math.min(time.endNs, sp.t1));
       if (x1 - x0 <= 1) continue;
       const r = rowByName.get(sp.pos);
@@ -820,7 +815,7 @@ export function renderTimingSvg(g, model, info, opts) {
     const maxIter = MAX_CLOCK_CYCLES + 4;
     for (let k = kMin, iter = 0; k <= kMax && iter <= maxIter; k++, iter++) {
       const tNs = time.startNs + time.gridPhaseNs + k * step;
-      if (tNs < time.startNs - eps || tNs > time.endNs + eps) continue;
+      if (tNs < time.startNs - timeEps(time.startNs, tNs) || tNs > time.endNs + timeEps(time.endNs, tNs)) continue;
       const tx = xOf(tNs);
       tickSvg += S`<line x1="${tx}" y1="${botY + 6}" x2="${tx}" y2="${botY + 10}" stroke="${t.muted}" stroke-width="1"/>`;
       const lbl = time.ticks === 'cycles' ? String(k - kMin) : formatTick(tNs, time.unit);
@@ -870,7 +865,7 @@ export function renderTimingSvg(g, model, info, opts) {
     for (let i = 0; i < segs.length; i++) {
       const seg = segs[i];
       const x0 = xOf(seg.t0), x1 = xOf(seg.t1), w = x1 - x0;
-      if (seg.t1 <= seg.t0 + eps) continue;
+      if (seg.t1 <= seg.t0 + timeEps(seg.t0, seg.t1)) continue;
       const prev = i > 0 ? segs[i - 1] : null;
 
       if (seg.state === '0' || seg.state === '1') {
@@ -921,7 +916,7 @@ export function renderTimingSvg(g, model, info, opts) {
   // 3. Vertical dashed markers (MSB / LSB / etc., lane-stacked when close)
   const botMarkerY = tickClearY + 8;
   markers.forEach((m, i) => {
-    if (m.t < time.startNs - eps || m.t > time.endNs + eps) return;
+    if (m.t < time.startNs - timeEps(time.startNs, m.t) || m.t > time.endNs + timeEps(time.endNs, m.t)) return;
     const mx = xOf(m.t);
     const fromRow = m.from ? rowByName.get(m.from) : null;
     const toRow = m.to ? rowByName.get(m.to) : null;
@@ -953,7 +948,7 @@ export function renderTimingSvg(g, model, info, opts) {
   const topSpanBase = topMarkers.count ? topY - 37 - (topMarkers.count - 1) * 16 : topY - 14;
   const botSpanBase = botMarkerY + (botMarkers.count ? 26 + (botMarkers.count - 1) * 16 : 4);
   spans.forEach((sp, i) => {
-    if (sp.t1 < time.startNs - eps || sp.t0 > time.endNs + eps) return;
+    if (sp.t1 < time.startNs - timeEps(time.startNs, sp.t1) || sp.t0 > time.endNs + timeEps(time.endNs, sp.t0)) return;
     const x0 = xOf(Math.max(time.startNs, sp.t0)), x1 = xOf(Math.min(time.endNs, sp.t1));
     if (x1 - x0 <= 2) return;
     const row = rowByName.get(sp.pos);
