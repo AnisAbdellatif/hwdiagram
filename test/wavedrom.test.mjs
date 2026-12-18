@@ -224,4 +224,23 @@ test('wavedrom: review regressions — extreme phases, mixed clock continuations
   assert.equal(rendSubArr.ok, true, JSON.stringify(rendSubArr.errors));
   const ar = rendSubArr.model.timing.arrows[0];
   assert.ok(Math.abs(ar.t0 - 0) < 1e-9 && Math.abs(ar.t1 - 1e-4) < 1e-9, `expected arrow 0 -> 1e-4ns, got ${ar.t0} -> ${ar.t1}`);
+
+  // Round-3 WaveDrom output amplification: 2048-char signal name + 128 repeated edges stay strictly bounded
+  const rAmp = fromWavedrom({
+    signal: [
+      { name: longName, wave: '01.', node: '.a.' },
+      { name: `${longName}_b`, wave: '0.1', node: '..b' },
+    ],
+    edge: Array.from({ length: 128 }, () => 'a->b'),
+  });
+  assert.equal(rAmp.spec.arrows.length, 1);
+  assert.ok(JSON.stringify(rAmp.spec).length < 10000, `amplified spec too large: ${JSON.stringify(rAmp.spec).length} bytes`);
+  const rAmpDistinct = fromWavedrom({
+    signal: [
+      { name: longName, wave: '01.', node: '.a.' },
+      { name: `${longName}_b`, wave: '0.1', node: '..b' },
+    ],
+    edge: Array.from({ length: 128 }, (_, i) => `a->b e${i}`),
+  });
+  assert.ok(JSON.stringify(rAmpDistinct.spec).length < 30000, `distinct-edge spec too large: ${JSON.stringify(rAmpDistinct.spec).length} bytes`);
 });

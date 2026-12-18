@@ -9,7 +9,7 @@ const FREQ_LABEL = { hz: 'Hz', khz: 'kHz', mhz: 'MHz', ghz: 'GHz' };
 const MARKER_POS = ['top', 'bottom'];
 const EDGES = ['rise', 'fall'];
 const MAX_CLOCK_CYCLES = 2000;
-const scaleEps = (spanNs) => Math.min(1e-6, Math.max(1e-15, Math.abs(spanNs) * 1e-9));
+const scaleEps = (spanNs) => Math.max(1e-15, Math.abs(spanNs) * 1e-13);
 const normPhase = (p) => { const m = ((p % 1) + 1) % 1; return m >= 1 - 1e-12 ? 0 : m; };
 
 function parseTimeVal(v, defaultUnit = 'ns') {

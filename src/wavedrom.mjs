@@ -22,9 +22,11 @@ const WD_REG_TYPES = {
 };
 
 const MAX_WAVE_LEN = 4096;
+const MAX_ID_LEN = 64;
+const MAX_EDGES = 256;
 
 function cleanName(raw, fallback = 'sig') {
-  const s = String(raw ?? '').trim().replace(/[^\w/-]/g, '_').replace(/^_+/, '') || fallback;
+  const s = (String(raw ?? '').trim().replace(/[^\w/-]/g, '_').replace(/^_+/, '') || fallback).slice(0, MAX_ID_LEN);
   return badName(s) ? `${s}_` : s;
 }
 
@@ -392,9 +394,12 @@ function fromWavedromTiming(obj, opts, warnings) {
 
   const arrows = [];
   const spans = [];
+  const seenEdges = new Set();
   if (Array.isArray(obj.edge)) {
+    let cappedEdges = false;
     for (const rawEdge of obj.edge) {
       if (typeof rawEdge !== 'string') continue;
+      if (arrows.length + spans.length >= MAX_EDGES) { cappedEdges = true; break; }
       const m = /^\s*(\S)\s*([<~|-]+>?|[-~]+>)\s*(\S)(?:\s+(.*))?$/.exec(rawEdge.trim());
       if (!m) { addWarn(`unrecognized WaveDrom edge '${shortName(rawEdge)}'; skipped`); continue; }
       const [, uCh, op, vCh, lblRaw = ''] = m;
@@ -403,32 +408,39 @@ function fromWavedromTiming(obj, opts, warnings) {
       const label = lblRaw.trim();
       const hasLeft = op.includes('<'), hasRight = op.includes('>');
       if (hasLeft && hasRight) {
-        spans.push({
+        const sp = {
           from: fmtNs(Math.min(u.tNs, v.tNs)),
           to: fmtNs(Math.max(u.tNs, v.tNs)),
           ...(label && { label }),
-        });
+        };
+        const key = `S\0${sp.from}\0${sp.to}\0${sp.label ?? ''}`;
+        if (!seenEdges.has(key)) { seenEdges.add(key); spans.push(sp); }
       } else {
         // Resolve arrow direction from operator (`a<-b` points from b to a)
         const [srcNode, dstNode] = hasLeft && !hasRight ? [v, u] : [u, v];
         const fromExpr = toEdgeExpr(srcNode), toExpr = toEdgeExpr(dstNode);
         if (fromExpr && toExpr) {
-          arrows.push({
+          const ar = {
             from: fromExpr,
             to: toExpr,
             ...(label && { label }),
             ...(op.includes('~') && { dash: '4 3' }),
-          });
+          };
+          const key = `A\0${ar.from}\0${ar.to}\0${ar.label ?? ''}\0${ar.dash ?? ''}`;
+          if (!seenEdges.has(key)) { seenEdges.add(key); arrows.push(ar); }
         } else {
           addWarn(`WaveDrom edge '${shortName(rawEdge)}' targets a constant signal with no edges; rendered as a time span`);
-          spans.push({
+          const sp = {
             from: fmtNs(Math.min(u.tNs, v.tNs)),
             to: fmtNs(Math.max(u.tNs, v.tNs)),
             ...(label && { label }),
-          });
+          };
+          const key = `S\0${sp.from}\0${sp.to}\0${sp.label ?? ''}`;
+          if (!seenEdges.has(key)) { seenEdges.add(key); spans.push(sp); }
         }
       }
     }
+    if (cappedEdges) addWarn(`WaveDrom edge list exceeded maximum ${MAX_EDGES}; remaining edges omitted`);
   }
   if (suppressedWarnings > 0) warnings.push(`... and ${suppressedWarnings} more WaveDrom warnings omitted`);
 

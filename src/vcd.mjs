@@ -25,7 +25,7 @@ function parseTimeOpt(v, defaultUnit = 'ns') {
 }
 
 function cleanSigName(raw) {
-  const s = String(raw).replace(/[^\w/-]/g, '_').replace(/^_+/, '') || 'sig';
+  const s = (String(raw).replace(/[^\w/-]/g, '_').replace(/^_+/, '') || 'sig').slice(0, 64);
   return badName(s) ? `${s}_` : s;
 }
 
@@ -134,8 +134,12 @@ function detectPeriodicClock(initVal, events, startNs, endNs) {
 
   const period = rises[1] - rises[0];
   if (!(period > 0) || !Number.isFinite(period)) return null;
+  const durationNs = endNs - startNs;
+  const cycles = Math.max(1, durationNs / period);
+  if (!Number.isFinite(cycles) || cycles > 2000) return null;
+
   const tol = Math.max(1e-9, period * 1e-4);
-  const edgeEps = Math.min(1e-6, period * 1e-9);
+  const edgeEps = Math.min(1e-6, Math.max(1e-15, durationNs * 1e-12));
 
   // Check duty cycle: time from first rise to immediately following fall
   const firstRise = rises[0];
@@ -144,48 +148,62 @@ function detectPeriodicClock(initVal, events, startNs, endNs) {
   const hiDur = nextFall !== undefined ? nextFall - firstRise : (period - (firstRise - prevFall));
   const duty = hiDur / period;
   if (!(duty > 0.05 && duty < 0.95)) return null;
-  const firstFall = firstRise + hiDur;
 
-  // Count and verify EVERY expected edge strictly inside (startNs + edgeEps, endNs - edgeEps) in O(obs.length) with zero allocation
-  const matchesExpected = (anchor, obs) => {
-    const spanCycles = (endNs - startNs) / period;
-    if (!Number.isFinite(spanCycles) || spanCycles > obs.length + 4) return false;
-    let kMin = Math.floor((startNs + edgeEps - anchor) / period) + 1;
-    let kMax = Math.ceil((endNs - edgeEps - anchor) / period) - 1;
-    while (kMin <= kMax && anchor + kMin * period <= startNs + edgeEps) kMin++;
-    while (kMax >= kMin && anchor + kMax * period >= endNs - edgeEps) kMax--;
-    const count = kMax >= kMin ? kMax - kMin + 1 : 0;
-    if (!Number.isFinite(count) || count !== obs.length) return false;
-    for (let i = 0; i < count; i++) {
-      const expected = anchor + (kMin + i) * period;
-      if (Math.abs(obs[i] - expected) > tol) return false;
-    }
-    return true;
-  };
   const obsRises = rises.filter((t) => t > startNs + edgeEps && t < endNs - edgeEps);
   const obsFalls = falls.filter((t) => t > startNs + edgeEps && t < endNs - edgeEps);
-  if (!matchesExpected(firstRise, obsRises) || !matchesExpected(firstFall, obsFalls)) return null;
 
-  // Verify initial state right after startNs matches the periodic waveform
+  // Verify any candidate (effPeriod, effPhase, effDuty) reproduces the EXACT observed initial state and every edge in (startNs, endNs)
+  const matchesCandidate = (effPeriod, effPhase, effDuty) => {
+    const normP = ((effPhase % 1) + 1) % 1;
+    const probeDt = Math.min(edgeEps, durationNs * 0.01);
+    const rel = ((probeDt / effPeriod - normP) % 1 + 1) % 1;
+    const startState = rel < effDuty - 1e-9 ? '1' : '0';
+    if (startState !== initVal) return false;
+
+    const checkSeries = (offset, obs) => {
+      const spanCycles = durationNs / effPeriod;
+      if (!Number.isFinite(spanCycles) || spanCycles > obs.length + 4) return false;
+      const anchor = startNs + offset * effPeriod;
+      let kMin = Math.floor((startNs + edgeEps - anchor) / effPeriod) + 1;
+      let kMax = Math.ceil((endNs - edgeEps - anchor) / effPeriod) - 1;
+      while (kMin <= kMax && anchor + kMin * effPeriod <= startNs + edgeEps) kMin++;
+      while (kMax >= kMin && anchor + kMax * effPeriod >= endNs - edgeEps) kMax--;
+      const count = kMax >= kMin ? kMax - kMin + 1 : 0;
+      if (!Number.isFinite(count) || count !== obs.length) return false;
+      for (let i = 0; i < count; i++) {
+        const expected = anchor + (kMin + i) * effPeriod;
+        if (Math.abs(obs[i] - expected) > tol) return false;
+      }
+      return true;
+    };
+    return checkSeries(normP, obsRises) && checkSeries(normP + effDuty, obsFalls);
+  };
+
   let phase = ((firstRise - startNs) / period) % 1;
   if (phase < 0) phase += 1;
   if (phase > 0.5) phase -= 1;
-  const rel = ((1e-6 - phase) % 1 + 1) % 1;
-  const expectedInit = rel < duty - 1e-9 ? '1' : '0';
-  if (expectedInit !== initVal) return null;
 
-  // Only round phase/duty when the rounded values keep every edge within tolerance
-  const cycles = Math.max(1, (endNs - startNs) / period);
   const cleanPhaseRaw = Math.round(phase * 1e6) / 1e6;
-  const cleanPhase = Math.abs(cleanPhaseRaw) * period <= tol ? 0 : cleanPhaseRaw;
-  if (Math.abs(cleanPhase - phase) * period > tol) return null;
-
+  const cleanPhase = Math.abs(cleanPhaseRaw) < 1e-12 ? 0 : cleanPhaseRaw;
   const cleanDutyRaw = Math.round(duty * 1e6) / 1e6;
-  const cleanDuty = Math.abs(cleanDutyRaw - 0.5) * period <= tol ? 0.5 : cleanDutyRaw;
-  if (Math.abs(cleanDuty - duty) * period > tol) return null;
-  if (cycles > 2000) return null;
+  const cleanDuty = Math.abs(cleanDutyRaw - 0.5) < 1e-12 ? 0.5 : cleanDutyRaw;
 
-  return { periodNs: period, phase: cleanPhase, duty: cleanDuty };
+  // Prefer clean freq string only if the rounded frequency also passes full revalidation
+  const freq = fmtFreq(period, durationNs);
+  if (freq) {
+    const fm = /^([\d.]+)(GHz|MHz|kHz|Hz)$/.exec(freq);
+    if (fm) {
+      const mul = { GHz: 1e9, MHz: 1e6, kHz: 1e3, Hz: 1 }[fm[2]];
+      const freqPeriodNs = 1e9 / (Number(fm[1]) * mul);
+      if (matchesCandidate(freqPeriodNs, cleanPhase, cleanDuty)) {
+        return { periodNs: period, freq, phase: cleanPhase, duty: cleanDuty };
+      }
+    }
+  }
+  if (matchesCandidate(period, cleanPhase, cleanDuty)) {
+    return { periodNs: period, freq: null, phase: cleanPhase, duty: cleanDuty };
+  }
+  return null;
 }
 
 /**
@@ -211,8 +229,10 @@ export function fromVcd(vcdText, opts = {}) {
 
   let tickNs = 1;
   let timescaleUnit = 'ns';
-  const scopeStack = [];
-  const vars = []; // { id, width, leaf, fullPath, rawKey }
+  // Store scopes in a compact parent-pointer table so long scope names are never duplicated per $var
+  const scopeNodes = [{ parent: -1, name: '' }];
+  let curScopeId = 0;
+  const vars = []; // { id, width, leaf, scopeId, rawRef, extraBit }
 
   // Tokenize header directives ($cmd ... $end)
   const dirRe = /\$(timescale|scope|upscope|var|date|version|comment)\b([\s\S]*?)\$end\b/g;
@@ -231,9 +251,12 @@ export function fromVcd(vcdText, opts = {}) {
       }
     } else if (cmd === 'scope') {
       const parts = trimmed.split(/\s+/);
-      if (parts.length >= 2) scopeStack.push(parts[1]);
+      if (parts.length >= 2) {
+        scopeNodes.push({ parent: curScopeId, name: parts[1] });
+        curScopeId = scopeNodes.length - 1;
+      }
     } else if (cmd === 'upscope') {
-      scopeStack.pop();
+      if (curScopeId > 0) curScopeId = scopeNodes[curScopeId].parent;
     } else if (cmd === 'var') {
       const parts = trimmed.split(/\s+/);
       if (parts.length >= 4) {
@@ -252,18 +275,33 @@ export function fromVcd(vcdText, opts = {}) {
         if (singleInline) leaf = `${singleInline[1]}_${singleInline[2]}`;
         else if (singleSeparate) leaf = `${rawRef}_${singleSeparate[1]}`;
         else leaf = rawRef.replace(/\[[^\]]*\]$/, '');
-        const scopePath = scopeStack.join('.');
-        const fullPath = scopePath ? `${scopePath}.${leaf}` : leaf;
-        const rawKey = `${scopePath}\0${rawRef}\0${extraBit}`;
-        vars.push({ id, width, leaf, fullPath, rawKey });
+        vars.push({ id, width, leaf, scopeId: curScopeId, rawRef, extraBit });
       }
     }
   }
 
   if (!vars.length) throw new Error('VCD contains no $var signal declarations');
 
-  // 2. Select signals (deduplicate by raw declaration identity so `a_0` and `a [0]` never collide)
+  const scopePathCache = new Map([[0, '']]);
+  const getScopePath = (scopeId) => {
+    const cached = scopePathCache.get(scopeId);
+    if (cached !== undefined) return cached;
+    const parts = [];
+    for (let id = scopeId; id > 0; id = scopeNodes[id].parent) parts.push(scopeNodes[id].name);
+    parts.reverse();
+    const path = parts.join('.');
+    scopePathCache.set(scopeId, path);
+    return path;
+  };
+  const getFullPath = (v) => {
+    const sp = getScopePath(v.scopeId);
+    return sp ? `${sp}.${v.leaf}` : v.leaf;
+  };
+  const rawKeyOf = (v) => `${v.scopeId}\0${v.rawRef}\0${v.extraBit}`;
+
+  // 2. Select signals (deduplicate by compact scopeId + declaration identity; avoid materializing full paths unless needed)
   let selected = [];
+  let matchedCount = 0;
   if (opts.signals) {
     const reqs = Array.isArray(opts.signals)
       ? opts.signals.map((s) => String(s).trim()).filter(Boolean)
@@ -271,27 +309,35 @@ export function fromVcd(vcdText, opts = {}) {
     const seenKey = new Set();
     for (const req of reqs) {
       const hasWild = req.includes('*') || req.includes('?');
-      const matches = vars.filter((v) => (
-        hasWild ? (matchGlob(req, v.fullPath) || matchGlob(req, v.leaf))
-          : (v.fullPath === req || v.leaf === req)
-      ));
-      if (!matches.length) { warnings.push(`signal '${req}' not found in VCD`); continue; }
-      for (const v of matches) {
-        if (!seenKey.has(v.rawKey)) { seenKey.add(v.rawKey); selected.push(v); }
+      const needsScope = req.includes('.') || hasWild;
+      let foundAny = false;
+      for (const v of vars) {
+        const hit = hasWild
+          ? (matchGlob(req, v.leaf) || (v.scopeId > 0 && matchGlob(req, getFullPath(v))))
+          : (v.leaf === req || (needsScope && getFullPath(v) === req));
+        if (!hit) continue;
+        foundAny = true;
+        const rk = rawKeyOf(v);
+        if (seenKey.has(rk)) continue;
+        seenKey.add(rk);
+        matchedCount++;
+        if (selected.length < maxSignals) selected.push(v);
       }
+      if (!foundAny) warnings.push(`signal '${req}' not found in VCD`);
     }
     if (!selected.length) throw new Error('none of the requested signals were found in VCD');
   } else {
     const seenKey = new Set();
     for (const v of vars) {
-      if (seenKey.has(v.rawKey)) continue;
-      seenKey.add(v.rawKey);
-      selected.push(v);
+      const rk = rawKeyOf(v);
+      if (seenKey.has(rk)) continue;
+      seenKey.add(rk);
+      matchedCount++;
+      if (selected.length < maxSignals) selected.push(v);
     }
   }
-  if (selected.length > maxSignals) {
-    warnings.push(`VCD matched ${selected.length} signals; keeping first ${maxSignals} (narrow --signals to pick specific ones)`);
-    selected = selected.slice(0, maxSignals);
+  if (matchedCount > maxSignals) {
+    warnings.push(`VCD matched ${matchedCount} signals; keeping first ${maxSignals} (narrow --signals to pick specific ones)`);
   }
 
   // Assign unique, readable hwdiagram signal names (leaf when unique, else scope_leaf)
@@ -299,7 +345,7 @@ export function fromVcd(vcdText, opts = {}) {
   for (const v of selected) leafCounts.set(v.leaf, (leafCounts.get(v.leaf) ?? 0) + 1);
   const usedNames = new Set();
   const sigInfos = selected.map((v) => {
-    const base = leafCounts.get(v.leaf) > 1 ? cleanSigName(v.fullPath.replace(/\./g, '_')) : cleanSigName(v.leaf);
+    const base = leafCounts.get(v.leaf) > 1 ? cleanSigName(getFullPath(v).replace(/\./g, '_')) : cleanSigName(v.leaf);
     let name = base, k = 2;
     while (usedNames.has(name)) name = `${base}_${k++}`;
     usedNames.add(name);
@@ -447,8 +493,7 @@ export function fromVcd(vcdText, opts = {}) {
       const clk = detectPeriodicClock(init, inWin, startNs, endNs);
       if (clk) {
         const entry = {};
-        const freq = fmtFreq(clk.periodNs, durationNs);
-        if (freq) entry.freq = freq;
+        if (clk.freq) entry.freq = clk.freq;
         else entry.period = fmtTime(clk.periodNs, unitInfo);
         if (clk.phase !== 0) entry.phase = clk.phase;
         if (clk.duty !== 0.5) entry.duty = clk.duty;

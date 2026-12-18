@@ -288,4 +288,33 @@ test('vcd: review regressions — bounds, initial interval, precision, late wind
   assert.equal(rFilt.spec.time.start, undefined);
   assert.equal(rFilt.spec.time.duration, '10ns');
   assert.deepEqual(rFilt.spec.signals.s.at, ['5ns: 1']);
+
+  // Round-3 M1: tiny phase offset (5ps in 100ns period, ending at 200.003ns) must NOT snap to 0 or invent a 200ns edge
+  const tinyPhase = `$timescale 1ps $end\n$var wire 1 ! c $end\n$enddefinitions $end\n#0 0!\n#5 1!\n#50005 0!\n#100005 1!\n#150005 0!\n#200003\n`;
+  const rTP = fromVcd(tinyPhase);
+  const rendTP = await render(rTP.spec);
+  assert.equal(rendTP.ok, true, JSON.stringify(rendTP.errors));
+  const segsTP = rendTP.model.timing.signals[0].segments;
+  assert.equal(segsTP.length, 5, `expected 5 segments without invented 200ns edge, got ${JSON.stringify(segsTP)}`);
+  assert.equal(segsTP[0].state, '0');
+  assert.ok(Math.abs(segsTP[0].t1 - 0.005) < 1e-6);
+  assert.equal(segsTP.at(-1).state, '0');
+  assert.ok(Math.abs(segsTP.at(-1).t0 - 150.005) < 1e-6 && Math.abs(segsTP.at(-1).t1 - 200.003) < 1e-6);
+
+  // Round-3 M2: 1fs pulse at ticks 1..2 inside a 1us trace produces 0 warnings and preserves the 3 segments
+  const fsInUs = `$timescale 1fs $end\n$var wire 1 ! p $end\n$enddefinitions $end\n#0 0!\n#1 1!\n#2 0!\n#1000000000\n`;
+  const rFsUs = fromVcd(fsInUs, { detectClocks: false });
+  const rendFsUs = await render(rFsUs.spec);
+  assert.equal(rendFsUs.ok, true, JSON.stringify(rendFsUs.errors));
+  assert.deepEqual(rendFsUs.warnings, []);
+  assert.equal(rendFsUs.model.timing.signals[0].segments.length, 3);
+
+  // Round-3 VCD header memory amplification: 16KB scope with 256 declarations stays compact and bounded
+  const bigScope = 'S'.repeat(16384);
+  const hdrLines = ['$timescale 1ns $end', `$scope module ${bigScope} $end`];
+  for (let i = 0; i < 256; i++) hdrLines.push(`$var wire 1 id${i} sig_${i} $end`);
+  hdrLines.push('$upscope $end', '$enddefinitions $end', '#0 0id0', '#10 1id0');
+  const rBigScope = fromVcd(hdrLines.join('\n'));
+  assert.equal(Object.keys(rBigScope.spec.signals).length, 32);
+  assert.ok(JSON.stringify(rBigScope.spec).length < 10000);
 });
