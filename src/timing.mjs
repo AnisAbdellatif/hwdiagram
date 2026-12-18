@@ -12,7 +12,7 @@ const MAX_CLOCK_CYCLES = 2000;
 export const timeEps = (a, b = a) => Math.max(1e-15, 64 * Number.EPSILON * Math.max(Math.abs(a), Math.abs(b)));
 export const normPhase = (p) => { const m = ((p % 1) + 1) % 1; return m >= 1 - 1e-12 ? 0 : m; };
 
-function parseTimeVal(v, defaultUnit = 'ns') {
+export function parseTimeVal(v, defaultUnit = 'ns') {
   if (typeof v === 'number' && Number.isFinite(v)) {
     const out = v * UNIT_NS[defaultUnit];
     return Number.isFinite(out) ? out : null;
@@ -26,7 +26,7 @@ function parseTimeVal(v, defaultUnit = 'ns') {
   return Number.isFinite(out) ? out : null;
 }
 
-function parseFreqVal(v) {
+export function parseFreqVal(v) {
   if (typeof v !== 'string') return null;
   const m = /^\s*(\d+\.?\d*|\.\d+)(?:e([+-]?\d+))?\s*(hz|khz|mhz|ghz)\s*$/i.exec(v);
   if (!m) return null;

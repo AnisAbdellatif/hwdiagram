@@ -379,4 +379,21 @@ test('vcd: review regressions — bounds, initial interval, precision, late wind
   const dtDeep = Date.now() - tDeep;
   assert.deepEqual(Object.keys(rDeep.spec.signals), ['sig0']);
   assert.ok(dtDeep < 200, `deep-scope wildcard match must be linear (<200ms), took ${dtDeep}ms`);
+
+  // Round-6 #1: 4000 alternating transitions at 4014ns spacing ending at 16,056,000ns (where 0.008028*1e6 has 1-ULP rounding) preserves 4001 segments
+  const clk4014 = ['$timescale 1ns $end', '$var wire 1 ! c $end', '$enddefinitions $end', '#0 0!'];
+  for (let i = 0; i < 4000; i++) clk4014.push(`#${2007 + i * 4014} ${(i + 1) % 2}!`);
+  clk4014.push('#16056000');
+  const r4014 = fromVcd(clk4014.join('\n'));
+  const rend4014 = await render(r4014.spec);
+  assert.equal(rend4014.ok, true, JSON.stringify(rend4014.errors));
+  assert.equal(rend4014.warnings.some((w) => w.code === 'dense-clock'), false, JSON.stringify(rend4014.warnings));
+  assert.equal(rend4014.model.timing.signals[0].segments.length, 4001);
+
+  // Round-6 #2: trailing-wildcard '*sig0*' on deep shared scope scans shared prefix once (linear, <150ms)
+  const tTrail = Date.now();
+  const rTrail = fromVcd(deepVcd, { signals: '*sig0*', detectClocks: false });
+  const dtTrail = Date.now() - tTrail;
+  assert.ok(Object.keys(rTrail.spec.signals).includes('sig0'));
+  assert.ok(dtTrail < 150, `trailing-wildcard deep-scope match must be linear (<150ms), took ${dtTrail}ms`);
 });
