@@ -44,7 +44,8 @@ const layerSchema = {
   ],
   description: `first, last, or a stage index 0..${MAX_LAYER}`,
 };
-const dashSchema = { oneOf: [{ type: 'number', exclusiveMinimum: 0 }, { type: 'string' }] };
+const colourSchema = { type: 'string', maxLength: 128 };
+const dashSchema = { oneOf: [{ type: 'number', exclusiveMinimum: 0 }, { type: 'string', maxLength: 128 }] };
 const ioEntry = {
   oneOf: [
     width,
@@ -73,8 +74,8 @@ export function schema() {
   const common = {
     label: { type: 'string' },
     ports: { type: 'object', propertyNames: sideSchema, additionalProperties: portList },
-    fill: { type: 'string' },
-    stroke: { type: 'string' },
+    fill: colourSchema,
+    stroke: colourSchema,
     dash: dashSchema,
     size: { type: 'array', items: { type: 'number', exclusiveMinimum: 0, maximum: 4000 }, minItems: 2, maxItems: 2 },
     layer: layerSchema,
@@ -83,7 +84,7 @@ export function schema() {
     nc: { ...portNameList, description: 'port names intentionally left unconnected (suppresses unconnected-port warning)' },
     notes: { type: 'string', description: 'free text kept in the model (not drawn)' },
   };
-  const themeProps = Object.fromEntries(Object.entries(DEFAULT_THEME).map(([k, v]) => [k, typeof v === 'number' ? THEME_LIMITS[k] ?? { type: 'number', exclusiveMinimum: 0 } : { type: 'string' }]));
+  const themeProps = Object.fromEntries(Object.entries(DEFAULT_THEME).map(([k, v]) => [k, typeof v === 'number' ? THEME_LIMITS[k] ?? { type: 'number', exclusiveMinimum: 0 } : k === 'font' ? { type: 'string' } : colourSchema]));
   const presets = { enum: Object.keys(THEMES) };
   const s = {
     $schema: 'https://json-schema.org/draft/2020-12/schema',
@@ -135,8 +136,8 @@ export function schema() {
                 initial: { type: 'boolean' },
                 accepting: { type: 'boolean' },
                 shape: { enum: STATE_SHAPES },
-                fill: { type: 'string' },
-                stroke: { type: 'string' },
+                fill: colourSchema,
+                stroke: colourSchema,
                 dash: dashSchema,
                 layer: layerSchema,
               },
@@ -173,8 +174,8 @@ export function schema() {
             members: { type: 'array', items: { type: 'string' } },
             groups: { type: 'array', items: { type: 'string' } },
             shape: { enum: GROUP_SHAPES, description: 'group outline shape: rect (default rounded rectangle), ellipse, or circle' },
-            fill: { type: 'string' },
-            stroke: { type: 'string' },
+            fill: colourSchema,
+            stroke: colourSchema,
             dash: dashSchema,
             layer: layerSchema,
           },
@@ -227,8 +228,8 @@ export function schema() {
                 seq: { type: 'array' },
                 end: { type: ['string', 'number', 'boolean', 'object'] },
                 at: { oneOf: [{ type: 'array' }, { type: 'object' }] },
-                fill: { type: 'string' },
-                stroke: { type: 'string' },
+                fill: colourSchema,
+                stroke: colourSchema,
               },
             },
           ],
@@ -246,7 +247,7 @@ export function schema() {
             pos: { enum: ['top', 'bottom'] },
             from: { type: 'string' },
             to: { type: 'string' },
-            color: { type: 'string' },
+            color: colourSchema,
             dash: dashSchema,
           },
         },
@@ -262,8 +263,8 @@ export function schema() {
             to: { type: ['number', 'string'] },
             label: { type: ['string', 'number'] },
             pos: { type: 'string' },
-            color: { type: 'string' },
-            fill: { type: 'string', description: 'optional translucent vertical highlight fill across the span window' },
+            color: colourSchema,
+            fill: { ...colourSchema, description: 'optional translucent vertical highlight fill across the span window' },
           },
         },
       },
@@ -277,7 +278,7 @@ export function schema() {
             from: { type: 'string' },
             to: { type: 'string' },
             label: { type: ['string', 'number'] },
-            color: { type: 'string' },
+            color: colourSchema,
             dash: dashSchema,
           },
         },
@@ -302,8 +303,8 @@ export function schema() {
           desc: { type: 'string', description: 'field description (shown in hover tooltip and optional legend)' },
           reserved: { type: 'boolean' },
           type: { enum: ['box', 'reg', 'op', 'gate', 'muted'] },
-          fill: { type: 'string' },
-          stroke: { type: 'string' },
+          fill: colourSchema,
+          stroke: colourSchema,
           dash: dashSchema,
           rotate: { type: 'boolean', description: 'rotate narrow field label vertically by -90 deg' },
         };

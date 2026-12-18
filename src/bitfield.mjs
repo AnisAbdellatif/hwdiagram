@@ -459,20 +459,22 @@ export function layoutBitfield(model) {
     if (ri + 1 < bf.registers.length) y += 18;
   }
 
-  // Optional legend table entries (all non-reserved fields that have a desc, or all named fields)
+  // Optional legend table entries (show register name/label once on the first row of each register)
   const legendRows = [];
   if (bf.legend) {
     for (const reg of bf.registers) {
+      let firstOfReg = true;
       for (const f of reg.fields) {
         if (f.reserved && !f.desc) continue;
         legendRows.push({
-          reg: bf.registers.length > 1 ? (reg.label || reg.name || '') : '',
+          reg: bf.registers.length > 1 && firstOfReg ? (reg.label || reg.name || '') : '',
           bits: f.hi === f.lo ? `[${f.lo}]` : `[${f.hi}:${f.lo}]`,
           name: f.reserved ? 'Reserved' : f.name,
           access: f.access ?? '',
           reset: f.reset ?? '',
           desc: f.desc ?? '',
         });
+        firstOfReg = false;
       }
     }
   }

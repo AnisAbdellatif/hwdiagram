@@ -232,10 +232,12 @@
             }
           },
           "fill": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 128
           },
           "stroke": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 128
           },
           "dash": {
             "oneOf": [
@@ -244,7 +246,8 @@
                 "exclusiveMinimum": 0
               },
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 128
               }
             ]
           },
@@ -1209,10 +1212,12 @@
                 ]
               },
               "fill": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 128
               },
               "stroke": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 128
               },
               "dash": {
                 "oneOf": [
@@ -1221,7 +1226,8 @@
                     "exclusiveMinimum": 0
                   },
                   {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 128
                   }
                 ]
               },
@@ -1348,10 +1354,12 @@
             "description": "group outline shape: rect (default rounded rectangle), ellipse, or circle"
           },
           "fill": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 128
           },
           "stroke": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 128
           },
           "dash": {
             "oneOf": [
@@ -1360,7 +1368,8 @@
                 "exclusiveMinimum": 0
               },
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 128
               }
             ]
           },
@@ -1414,37 +1423,48 @@
               "type": "string"
             },
             "stroke": {
-              "type": "string"
+              "type": "string",
+              "maxLength": 128
             },
             "bg": {
-              "type": "string"
+              "type": "string",
+              "maxLength": 128
             },
             "text": {
-              "type": "string"
+              "type": "string",
+              "maxLength": 128
             },
             "bubble": {
-              "type": "string"
+              "type": "string",
+              "maxLength": 128
             },
             "box": {
-              "type": "string"
+              "type": "string",
+              "maxLength": 128
             },
             "reg": {
-              "type": "string"
+              "type": "string",
+              "maxLength": 128
             },
             "op": {
-              "type": "string"
+              "type": "string",
+              "maxLength": 128
             },
             "gate": {
-              "type": "string"
+              "type": "string",
+              "maxLength": 128
             },
             "muted": {
-              "type": "string"
+              "type": "string",
+              "maxLength": 128
             },
             "groupFill": {
-              "type": "string"
+              "type": "string",
+              "maxLength": 128
             },
             "groupStroke": {
-              "type": "string"
+              "type": "string",
+              "maxLength": 128
             },
             "fontSize": {
               "type": "number",
@@ -1532,10 +1552,12 @@
             }
           },
           "fill": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 128
           },
           "stroke": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 128
           },
           "dash": {
             "oneOf": [
@@ -1544,7 +1566,8 @@
                 "exclusiveMinimum": 0
               },
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 128
               }
             ]
           },
@@ -1846,10 +1869,12 @@
                 ]
               },
               "fill": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 128
               },
               "stroke": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 128
               }
             }
           }
@@ -1890,7 +1915,8 @@
             "type": "string"
           },
           "color": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 128
           },
           "dash": {
             "oneOf": [
@@ -1899,7 +1925,8 @@
                 "exclusiveMinimum": 0
               },
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 128
               }
             ]
           }
@@ -1938,10 +1965,12 @@
             "type": "string"
           },
           "color": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 128
           },
           "fill": {
             "type": "string",
+            "maxLength": 128,
             "description": "optional translucent vertical highlight fill across the span window"
           }
         }
@@ -1970,7 +1999,8 @@
             ]
           },
           "color": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 128
           },
           "dash": {
             "oneOf": [
@@ -1979,7 +2009,8 @@
                 "exclusiveMinimum": 0
               },
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 128
               }
             ]
           }
@@ -2102,10 +2133,12 @@
                 ]
               },
               "fill": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 128
               },
               "stroke": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 128
               },
               "dash": {
                 "oneOf": [
@@ -2114,7 +2147,8 @@
                     "exclusiveMinimum": 0
                   },
                   {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 128
                   }
                 ]
               },
@@ -2222,10 +2256,12 @@
                 ]
               },
               "fill": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 128
               },
               "stroke": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 128
               },
               "dash": {
                 "oneOf": [
@@ -2234,7 +2270,8 @@
                     "exclusiveMinimum": 0
                   },
                   {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 128
                   }
                 ]
               },

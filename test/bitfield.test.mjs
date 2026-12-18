@@ -192,4 +192,20 @@ test('bitfield: review regressions — empty registers, conflicting sizing, unba
   assert.ok(rHugeReg.svg.length < 250 * 1024, `huge register name must not amplify across 256 fields (<250KB), got ${(rHugeReg.svg.length / 1024).toFixed(0)}KB`);
   const hugeIds = [...rHugeReg.svg.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
   assert.equal(new Set(hugeIds).size, hugeIds.length, 'bounded field IDs must remain unique');
+
+  // Round-15: multi-register legend prints each register name/label only once (no 256x amplification for huge name or huge label)
+  for (const regDef of [
+    { name: '&'.repeat(10000), fields: hugeRegFields },
+    { name: 'R0', label: '&'.repeat(10000), fields: hugeRegFields },
+  ]) {
+    const rLeg = await render({
+      mode: 'bitfield',
+      bits: 256,
+      lanes: 8,
+      legend: true,
+      registers: [regDef, { name: 'R1', fields: [{ bits: '255:0', name: 'ALL' }] }],
+    });
+    assert.equal(rLeg.ok, true, JSON.stringify(rLeg.errors));
+    assert.ok(rLeg.svg.length < 400 * 1024, `multi-register legend must not repeat huge reg name/label (<400KB), got ${(rLeg.svg.length / 1024).toFixed(0)}KB`);
+  }
 });
