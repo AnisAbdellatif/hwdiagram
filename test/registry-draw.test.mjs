@@ -89,3 +89,49 @@ test('inverted ports touch the block and wires meet the outer circle edges', asy
   near(wires.b.at(-1), x - 6.4);
   near(wires['g.y'][0], x + width + 6.4);
 });
+
+async function inputGeometry(block, port, width = 1) {
+  const { model, errors } = parse({ inputs: { i: width }, blocks: { g: block }, nets: ['i -> g.' + port] });
+  assert.deepEqual(errors, []);
+  const graph = await layout(model), svg = renderSvg(graph, model);
+  const { x, y, width: w, height: h } = graph.children.find(n => n.id === 'g');
+  const [, path, stroke] = /<path d="([^"]+)" [^>]*stroke-width="([^"]+)"[^>]*class="rtldraw-net"/.exec(svg);
+  const [ex, ey] = path.split('L').at(-1).split(' ').map(Number);
+  const circle = /<circle cx="([^"]+)" cy="([^"]+)" r="3\.2"/.exec(svg);
+  return { w, h, ex: ex - x, ey: ey - y, stroke: Number(stroke), svg,
+    ...(circle && { cx: Number(circle[1]) - x, cy: Number(circle[2]) - y }) };
+}
+
+test('diamond bus keeps its width and ends at the sloped outline', async () => {
+  const g = await inputGeometry({ type: 'box', shape: 'diamond', ports: { W: ['a', 'b'] } }, 'a', 8);
+  assert.ok(Math.abs(g.ex - Math.abs(g.ey - g.h / 2) * g.w / g.h) < 0.15);
+  assert.equal(g.stroke, 3);
+  assert.doesNotMatch(g.svg, /<line [^>]*stroke-width="1\.4"/);
+});
+
+test('north ports follow the angled corners of a hexagon', async () => {
+  const g = await inputGeometry({ type: 'box', shape: 'hexagon', size: [100, 100],
+    ports: { N: ['a', 'b', 'c', 'd', 'e'] } }, 'a');
+  assert.ok(g.ex < 25 && Math.abs(g.ey - (50 - 2 * g.ex)) < 0.16);
+});
+
+test('inverted inputs touch sloped and curved outlines, including the outer XOR arc', async () => {
+  const ports = { W: ['a', 'b', 'c'] };
+  for (const [block, port, outline] of [
+    [{ type: 'box', shape: 'diamond', ports }, 'a', (u, w, h) => [w * Math.abs(u - 0.5), h * u]],
+    [{ type: 'box', shape: 'ellipse', ports }, 'a', (u, w, h) => [w * (0.5 - Math.sqrt(u * (1 - u))), h * u]],
+    ...['xor', 'xnor'].map(type => [{ type }, 'in0', (u, w, h) => [0.44 * u * (1 - u) * (w - (type === 'xor' ? 6 : 13)), h * u]]),
+    ...['mux', 'demux'].map(type => [{ type }, 'sel', (u, w, h) => [w * u, h - Math.min(14, h * 0.18) * (type === 'mux' ? u : 1 - u)]]),
+    [{ type: 'buf', en: true }, 'en', (u, w, h) => [w * u, h * (1 - u / 2)]],
+    [{ type: 'alu' }, 'op', (u, w, h) => [w * u, h - Math.min(18, h * 0.22) * u]],
+  ]) {
+    const { w, h, ex, ey, cx, cy } = await inputGeometry({ ...block, invert: [port] }, port);
+    let distance = Infinity;
+    for (let i = 0; i <= 2000; i++) {
+      const [x, y] = outline(i / 2000, w, h);
+      distance = Math.min(distance, Math.hypot(cx - x, cy - y));
+    }
+    assert.ok(Math.abs(distance - 3.2) < 0.08, (block.shape ?? block.type) + ' clearance ' + distance);
+    assert.ok(Math.abs(Math.hypot(cx - ex, cy - ey) - 3.2) < 0.11, block.type);
+  }
+});

@@ -38,7 +38,7 @@ test('inverted logic gates (nand, nor, xnor): ports, width inference, inversion 
   assert.equal(bubbles.length, 3, 'one output bubble per inverted gate');
 });
 
-test('buf: plain and tri-state (en: true) with stub and 1-bit en width', async () => {
+test('buf: plain and tri-state (en: true) with connected 1-bit enable', async () => {
   const spec = {
     inputs: { d: 8, oe: 1 },
     outputs: { y0: 8, y1: 8 },
@@ -56,7 +56,7 @@ test('buf: plain and tri-state (en: true) with stub and 1-bit en width', async (
   assert.equal(r.model.nets.find((n) => n.to === 'b1.en').width, 1);
   assert.equal(r.model.nets.find((n) => n.from === 'b1.y').width, 8);
   assertWellFormedSvg(r.svg, 'buf');
-  assert.match(r.svg, /<line /, 'tri-state enable stub drawn');
+  assert.match(r.svg, /class="rtldraw-net" data-name="oe -&gt; b1.en"/);
 });
 
 test('demux: reversed trapezoid, custom labels, width inference', async () => {

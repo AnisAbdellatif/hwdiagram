@@ -1,6 +1,6 @@
 // Single source of truth for block types: options, default ports + directions, size, drawing, docs.
 // widths(b): fixed port widths; widthGroups(b): lists of ports that share one width (used by width inference).
-// draw(c, n, b): c = render context { S, sw, paint, text, line, t, f, fs }, n = { x, y, w, h, ports[{side,name,px,py}] }.
+// draw(c, n, b): c = render context { S, sw, paint, text, anchor, t, f, fs }, n = { x, y, w, h, ports[{side,name,px,py}] }.
 import { measure, bands, extraH, fonts } from './measure.mjs';
 
 import { CLOCKED, isObj, okWidth } from './grammar.mjs';
@@ -24,7 +24,10 @@ export const SHAPES = {
     draw: (c, { x, y, w, h }, p) => c.S`<path d="M${x + w / 2} ${y} L${x + w} ${y + h / 2} L${x + w / 2} ${y + h} L${x} ${y + h / 2} Z" ${p}/>`,
   },
   hexagon: {
-    grow: [1.2, 1], center: true, edge: ({ w, h }, hz, u) => (hz ? 1 - (Math.min(h / 2, w / 4) * u) / (w / 2) : 1),
+    grow: [1.2, 1], center: true, edge: ({ w, h }, hz, u) => {
+      const k = Math.min(h / 2, w / 4);
+      return hz ? 1 - 2 * k * u / w : Math.min(1, (1 - u) * w / (2 * k));
+    },
     draw: (c, { x, y, w, h }, p) => {
       const k = Math.min(h / 2, w / 4);
       return c.S`<path d="M${x + k} ${y} H${x + w - k} L${x + w} ${y + h / 2} L${x + w - k} ${y + h} H${x + k} L${x} ${y + h / 2} Z" ${p}/>`;
@@ -49,19 +52,42 @@ function triangle(c, b, side, x, y) {
   return c.S`<path d="M${x + 7 * dy} ${y - 7 * dx} L${x + 9 * dx} ${y + 9 * dy} L${x - 7 * dy} ${y + 7 * dx}" fill="none" ${c.sw(1.2, { stroke: b.stroke })}/>`;
 }
 
-// Mark the actual outline where a stub ends, not the layout bounding box.
-function portMark(c, b, p, x = p.px, y = p.py, width) {
-  let s = isClock(b, p) ? triangle(c, b, p.side, x, y) : '';
-  if (inverted(b, p) && !(invertedGates.has(b.type) && p.name === 'y' && p.side === 'E')) {
-    const r = 3.2, [dx, dy] = { W: [-1, 0], E: [1, 0], N: [0, -1], S: [0, 1] }[p.side];
-    const cx = x + dx * r, cy = y + dy * r;
-    x = cx + dx * r;
-    y = cy + dy * r;
-    c.anchor(p, x, y);
-    s += c.S`<circle cx="${cx}" cy="${cy}" r="${r}" fill="${c.t.bubble}" ${c.sw(1.3, { stroke: b.stroke })}/>`;
-    return s;
+// Keep the centre on the wire axis. At each transverse offset, the circle
+// must clear the outline by its half-chord. The tightest constraint gives
+// tangency, including at a corner. Search each side separately for notches.
+function tangentCenter(edge, t, sign, r) {
+  const clearance = d => sign * edge(t + d) + Math.sqrt(Math.max(0, r * r - d * d));
+  let best = clearance(0);
+  for (const dir of [-1, 1]) {
+    let lo = 0, hi = r;
+    for (let i = 0; i < 20; i++) {
+      const a = (2 * lo + hi) / 3, b = (lo + 2 * hi) / 3;
+      if (clearance(dir * a) < clearance(dir * b)) lo = a;
+      else hi = b;
+    }
+    best = Math.max(best, clearance(dir * (lo + hi) / 2));
   }
-  return c.line(p.px, p.py, x, y, width) + s;
+  return sign * best;
+}
+
+// edge maps a wire's transverse coordinate to the outline along its axis.
+function portMark(c, b, p, edge) {
+  const horizontal = p.side === 'W' || p.side === 'E';
+  const sign = p.side === 'W' || p.side === 'N' ? -1 : 1;
+  const t = horizontal ? p.py : p.px;
+  const point = v => horizontal ? [v, t] : [t, v];
+  let at = edge ? edge(t) : horizontal ? p.px : p.py;
+  let s = isClock(b, p) ? triangle(c, b, p.side, ...point(at)) : '';
+  if (inverted(b, p) && !(invertedGates.has(b.type) && p.name === 'y' && p.side === 'E')) {
+    const r = 3.2;
+    const center = edge ? tangentCenter(edge, t, sign, r) : at + sign * r;
+    const [cx, cy] = point(center);
+    at = center + sign * r;
+    s += c.S`<circle cx="${cx}" cy="${cy}" r="${r}" fill="${c.t.bubble}" ${c.sw(1.3, { stroke: b.stroke })}/>`;
+  }
+  const [x, y] = point(at);
+  if (x !== p.px || y !== p.py) c.anchor(p, x, y);
+  return s;
 }
 
 const marked = (draw) => (c, n, b) => draw(c, n, b) + n.ports.map(p => portMark(c, b, p)).join('');
@@ -92,13 +118,15 @@ function boxDraw(c, n, b) {
   }
   for (const p of n.ports) {
     let { px, py } = p;
-    if (sh.edge) {   // non-rectangular outline: stub from the bounding-box port to the outline, label at the outline
+    let edge;
+    if (sh.edge) {
       const hz = p.side === 'W' || p.side === 'E', sg = p.side === 'W' || p.side === 'N' ? -1 : 1;
-      const k = sh.edge(n, hz, Math.min(1, hz ? Math.abs(py - my) / (h / 2) : Math.abs(px - mx) / (w / 2)));
-      const [qx, qy] = hz ? [mx + (sg * k * w) / 2, py] : [px, my + (sg * k * h) / 2];
-      [px, py] = [qx, qy];
+      const [mid, half, cross, span] = hz ? [mx, w / 2, my, h / 2] : [my, h / 2, mx, w / 2];
+      edge = t => mid + sg * half * sh.edge(n, hz, Math.min(1, Math.abs(t - cross) / span));
+      if (hz) px = edge(py);
+      else py = edge(px);
     }
-    s += portMark(c, b, p, px, py);
+    s += portMark(c, b, p, edge);
     if (isClock(b, p)) continue;
     const inset = inverted(b, p) ? 8 : 5;
     if (p.side === 'W') s += text(px + inset, py + fs * 0.35, p.name, { a: 'start' });
@@ -114,10 +142,9 @@ function circleDraw(c, { x, y, w, h, ports }, b) {
   let s = S`<circle cx="${cx}" cy="${cy}" r="${r}" ${c.paint(b, c.t.op)}/>`;
   s += text(cx, cy + f.sym * 0.32, b.label, { sz: f.sym });
   for (const p of ports) {
-    if (p.side === 'W') s += portMark(c, b, p, cx - off(p.py - cy), p.py);
-    else if (p.side === 'E') s += portMark(c, b, p, cx + off(p.py - cy), p.py);
-    else if (p.side === 'N') s += portMark(c, b, p, p.px, cy - off(p.px - cx));
-    else s += portMark(c, b, p, p.px, cy + off(p.px - cx));
+    const sign = p.side === 'W' || p.side === 'N' ? -1 : 1;
+    s += portMark(c, b, p, p.side === 'W' || p.side === 'E'
+      ? t => cx + sign * off(t - cy) : t => cy + sign * off(t - cx));
   }
   return s;
 }
@@ -142,8 +169,11 @@ function orDraw(c, { x, y, w, h, ports }, b) {
   if (xorg) s += S`<path d="M${x} ${y} Q${x + gw * 0.22} ${y + h / 2} ${x} ${y + h}" fill="none" ${c.sw(1.4, { stroke: b.stroke })}/>`;
   if (inv) s += S`<circle cx="${x + w - 3.5}" cy="${y + h / 2}" r="3.5" fill="${c.t.bubble}" ${c.sw(1.4, { stroke: b.stroke })}/>`;
   for (const p of ports) if (p.side === 'W') {
-    const u = (y + h - p.py) / h;   // back curve is a quadratic with linear y, so solve x directly
-    s += portMark(c, b, p, gx + 2 * u * (1 - u) * gw * 0.22, p.py);
+    // XOR inputs meet the outer arc, six units before the gate body.
+    s += portMark(c, b, p, t => {
+      const u = (t - y) / h;
+      return x + 2 * u * (1 - u) * gw * 0.22;
+    });
   } else s += portMark(c, b, p);
   return s;
 }
@@ -187,11 +217,10 @@ const bar = (many, one, pfx, bus) => ({
   size: (b, { f }) => [Math.max(...Object.values(partRanges(b, pfx)).map((r) => measure(r, f.mux))) + 22, 22 * Math.max(partList(b, pfx).length, 2) + 8],
   draw(c, { x, y, w, h, ports }, b) {
     const { S, text, f } = c, bx = many === 'E' ? x + 6 : x + w - 12, rg = partRanges(b, pfx);
-    const wd = { ...Object.fromEntries(partList(b, pfx)), [bus]: sumParts(b, pfx) };
     let s = S`<rect x="${bx}" y="${y}" width="6" height="${h}" ${c.paint(b, c.t.stroke, 1)}/>`;
     for (const p of ports) {
       const e = p.side === 'E' ? bx + 6 : bx;
-      s += portMark(c, b, p, e, p.py, wd[p.name] > 1 ? c.t.bus : c.t.wire);
+      s += portMark(c, b, p, () => e);
       if (p.side === many) s += text(many === 'E' ? bx + 9 : x + 2, p.py - 4, rg[p.name], { a: 'start', sz: f.mux });
     }
     return s;
@@ -221,8 +250,8 @@ function muxDraw(c, { x, y, w, h, ports }, b) {
       if (!isClock(b, p)) s += c.text(wide + dir * 8, p.py + c.f.mux * 0.35, b.labels?.[i] ?? i, { a: mux ? 'start' : 'end', sz: c.f.mux });
       i++;
     }
-    const slope = k * dir * (p.px - wide) / w;
-    if (p.side === 'S' || p.side === 'N') s += portMark(c, b, p, p.px, p.side === 'S' ? y + h - slope : y + slope);
+    const slope = t => k * dir * (t - wide) / w;
+    if (p.side === 'S' || p.side === 'N') s += portMark(c, b, p, t => p.side === 'S' ? y + h - slope(t) : y + slope(t));
     else s += portMark(c, b, p);
   }
   return s;
@@ -298,8 +327,8 @@ export const REGISTRY = {
     draw: gateDraw((c, { x, y, w, h, ports }, b) => {
       let s = c.S`<path d="M${x} ${y} L${x + w} ${y + h / 2} L${x} ${y + h} Z" ${c.paint(b, c.t.gate)}/>`;
       for (const p of ports) {
-        if (p.side === 'S') s += portMark(c, b, p, p.px, y + h - (h / 2) * ((p.px - x) / w));
-        else if (p.side === 'N') s += portMark(c, b, p, p.px, y + (h / 2) * ((p.px - x) / w));
+        if (p.side === 'S') s += portMark(c, b, p, t => y + h - (h / 2) * ((t - x) / w));
+        else if (p.side === 'N') s += portMark(c, b, p, t => y + (h / 2) * ((t - x) / w));
         else s += portMark(c, b, p);
       }
       return s;
@@ -323,9 +352,9 @@ export const REGISTRY = {
       let s = S`<path d="M${x} ${y} L${x + w} ${y + k} L${x + w} ${y + h - k} L${x} ${y + h} L${x} ${my + nh} L${x + nw} ${my} L${x} ${my - nh} Z" ${c.paint(b, c.t.op)}/>`;
       s += text(x + (w + nw) / 2, my + f.title * 0.35, b.label, { bold: true, sz: f.title });
       for (const p of ports) {
-        if (p.side === 'W' && Math.abs(p.py - my) < nh) s += portMark(c, b, p, x + nw * (1 - Math.abs(p.py - my) / nh), p.py);
-        else if (p.side === 'S') s += portMark(c, b, p, p.px, y + h - slope(p.px));
-        else if (p.side === 'N') s += portMark(c, b, p, p.px, y + slope(p.px));
+        if (p.side === 'W' && Math.abs(p.py - my) < nh) s += portMark(c, b, p, t => x + nw * Math.max(0, 1 - Math.abs(t - my) / nh));
+        else if (p.side === 'S') s += portMark(c, b, p, t => y + h - slope(t));
+        else if (p.side === 'N') s += portMark(c, b, p, t => y + slope(t));
         else s += portMark(c, b, p);
       }
       return s;
