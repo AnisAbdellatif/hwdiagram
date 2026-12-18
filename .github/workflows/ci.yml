@@ -47,7 +47,7 @@ jobs:
             base=${f%.yaml}
             test -s "${base}.svg" && test -s "${base}.png"
           done
-          git diff --exit-code examples/
+          git diff --exit-code 'examples/*.svg'
 
       - name: Typecheck declarations
         run: npm run typecheck

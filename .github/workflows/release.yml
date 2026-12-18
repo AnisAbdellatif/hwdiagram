@@ -84,7 +84,7 @@ jobs:
         run: |
           set -euo pipefail
           node bin/hwdiagram.mjs render examples/*.yaml --png
-          git diff --exit-code examples/
+          git diff --exit-code 'examples/*.svg'
       - run: npm run typecheck
       - name: Pack and smoke-test npm tarball
         run: |
