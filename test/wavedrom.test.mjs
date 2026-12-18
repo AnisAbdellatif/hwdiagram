@@ -78,7 +78,7 @@ test('wavedrom: inverted clock, phase, period multiplier, and JsonML head text',
   assert.equal(spec.title, 'Dual Clock');
   assert.equal(spec.signals.clk_n.invert, true);
   assert.equal(spec.signals.clk_n.period, '20ns');
-  assert.equal(spec.signals.clk_n.phase, -0.5);
+  assert.equal(spec.signals.clk_n.phase, 0.5);
   assert.ok(warnings.some((w) => w.includes("gap '|'")));
   const r = await render(spec);
   assert.equal(r.ok, true, JSON.stringify(r.errors));
@@ -141,4 +141,68 @@ test('wavedrom: MCP hwdiagram_import accepts wavedrom payload', async () => {
   assert.equal(payload.ok, true);
   assert.equal(payload.spec.mode, 'timing');
   assert.equal(payload.errors.length, 0);
+});
+
+test('wavedrom: review regressions — extreme phases, mixed clock continuations, bus boundaries/colons, arrow direction & change index', async () => {
+  // #2: extreme finite phase on periodic clock normalizes cleanly and renders without hanging
+  const rPhase = fromWavedrom({ signal: [{ name: 'clk', wave: 'p....', phase: 1e20 }] });
+  const rendPhase = await render(rPhase.spec);
+  assert.equal(rendPhase.ok, true, JSON.stringify(rendPhase.errors));
+  const rNegPhase = fromWavedrom({ signal: [{ name: 'clk', wave: 'p....', phase: -1e20 }] });
+  const rendNegPhase = await render(rNegPhase.spec);
+  assert.equal(rendNegPhase.ok, true, JSON.stringify(rendNegPhase.errors));
+  assert.throws(() => fromWavedrom({ signal: [{ name: 'd', wave: '01', phase: -1e20 }] }), /phase/i);
+
+  // #4: sub-ns precision preserved (e.g. 0.001ns = 1ps base period)
+  const rSub = fromWavedrom({ signal: [{ name: 'p', wave: '010' }] }, { period: '1ps' });
+  const rendSub = await render(rSub.spec);
+  assert.equal(rendSub.ok, true, JSON.stringify(rendSub.errors));
+  assert.equal(rendSub.model.timing.signals[0].segments.length, 3);
+
+  // #7: mixed clock sequences repeat clock cycles across '.' and '|' continuations
+  const rMix = fromWavedrom({
+    signal: [
+      { name: 'burst', wave: '0p..0' },
+      { name: 'gapped', wave: 'p.|.' },
+    ],
+  });
+  const rendMix = await render(rMix.spec);
+  assert.equal(rendMix.ok, true, JSON.stringify(rendMix.errors));
+  const burstSegs = rendMix.model.timing.signals[0].segments;
+  // 0 [0..10], 1 [10..15], 0 [15..20], 1 [20..25], 0 [25..30], 1 [30..35], 0 [35..50] -> 3 high pulses
+  assert.equal(burstSegs.filter((s) => s.state === '1').length, 3);
+  const gapSegs = rendMix.model.timing.signals[1].segments;
+  // p at 0, . at 10, | at 20, . at 30 -> 4 high pulses
+  assert.equal(gapSegs.filter((s) => s.state === '1').length, 4);
+
+  // #8: unnamed consecutive buses '====' keep 4 distinct boundaries, and bus label containing ':' parses cleanly
+  const rBus = fromWavedrom({
+    signal: [
+      { name: 'raw', wave: '====' },
+      { name: 'colon', wave: '==', data: ['a:b', 'c:d'] },
+    ],
+  });
+  const rendBus = await render(rBus.spec);
+  assert.equal(rendBus.ok, true, JSON.stringify(rendBus.errors));
+  assert.equal(rendBus.model.timing.signals[0].segments.length, 4);
+  assert.deepEqual(
+    rendBus.model.timing.signals[1].segments.map((s) => s.label),
+    ['a:b', 'c:d'],
+  );
+
+  // #9: arrow direction for 'a<-b', delayed change index with negative phase, and warning on constant-signal edge
+  const rArr = fromWavedrom({
+    signal: [
+      { name: 'a', wave: '0.1.', node: '..a.' },
+      { name: 'b', wave: '0..1', node: '...b' },
+      { name: 'd', wave: '0.1', phase: -1, node: '..c' },
+      { name: 'const0', wave: '0...', node: '.x..' },
+    ],
+    edge: ['a<-b rev', 'a->c delayed', 'x->b const_edge'],
+  });
+  assert.ok(rArr.warnings.some((w) => w.includes('constant signal')));
+  const revArrow = rArr.spec.arrows.find((a) => a.label === 'rev');
+  assert.ok(revArrow && revArrow.from.startsWith('b.') && revArrow.to.startsWith('a.'), JSON.stringify(revArrow));
+  const rendArr = await render(rArr.spec);
+  assert.equal(rendArr.ok, true, JSON.stringify(rendArr.errors));
 });

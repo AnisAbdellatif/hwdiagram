@@ -101,7 +101,7 @@ jobs:
 
   publish:
     # Only a pushed tag publishes; workflow_dispatch stops after the build.
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: [plan, build]
     runs-on: ubuntu-latest
     permissions:
@@ -137,7 +137,7 @@ jobs:
           gh release edit "$TAG" --draft=false
 
   npm:
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: [plan, publish]
     runs-on: ubuntu-latest
     environment: npm
@@ -168,17 +168,24 @@ jobs:
           else
             pre=${VERSION#*-}
             dist_tag=${pre%%.*}
-            [[ -z $dist_tag || $dist_tag =~ ^[0-9]+$ ]] && dist_tag=next
+            [[ -z $dist_tag || $dist_tag == latest || $dist_tag =~ ^[0-9]+$ ]] && dist_tag=next
           fi
           npm publish dist/*.tgz --tag "$dist_tag" --access public
+          tags_json=""
+          published=""
           latest=""
           for _ in 1 2 3; do
-            latest=$(npm view hwdiagram dist-tags.latest 2>/dev/null || true)
-            if [ "$PRERELEASE" = false ] && [ "$latest" = "$VERSION" ]; then break; fi
-            if [ "$PRERELEASE" = true ] && [ -n "$latest" ]; then break; fi
+            tags_json=$(npm view hwdiagram dist-tags --json 2>/dev/null || true)
+            if [ -n "$tags_json" ]; then
+              published=$(TAGS_JSON="$tags_json" DIST_TAG="$dist_tag" node -e 'const t = JSON.parse(process.env.TAGS_JSON); console.log(t[process.env.DIST_TAG] ?? "");' 2>/dev/null || true)
+              latest=$(TAGS_JSON="$tags_json" node -e 'const t = JSON.parse(process.env.TAGS_JSON); console.log(t.latest ?? "");' 2>/dev/null || true)
+              if [ "$published" = "$VERSION" ]; then break; fi
+            fi
             sleep 3
           done
-          echo "npm dist-tags.latest=$latest"
+          echo "npm dist-tags.$dist_tag=$published latest=$latest"
+          [ -n "$tags_json" ] || { echo "::error::failed to query npm dist-tags after publish" >&2; exit 1; }
+          [ "$published" = "$VERSION" ] || { echo "::error::expected npm dist-tags.$dist_tag=$VERSION, got '$published'" >&2; exit 1; }
           if [ "$PRERELEASE" = false ]; then
             [ "$latest" = "$VERSION" ] || { echo "::error::expected npm dist-tags.latest=$VERSION, got '$latest'" >&2; exit 1; }
           else

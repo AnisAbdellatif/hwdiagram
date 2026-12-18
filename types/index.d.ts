@@ -35,7 +35,7 @@ export interface Diagnostic {
   /** config file path for diagnostics originating in defaults */
   file?: string;
   /** valid alternatives (omitted when > 40 names) */
-  valid?: string[];
+  valid?: (string | number | boolean)[];
   suggestion?: string;
   /** existing driver ref on multi-driver errors */
   driver?: string;

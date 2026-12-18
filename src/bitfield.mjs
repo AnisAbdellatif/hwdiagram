@@ -13,9 +13,12 @@ function parseBitRange(raw) {
     return { hi: raw, lo: raw };
   }
   if (typeof raw !== 'string') return null;
-  const m = /^\s*\[?\s*(\d+)(?:\s*:\s*(\d+))?\s*\]?\s*$/.exec(raw);
+  // Require balanced brackets: either both `[` and `]` or neither
+  const m = /^\s*(?:\[\s*(\d+)(?:\s*:\s*(\d+))?\s*\]|(\d+)(?:\s*:\s*(\d+))?)\s*$/.exec(raw);
   if (!m) return null;
-  const hi = Number(m[1]), lo = m[2] !== undefined ? Number(m[2]) : hi;
+  const hi = Number(m[1] ?? m[3]);
+  const loRaw = m[1] !== undefined ? m[2] : m[4];
+  const lo = loRaw !== undefined ? Number(loRaw) : hi;
   if (!Number.isSafeInteger(hi) || !Number.isSafeInteger(lo)) return null;
   return { hi, lo };
 }
@@ -75,12 +78,13 @@ function parseRegister(rawReg, idx, defaults, { err, warn, okColour, okDash, nl 
     if (!isObj(f0)) { err('bad-structure', `${fwho} must be a mapping`, fp); return; }
     checkKeys(f0, FIELD_KEYS, fwho, fp);
 
-    const hasRange = f0.range !== undefined || (typeof f0.bits === 'string');
-    const hasWidth = f0.width !== undefined || (typeof f0.bits === 'number');
-    if (hasRange && hasWidth) {
-      err('bad-bitfield', `${fwho}: specify either a bit range or a width, not both`, fp);
+    const sizingCount = Number(f0.bits !== undefined) + Number(f0.width !== undefined) + Number(f0.range !== undefined);
+    if (sizingCount > 1) {
+      err('bad-bitfield', `${fwho}: specify only one of 'bits', 'width', or 'range'`, fp);
       return;
     }
+    const hasRange = f0.range !== undefined || (typeof f0.bits === 'string');
+    const hasWidth = f0.width !== undefined || (typeof f0.bits === 'number');
     if (!hasRange && !hasWidth) {
       err('bad-bitfield', `${fwho}: requires 'bits' (range like '31:24' or integer width), 'range', or 'width'`, fp);
       return;
@@ -116,7 +120,7 @@ function parseRegister(rawReg, idx, defaults, { err, warn, okColour, okDash, nl 
     if (f0.reserved !== undefined && typeof f0.reserved !== 'boolean') err('bad-option', `${fwho}: reserved must be true or false`, [...fp, 'reserved']);
     let fname = null;
     if (f0.label !== undefined || f0.name !== undefined) {
-      const rawName = f0.label ?? f0.name;
+      const rawName = f0.label !== undefined ? f0.label : f0.name;
       const key = f0.label !== undefined ? 'label' : 'name';
       if (rawName === null) fname = null;
       else if (typeof rawName === 'string' || typeof rawName === 'number') fname = nl(String(rawName));
@@ -253,10 +257,14 @@ function parseRegister(rawReg, idx, defaults, { err, warn, okColour, okDash, nl 
     });
   }
 
+  if (lanes > regBits) {
+    err('bad-bitfield', `${who}: lanes (${lanes}) cannot exceed register width (${regBits} bits)`, [...basePath, 'lanes']);
+  }
+
   // Sort fields in visual order (MSB-first = descending lo, LSB-first = ascending lo)
   complete.sort((a, b) => (msbFirst ? b.lo - a.lo : a.lo - b.lo));
 
-  return { name, label, offset, bits: regBits, lanes, msbFirst, order, fields: complete };
+  return { name, label, offset, bits: regBits, lanes: Math.min(lanes, regBits), msbFirst, order, fields: complete };
 }
 
 /** Parse and validate `mode: bitfield` specs. */
@@ -302,12 +310,15 @@ export function parseBitfield(root, { err, warn, okColour, okDash, nl }) {
 
   if (root.registers !== undefined) {
     if (Array.isArray(root.registers)) {
+      if (!root.registers.length) err('empty-spec', "'registers' must contain at least one register", ['registers']);
       root.registers.forEach((r0, i) => {
         const reg = parseRegister(r0, i, defaults, ctx, ['registers', i], null);
         if (reg) registers.push(reg);
       });
     } else if (isObj(root.registers)) {
-      Object.entries(root.registers).forEach(([rName, r0], i) => {
+      const entries = Object.entries(root.registers);
+      if (!entries.length) err('empty-spec', "'registers' must contain at least one register", ['registers']);
+      entries.forEach(([rName, r0], i) => {
         const reg = parseRegister(r0, i, defaults, ctx, ['registers', rName], rName);
         if (reg) registers.push(reg);
       });
@@ -335,16 +346,23 @@ function fieldAnnotations(f, cellW) {
   return lines;
 }
 
-/** Split a register's fields into visual lanes (rows). */
+/** Split a register's fields evenly across all requested lanes (rows). */
 function splitIntoLanes(reg) {
-  const perLane = Math.ceil(reg.bits / reg.lanes);
+  const nLanes = Math.min(reg.lanes, reg.bits);
+  const base = Math.floor(reg.bits / nLanes);
+  const rem = reg.bits % nLanes;
+  // Build lane bit ranges from LSB (lane 0) to MSB (lane nLanes - 1), distributing remainder bits evenly
+  const ranges = [];
+  let cursor = 0;
+  for (let i = 0; i < nLanes; i++) {
+    const w = base + (i < rem ? 1 : 0);
+    ranges.push({ laneLo: cursor, laneHi: cursor + w - 1 });
+    cursor += w;
+  }
   const laneList = [];
-  for (let l = 0; l < reg.lanes; l++) {
+  for (let l = 0; l < nLanes; l++) {
     // Visual top-to-bottom: MSB lane first when msbFirst=true
-    const laneIdx = reg.msbFirst ? (reg.lanes - 1 - l) : l;
-    const laneLo = laneIdx * perLane;
-    const laneHi = Math.min(reg.bits - 1, laneLo + perLane - 1);
-    if (laneLo > laneHi) continue;
+    const { laneLo, laneHi } = ranges[reg.msbFirst ? (nLanes - 1 - l) : l];
     const pieces = [];
     for (const f of reg.fields) {
       const lo = Math.max(f.lo, laneLo), hi = Math.min(f.hi, laneHi);
@@ -383,9 +401,14 @@ export function layoutBitfield(model) {
   let y = 0;
   const regLayouts = [];
   const children = [];
+  const seenRegIds = new Set();
 
   for (let ri = 0; ri < bf.registers.length; ri++) {
     const reg = bf.registers[ri];
+    const baseRegId = reg.name ?? `reg-${ri}`;
+    let regId = baseRegId, rk = 2;
+    while (seenRegIds.has(regId)) regId = `${baseRegId}-${rk++}`;
+    seenRegIds.add(regId);
     const lanes = splitIntoLanes(reg);
     const laneLayouts = [];
     const regStartY = y;
@@ -425,12 +448,12 @@ export function layoutBitfield(model) {
       const laneW = lane.bitCount * bitW;
       laneLayouts.push({ ...lane, y, boxY, cellH, annH, width: laneW, cells });
       for (const c of cells) {
-        children.push({ id: `${reg.name ?? `r${ri}`}_${c.hi}_${c.lo}`, x: c.x, y: boxY, width: c.w, height: cellH });
+        children.push({ id: `${regId}_${c.hi}_${c.lo}`, x: c.x, y: boxY, width: c.w, height: cellH });
       }
       y = boxY + cellH + annH + (li + 1 < lanes.length ? 12 : 0);
     }
 
-    regLayouts.push({ reg, index: ri, y0: regStartY, y1: y, lanes: laneLayouts });
+    regLayouts.push({ reg, regId, index: ri, y0: regStartY, y1: y, lanes: laneLayouts });
     if (ri + 1 < bf.registers.length) y += 18;
   }
 
@@ -604,12 +627,12 @@ export function renderBitfieldSvg(g, model, info, opts) {
         if (f.access) tipParts.push(f.access);
         if (f.reset !== null) tipParts.push(`reset=${f.reset}`);
         if (f.desc) tipParts.push(f.desc);
-        const fieldId = `${reg.name ?? `r${rl.index}`}-${c.hi}-${c.lo}`;
+        const fieldId = `${rl.regId}-${c.hi}-${c.lo}`;
         regSvg += el('field', fieldId, cellSvg, tipParts.join(' · '));
       }
     }
 
-    body += `<g id="${idOf('register', reg.name ?? `reg-${rl.index}`)}" class="hwdiagram-register">${regSvg}</g>`;
+    body += `<g id="${idOf('register', rl.regId)}" class="hwdiagram-register">${regSvg}</g>`;
   }
 
   // Optional legend table underneath registers

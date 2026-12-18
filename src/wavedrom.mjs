@@ -21,6 +21,8 @@ const WD_REG_TYPES = {
   7: { fill: '#d1ecf1' },
 };
 
+const MAX_WAVE_LEN = 4096;
+
 function cleanName(raw, fallback = 'sig') {
   const s = String(raw ?? '').trim().replace(/[^\w/-]/g, '_').replace(/^_+/, '') || fallback;
   return badName(s) ? `${s}_` : s;
@@ -56,9 +58,27 @@ function extractText(v) {
   return s || null;
 }
 
+function stripZeros(str) {
+  return str.includes('.') ? str.replace(/\.?0+$/, '') : str;
+}
+
+/** Format nanoseconds preserving sub-ns precision without rounding distinct transitions to zero. */
 function fmtNs(ns) {
-  const v = Math.round(ns * 1000) / 1000;
-  return `${v}ns`;
+  if (Math.abs(ns) < 1e-12) return '0ns';
+  if (Math.abs(ns) < 1e-3) {
+    const ps = ns / 1e-3;
+    return `${stripZeros(Number(ps.toPrecision(12)).toString())}ps`;
+  }
+  const clean = Number(ns.toPrecision(12));
+  const str = Math.abs(clean) >= 1e-6 && Math.abs(clean) < 1e15
+    ? stripZeros(clean.toFixed(9))
+    : String(clean);
+  return `${str}ns`;
+}
+
+function normPhase(p) {
+  const m = ((p % 1) + 1) % 1;
+  return m >= 1 - 1e-12 ? 0 : Math.round(m * 1e6) / 1e6;
 }
 
 function parsePeriodNs(raw) {
@@ -69,7 +89,7 @@ function parsePeriodNs(raw) {
     if (m) {
       const mul = { ps: 1e-3, ns: 1, us: 1e3, ms: 1e6, s: 1e9 }[(m[2] ?? 'ns').toLowerCase()];
       const v = Number(m[1]) * mul;
-      if (v > 0) return v;
+      if (v > 0 && Number.isFinite(v)) return v;
     }
   }
   throw new Error(`invalid period ${JSON.stringify(raw)} (use e.g. '10ns' or positive number)`);
@@ -146,7 +166,7 @@ function fromWavedromTiming(obj, opts, warnings) {
   const signals = {};
   const groups = {};
   const nodes = new Map(); // char -> { sig, tNs }
-  const sigMeta = new Map(); // sigName -> { kind, periodNs, phase, invert, events: [{t, state}] }
+  const sigMeta = new Map(); // sigName -> { kind, periodNs, phase, invert, changes: [{t}] }
   let maxEndNs = 0;
   let firstClock = null;
   let warnedGap = false;
@@ -171,32 +191,44 @@ function fromWavedromTiming(obj, opts, warnings) {
       const rawName = extractText(item.name) ?? `sig${Object.keys(signals).length}`;
       const sigName = allocName(rawName, 'sig');
       const wave = typeof item.wave === 'string' ? item.wave : '';
+      if (wave.length > MAX_WAVE_LEN) {
+        throw new Error(`WaveDrom signal '${rawName}' wave length ${wave.length} exceeds maximum ${MAX_WAVE_LEN}`);
+      }
       const periodMul = typeof item.period === 'number' && Number.isFinite(item.period) && item.period > 0 ? item.period : 1;
       const sigPeriodNs = periodMul * basePeriodNs;
-      const phaseSteps = typeof item.phase === 'number' && Number.isFinite(item.phase) ? item.phase : 0;
-      const endNs = Math.max(0, (wave.length - phaseSteps) * sigPeriodNs);
-      if (endNs > maxEndNs) maxEndNs = endNs;
+      const rawPhase = typeof item.phase === 'number' && Number.isFinite(item.phase) ? item.phase : 0;
+      const pureClk = isPureClockWave(wave);
+      if (!pureClk && Math.abs(rawPhase) > MAX_WAVE_LEN) {
+        throw new Error(`WaveDrom signal '${rawName}' phase ${rawPhase} exceeds maximum range ±${MAX_WAVE_LEN}`);
+      }
 
       // Record node anchors (each non-'.' character in item.node)
+      const phaseForPos = pureClk ? (Math.abs(rawPhase) <= MAX_WAVE_LEN ? rawPhase : 0) : rawPhase;
+      const endNs = Math.max(0, (wave.length - phaseForPos) * sigPeriodNs);
+      if (Number.isFinite(endNs) && endNs > maxEndNs) maxEndNs = endNs;
+
       if (typeof item.node === 'string') {
         for (let i = 0; i < item.node.length; i++) {
           const ch = item.node[i];
           if (ch !== '.' && ch !== ' ') {
-            nodes.set(ch, { sig: sigName, tNs: (i - phaseSteps) * sigPeriodNs });
+            const tNs = (i - phaseForPos) * sigPeriodNs;
+            if (Number.isFinite(tNs)) nodes.set(ch, { sig: sigName, tNs });
           }
         }
       }
 
-      const pureClk = isPureClockWave(wave);
       if (pureClk) {
+        const modPhase = normPhase(-rawPhase);
+        // Preserve compact signed phase in (-0.5, 0.5] for readability while remaining bounded
+        const displayPhase = modPhase > 0.5 ? Math.round((modPhase - 1) * 1e6) / 1e6 : modPhase;
         const entry = {
           ...(rawName !== sigName && { label: rawName }),
           period: fmtNs(sigPeriodNs),
           ...(pureClk.invert && { invert: true }),
-          ...(Math.abs(phaseSteps) > 1e-9 && { phase: Math.round(-phaseSteps * 10000) / 10000 }),
+          ...(Math.abs(displayPhase) > 1e-9 && { phase: displayPhase }),
         };
         signals[sigName] = entry;
-        sigMeta.set(sigName, { kind: 'clock', periodNs: sigPeriodNs, phase: -phaseSteps, invert: pureClk.invert });
+        sigMeta.set(sigName, { kind: 'clock', periodNs: sigPeriodNs, phase: modPhase, invert: pureClk.invert });
         if (!firstClock) firstClock = sigName;
         members.push(sigName);
         continue;
@@ -209,28 +241,47 @@ function fromWavedromTiming(obj, opts, warnings) {
           : [];
       let dataIdx = 0;
 
-      // Build timed events from wave characters
+      // Build timed events from wave characters, repeating clock tokens across '.' and '|' continuations
       const events = [];
       let prevKey = null;
+      let lastToken = null;
       const pushEv = (tNs, val, key) => {
+        const isBus = val.bus !== undefined;
         if (tNs <= 1e-9 && !events.length) {
-          events.push({ t: 0, val, key });
+          events.push({ t: tNs, val, key });
           prevKey = key;
           return;
         }
-        if (key === prevKey && !val.bus) return;
+        if (key === prevKey && !isBus) return;
         events.push({ t: tNs, val, key });
         prevKey = key;
       };
 
+      const emitClockCycle = (tNs, inverted) => {
+        if (inverted) {
+          pushEv(tNs, { state: '0' }, '0');
+          pushEv(tNs + sigPeriodNs / 2, { state: '1' }, '1');
+        } else {
+          pushEv(tNs, { state: '1' }, '1');
+          pushEv(tNs + sigPeriodNs / 2, { state: '0' }, '0');
+        }
+      };
+
       for (let i = 0; i < wave.length; i++) {
         const ch = wave[i];
-        const tNs = (i - phaseSteps) * sigPeriodNs;
-        if (ch === '.') continue;
-        if (ch === '|') {
-          if (!warnedGap) { warnings.push("WaveDrom gap '|' is rendered as continuous time"); warnedGap = true; }
+        const tNs = (i - rawPhase) * sigPeriodNs;
+        if (ch === '.') {
+          if (lastToken === 'p' || lastToken === 'P') emitClockCycle(tNs, false);
+          else if (lastToken === 'n' || lastToken === 'N') emitClockCycle(tNs, true);
           continue;
         }
+        if (ch === '|') {
+          if (!warnedGap) { warnings.push("WaveDrom gap '|' is rendered as continuous time"); warnedGap = true; }
+          if (lastToken === 'p' || lastToken === 'P') emitClockCycle(tNs, false);
+          else if (lastToken === 'n' || lastToken === 'N') emitClockCycle(tNs, true);
+          continue;
+        }
+        lastToken = ch;
         if (ch === '0' || ch === 'l' || ch === 'L' || ch === 'd') {
           pushEv(tNs, { state: '0' }, '0');
         } else if (ch === '1' || ch === 'h' || ch === 'H' || ch === 'u') {
@@ -240,15 +291,13 @@ function fromWavedromTiming(obj, opts, warnings) {
         } else if (ch === 'z') {
           pushEv(tNs, { state: 'z' }, 'z');
         } else if (ch === 'p' || ch === 'P') {
-          pushEv(tNs, { state: '1' }, '1');
-          pushEv(tNs + sigPeriodNs / 2, { state: '0' }, '0');
+          emitClockCycle(tNs, false);
         } else if (ch === 'n' || ch === 'N') {
-          pushEv(tNs, { state: '0' }, '0');
-          pushEv(tNs + sigPeriodNs / 2, { state: '1' }, '1');
+          emitClockCycle(tNs, true);
         } else if (ch === '=' || Object.hasOwn(WD_BUS_COLORS, ch)) {
           const lbl = dataList[dataIdx++] ?? '';
           const fill = WD_BUS_COLORS[ch] ?? null;
-          pushEv(tNs, { bus: lbl, ...(fill && { fill }) }, `bus:${lbl}:${fill ?? ''}`);
+          pushEv(tNs, { bus: lbl, ...(fill && { fill }) }, `bus:${i}`);
         } else {
           warnings.push(`signal '${rawName}': unrecognized wave token '${ch}' treated as hold`);
         }
@@ -262,27 +311,37 @@ function fromWavedromTiming(obj, opts, warnings) {
         else after.push(ev);
       }
 
-      const fmtVal = (v) => {
+      const stateKind = (v) => (v.bus !== undefined ? 'bus' : v.state);
+      // Mirror timing.mjs's resolveSignal() exact change-indexing semantics
+      const changes = [];
+      let curState = stateKind(initVal);
+      for (const ev of after) {
+        const nextState = stateKind(ev.val);
+        if (nextState !== curState || nextState === 'bus') changes.push(ev);
+        curState = nextState;
+      }
+
+      const fmtInitVal = (v) => {
         if (v.bus !== undefined) {
-          if (v.fill) return { bus: v.bus, fill: v.fill };
-          return `=${v.bus}`;
+          return v.fill ? { bus: v.bus, fill: v.fill } : { bus: v.bus };
         }
         return v.state === '0' ? 0 : v.state === '1' ? 1 : v.state;
       };
 
       const entry = {
         ...(rawName !== sigName && { label: rawName }),
-        init: fmtVal(initVal),
+        init: fmtInitVal(initVal),
       };
       if (after.length) {
+        // Always emit structured `{at, bus, fill?}` for bus events so labels with ':' or empty labels stay intact
         entry.at = after.map((ev) => (
-          ev.val.bus !== undefined && ev.val.fill
-            ? { at: fmtNs(ev.t), bus: ev.val.bus, fill: ev.val.fill }
-            : `${fmtNs(ev.t)}: ${fmtVal(ev.val)}`
+          ev.val.bus !== undefined
+            ? { at: fmtNs(ev.t), bus: ev.val.bus, ...(ev.val.fill && { fill: ev.val.fill }) }
+            : `${fmtNs(ev.t)}: ${ev.val.state === '0' ? 0 : ev.val.state === '1' ? 1 : ev.val.state}`
         ));
       }
       signals[sigName] = entry;
-      sigMeta.set(sigName, { kind: 'data', events: after });
+      sigMeta.set(sigName, { kind: 'data', changes });
       members.push(sigName);
     }
     return members;
@@ -309,13 +368,13 @@ function fromWavedromTiming(obj, opts, warnings) {
       const sign = delta >= 0 ? '+' : '-';
       return `${node.sig}.${edgeKind}[${k}] ${sign} ${fmtNs(Math.abs(delta))}`;
     }
-    if (!meta.events.length) return null;
+    if (!meta.changes.length) return null;
     let bestIdx = 0, bestDist = Infinity;
-    for (let i = 0; i < meta.events.length; i++) {
-      const d = Math.abs(meta.events[i].t - node.tNs);
+    for (let i = 0; i < meta.changes.length; i++) {
+      const d = Math.abs(meta.changes[i].t - node.tNs);
       if (d < bestDist) { bestDist = d; bestIdx = i; }
     }
-    const delta = node.tNs - meta.events[bestIdx].t;
+    const delta = node.tNs - meta.changes[bestIdx].t;
     if (Math.abs(delta) <= 1e-4) return `${node.sig}.change[${bestIdx}]`;
     const sign = delta >= 0 ? '+' : '-';
     return `${node.sig}.change[${bestIdx}] ${sign} ${fmtNs(Math.abs(delta))}`;
@@ -332,14 +391,17 @@ function fromWavedromTiming(obj, opts, warnings) {
       const u = nodes.get(uCh), v = nodes.get(vCh);
       if (!u || !v) { warnings.push(`WaveDrom edge '${rawEdge}' references undefined node(s); skipped`); continue; }
       const label = lblRaw.trim();
-      if (op.includes('<') && op.includes('>')) {
+      const hasLeft = op.includes('<'), hasRight = op.includes('>');
+      if (hasLeft && hasRight) {
         spans.push({
           from: fmtNs(Math.min(u.tNs, v.tNs)),
           to: fmtNs(Math.max(u.tNs, v.tNs)),
           ...(label && { label }),
         });
       } else {
-        const fromExpr = toEdgeExpr(u), toExpr = toEdgeExpr(v);
+        // Resolve arrow direction from operator (`a<-b` points from b to a)
+        const [srcNode, dstNode] = hasLeft && !hasRight ? [v, u] : [u, v];
+        const fromExpr = toEdgeExpr(srcNode), toExpr = toEdgeExpr(dstNode);
         if (fromExpr && toExpr) {
           arrows.push({
             from: fromExpr,
@@ -348,6 +410,7 @@ function fromWavedromTiming(obj, opts, warnings) {
             ...(op.includes('~') && { dash: '4 3' }),
           });
         } else {
+          warnings.push(`WaveDrom edge '${rawEdge}' targets a constant signal with no edges; rendered as a time span`);
           spans.push({
             from: fmtNs(Math.min(u.tNs, v.tNs)),
             to: fmtNs(Math.max(u.tNs, v.tNs)),

@@ -85,6 +85,7 @@ export const TOOLS = [
     description: 'Convert a Yosys write_json netlist (netlist), IEEE 1364 VCD waveform dump (vcd), or WaveDrom JSON timing/bitfield spec (wavedrom) to a validated hwdiagram spec object.',
     inputSchema: {
       type: 'object',
+      oneOf: [{ required: ['netlist'] }, { required: ['vcd'] }, { required: ['wavedrom'] }],
       properties: {
         netlist: { type: ['object', 'string'], description: 'Yosys write_json netlist (object or JSON string)' },
         top: { type: 'string', description: 'Yosys top module name' },
@@ -146,15 +147,21 @@ async function callTool(name, args, conversion) {
         if (provided.length > 1) {
           throw new Error(`pass only one of 'netlist', 'vcd', or 'wavedrom' (got ${provided.join(', ')})`);
         }
-        if (args.vcd !== undefined) {
+        const kind = provided[0];
+        if (!kind) throw new Error("missing 'netlist', 'vcd', or 'wavedrom'");
+        if (kind !== 'netlist' && args.top !== undefined) throw new Error("'top' is only valid with 'netlist'");
+        if (kind !== 'vcd') {
+          for (const k of ['signals', 'from', 'to', 'radix']) if (args[k] !== undefined) throw new Error(`'${k}' is only valid with 'vcd'`);
+        }
+        if (kind !== 'wavedrom' && args.period !== undefined) throw new Error("'period' is only valid with 'wavedrom'");
+        if (kind === 'netlist' && args.title !== undefined) throw new Error("'title' is only valid with 'vcd' or 'wavedrom'");
+        if (kind === 'vcd') {
           imported = fromVcd(args.vcd, { signals: args.signals, from: args.from, to: args.to, radix: args.radix, title: args.title });
-        } else if (args.wavedrom !== undefined) {
+        } else if (kind === 'wavedrom') {
           imported = fromWavedrom(args.wavedrom, { period: args.period, title: args.title });
-        } else if (args.netlist !== undefined) {
+        } else {
           const json = typeof args.netlist === 'string' ? JSON.parse(args.netlist) : args.netlist;
           imported = fromYosys(json, { top: args.top });
-        } else {
-          throw new Error("missing 'netlist', 'vcd', or 'wavedrom'");
         }
       } catch (e) {
         return { text: JSON.stringify({ ok: false, errors: [{ code: 'import-failed', message: e.message }] }), isError: true };

@@ -294,6 +294,11 @@ export async function run(argv, deps = {}) {
         }
       }
     }
+    if (fmtKind !== 'yosys' && v.top !== undefined) usage('--top is only valid for Yosys imports');
+    if (fmtKind !== 'vcd') {
+      for (const k of ['signals', 'from', 'to', 'radix']) if (v[k] !== undefined) usage(`--${k} is only valid for VCD imports`);
+    }
+    if (fmtKind !== 'wavedrom' && v.period !== undefined) usage('--period is only valid for WaveDrom imports');
     let res;
     try {
       if (fmtKind === 'vcd') {

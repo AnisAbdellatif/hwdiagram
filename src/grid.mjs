@@ -18,7 +18,10 @@ const THRU = Q(8), CROSS = Q(5), OUTSIDER = Q(12);
  * final drawing = 1); vert: columns become rows in the final drawing. full: recompute the whole cost every move (test hook).
  */
 function place(n, links, initial, groups, layer, { ux, uy, vert }, full) {
-  const C = Math.ceil(Math.sqrt(2 * n)) + 1;
+  const distinctStages = new Set(layer.filter((l) => typeof l === 'number')).size;
+  const hasFirst = layer.includes('first'), hasLast = layer.includes('last');
+  const minCols = distinctStages + (hasFirst ? 1 : 0) + (hasLast ? 1 : 0);
+  const C = Math.max(Math.ceil(Math.sqrt(2 * n)) + 1, minCols + 1);
   const pairs = [...new Set(links.map(([a, b]) => (a < b ? `${a}|${b}` : `${b}|${a}`)))].map((k) => k.split('|').map(Number));
   const np = pairs.length, PA = pairs.map((p) => p[0]), PB = pairs.map((p) => p[1]);
   const pairsOf = Array.from({ length: n }, () => []), linksOf = Array.from({ length: n }, () => []);
@@ -177,6 +180,17 @@ export function layoutGrid(model, size, f, dir, test = {}) {
   const layer = names.map((nm) => stateLayer(model, model.states[nm]));
   const cells = place(n, links, names.findIndex((nm) => model.states[nm].initial), groupList.map((G) => G.mem), layer,
     vert ? { ux: 1, uy: ratio, vert } : { ux: ratio, uy: 1, vert }, test.fullCost);
+  const warnings = [];
+  for (let i = 0; i < n; i++) {
+    if (typeof layer[i] !== 'number') continue;
+    for (let j = 0; j < n; j++) {
+      if (typeof layer[j] === 'number' && layer[i] < layer[j] && cells[i][0] >= cells[j][0]) {
+        warnings.push({ code: 'layout-relaxed', severity: 'warning', message: `layer ${layer[j]} is not laid out after layer ${layer[i]} in grid layout`, path: 'layout', line: null, col: null });
+        break;
+      }
+    }
+    if (warnings.length) break;
+  }
   const maxC = Math.max(...cells.map((p) => p[0]));
   const pos = cells.map(([c, r]) => { const fc = flip ? maxC - c : c; return vert ? [r, fc] : [fc, r]; });
 
@@ -324,7 +338,7 @@ export function layoutGrid(model, size, f, dir, test = {}) {
 
   const center = (b) => ({ x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2, width: 0, height: 0 });
   return {
-    id: 'root', mode: 'fsm', engine: 'grid', warnings: [],
+    id: 'root', mode: 'fsm', engine: 'grid', warnings,
     children: nodes.map((nd) => ({ id: nd.name, x: nd.cx - nd.w / 2, y: nd.cy - nd.h / 2, width: nd.w, height: nd.h, state: nd.s })),
     groups,
     edges: [...routed.map((e) => ({ id: `t${e.i}`, transition: e.tr, curve: e.P, ...(labOf.get(e) && { labels: [center(labOf.get(e))] }) })),

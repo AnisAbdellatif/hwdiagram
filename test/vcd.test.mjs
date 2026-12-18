@@ -150,3 +150,85 @@ $comment ignore 1! inside comment $end
   const r = await render(spec);
   assert.equal(r.ok, true, JSON.stringify(r.errors));
 });
+
+test('vcd: review regressions — bounds, initial interval, precision, late window, clock detection, globs, identity, header', async () => {
+  // #1: reject huge vector width before allocation
+  const hugeWidth = `$timescale 1ns $end\n$var wire 99999999 ! big $end\n$enddefinitions $end\n#0 b0 !\n`;
+  assert.throws(() => fromVcd(hugeWidth), /exceeds maximum/i);
+
+  // #3: preserve initial [0, 5] interval when $dumpvars appears before first #timestamp
+  const dumpOnly = `$timescale 1ns $end\n$var wire 1 ! s $end\n$enddefinitions $end\n$dumpvars 0! $end\n#5 1!\n#10\n`;
+  const r3 = fromVcd(dumpOnly, { detectClocks: false });
+  assert.equal(r3.spec.time.start, undefined);
+  assert.equal(r3.spec.time.duration, '10ns');
+  assert.equal(r3.spec.signals.s.init, 0);
+  assert.deepEqual(r3.spec.signals.s.at, ['5ns: 1']);
+  const rend3 = await render(r3.spec);
+  assert.equal(rend3.ok, true, JSON.stringify(rend3.errors));
+  assert.deepEqual(
+    rend3.model.timing.signals[0].segments.map((s) => [s.t0, s.t1, s.state]),
+    [[0, 5, '0'], [5, 10, '1']],
+  );
+
+  // #4: 1ps changes inside a 1us trace must not round away to 0us
+  const psVcd = `$timescale 1ps $end\n$var wire 1 ! p $end\n$enddefinitions $end\n#0 0!\n#100 1!\n#300 0!\n#1000000\n`;
+  const r4 = fromVcd(psVcd, { detectClocks: false });
+  assert.equal(r4.spec.signals.p.at.length, 2);
+  assert.notEqual(r4.spec.signals.p.at[0], r4.spec.signals.p.at[1]);
+  const rend4 = await render(r4.spec);
+  assert.equal(rend4.ok, true, JSON.stringify(rend4.errors));
+  const segs4 = rend4.model.timing.signals[0].segments;
+  assert.equal(segs4.length, 3);
+  assert.ok(Math.abs(segs4[1].t0 - 0.1) < 1e-6 && Math.abs(segs4[1].t1 - 0.3) < 1e-6 && segs4[1].state === '1');
+
+  // #5: late-window import past default maxEvents (5000) preserves latest pre-window state and in-window transitions
+  const lines = ['$timescale 1ns $end', '$var wire 1 ! a $end', '$enddefinitions $end', '#0 0!'];
+  for (let i = 1; i <= 5050; i++) lines.push(`#${i} ${i % 2}!`);
+  lines.push('#5100 1!', '#5120 0!', '#5150');
+  const r5 = fromVcd(lines.join('\n'), { from: '5090ns', to: '5150ns', detectClocks: false });
+  assert.equal(r5.spec.signals.a.init, 0);
+  assert.deepEqual(r5.spec.signals.a.at, ['10ns: 1', '30ns: 0']);
+  assert.equal(r5.warnings.some((w) => w.includes('truncated')), false);
+
+  // #6: clock that stops before window end must NOT be turned into a periodic clock
+  const stoppedClk = `$timescale 1ns $end\n$var wire 1 ! c $end\n$enddefinitions $end\n#0 0!\n#5 1!\n#10 0!\n#15 1!\n#20 0!\n#30\n`;
+  const r6a = fromVcd(stoppedClk);
+  assert.equal(r6a.spec.signals.c.freq, undefined);
+  assert.equal(r6a.spec.signals.c.period, undefined);
+  const rend6a = await render(r6a.spec);
+  assert.equal(rend6a.model.timing.signals[0].segments.at(-1).t0, 20);
+  assert.equal(rend6a.model.timing.signals[0].segments.at(-1).t1, 30);
+  assert.equal(rend6a.model.timing.signals[0].segments.at(-1).state, '0');
+
+  // #6: 600ns period (non-terminating 1.666...MHz) preserves exact period without drift
+  const clk600 = `$timescale 1ns $end\n$var wire 1 ! c $end\n$enddefinitions $end\n#0 0!\n#300 1!\n#600 0!\n#900 1!\n#1200 0!\n#1500 1!\n#1800 0!\n`;
+  const r6b = fromVcd(clk600);
+  assert.equal(r6b.spec.signals.c.freq, undefined);
+  assert.equal(r6b.spec.signals.c.period, '0.6us');
+  const rend6b = await render(r6b.spec);
+  assert.equal(rend6b.ok, true, JSON.stringify(rend6b.errors));
+  assert.deepEqual(
+    rend6b.model.timing.signals[0].segments.map((s) => [Math.round(s.t0), Math.round(s.t1), s.state]),
+    [[0, 300, '0'], [300, 600, '1'], [600, 900, '0'], [900, 1200, '1'], [1200, 1500, '0'], [1500, 1800, '1']],
+  );
+
+  // #10: signals: "*" still enforces maxSignals, and pathological glob does not stall
+  const manyLines = ['$timescale 1ns $end'];
+  for (let i = 0; i < 35; i++) manyLines.push(`$var wire 1 s${i} aaaaaaaaaaaaaaaaaaaaaaaaaaaa_${i} $end`);
+  manyLines.push('$enddefinitions $end', '#0 0s0', '#10 1s0');
+  const t0 = Date.now();
+  const r10 = fromVcd(manyLines.join('\n'), { signals: '*' });
+  assert.equal(Object.keys(r10.spec.signals).length, 32);
+  assert.ok(r10.warnings.some((w) => w.includes('keeping first 32')));
+  assert.throws(() => fromVcd(manyLines.join('\n'), { signals: 'a*a*a*a*a*a*a*b' }), /none of the requested signals/);
+  assert.ok(Date.now() - t0 < 500, 'glob matching must remain linear/bounded');
+
+  // #13: distinct declarations a_0 and a [0] do not collide during deduplication
+  const collVcd = `$timescale 1ns $end\n$var wire 1 ! a_0 $end\n$var wire 1 " a [0] $end\n$enddefinitions $end\n#0 0! 1"\n#10 1! 0"\n`;
+  const r13 = fromVcd(collVcd, { detectClocks: false });
+  assert.equal(Object.keys(r13.spec.signals).length, 2);
+
+  // #14: missing $end after $enddefinitions is rejected
+  const badHdr = `$timescale 1ns $end\n$var wire 1 ! a $end\n$enddefinitions\n#0 0!\n`;
+  assert.throws(() => fromVcd(badHdr), /\$enddefinitions/);
+});

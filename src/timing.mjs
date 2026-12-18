@@ -10,14 +10,20 @@ const MARKER_POS = ['top', 'bottom'];
 const EDGES = ['rise', 'fall'];
 const EPS = 1e-6;
 const MAX_CLOCK_CYCLES = 2000;
+const normPhase = (p) => { const m = ((p % 1) + 1) % 1; return m >= 1 - 1e-12 ? 0 : m; };
 
 function parseTimeVal(v, defaultUnit = 'ns') {
-  if (typeof v === 'number' && Number.isFinite(v)) return v * UNIT_NS[defaultUnit];
+  if (typeof v === 'number' && Number.isFinite(v)) {
+    const out = v * UNIT_NS[defaultUnit];
+    return Number.isFinite(out) ? out : null;
+  }
   if (typeof v !== 'string') return null;
   const m = /^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*(ps|ns|us|ms|s)?\s*$/i.exec(v);
   if (!m) return null;
   const num = Number(m[1]), u = (m[2] ?? defaultUnit).toLowerCase();
-  return Number.isFinite(num) && Object.hasOwn(UNIT_NS, u) ? num * UNIT_NS[u] : null;
+  if (!Number.isFinite(num) || !Object.hasOwn(UNIT_NS, u)) return null;
+  const out = num * UNIT_NS[u];
+  return Number.isFinite(out) ? out : null;
 }
 
 function parseFreqVal(v) {
@@ -25,8 +31,11 @@ function parseFreqVal(v) {
   const m = /^\s*(\d+\.?\d*|\.\d+)(?:e([+-]?\d+))?\s*(hz|khz|mhz|ghz)\s*$/i.exec(v);
   if (!m) return null;
   const num = Number(m[1] + (m[2] ? `e${m[2]}` : '')), u = m[3].toLowerCase();
-  if (!(num > 0) || !Number.isFinite(num)) return null;
-  return { periodNs: 1e9 / (num * FREQ_HZ[u]), label: `${m[1]}${m[2] ? `e${m[2]}` : ''} ${FREQ_LABEL[u]}` };
+  const hz = num * FREQ_HZ[u];
+  if (!(hz > 0) || !Number.isFinite(hz)) return null;
+  const periodNs = 1e9 / hz;
+  if (!(periodNs > 0) || !Number.isFinite(periodNs)) return null;
+  return { periodNs, label: `${m[1]}${m[2] ? `e${m[2]}` : ''} ${FREQ_LABEL[u]}` };
 }
 
 function parseStateVal(v, who, path, err, okColour) {
@@ -68,7 +77,8 @@ function clockSegments(clk, startNs, endNs) {
   const segs = [], edges = [];
   const kMin = Math.floor((startNs - clk.startNs) / clk.periodNs - clk.phase) - 1;
   const kMax = Math.ceil((endNs - clk.startNs) / clk.periodNs - clk.phase) + 1;
-  for (let k = kMin; k <= kMax; k++) {
+  const maxIter = MAX_CLOCK_CYCLES + 4;
+  for (let k = kMin, iter = 0; k <= kMax && iter <= maxIter; k++, iter++) {
     const tr = clk.startNs + (k + clk.phase) * clk.periodNs;
     const tf = clk.startNs + (k + clk.phase + clk.duty) * clk.periodNs;
     if (tr > startNs + EPS && tr < endNs - EPS) edges.push(tr);
@@ -187,10 +197,10 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
       }
       let phase = 0;
       if (s0.phase !== undefined) {
-        if (typeof s0.phase === 'number' && Number.isFinite(s0.phase)) phase = s0.phase;
+        if (typeof s0.phase === 'number' && Number.isFinite(s0.phase)) phase = normPhase(s0.phase);
         else {
           const pNs = parseTimeVal(s0.phase, defUnit);
-          if (pNs !== null && periodNs) phase = pNs / periodNs;
+          if (pNs !== null && periodNs && Number.isFinite(pNs / periodNs)) phase = normPhase(pNs / periodNs);
           else err('bad-timing', `signal '${name}': phase must be a cycle fraction (e.g. -0.25) or time (e.g. -20ns)`, [...sp, 'phase']);
         }
       }
@@ -372,7 +382,7 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
         s0.at.forEach((entry, i) => {
           const ep = [...sp, 'at', i];
           if (typeof entry === 'string') {
-            const idx = entry.lastIndexOf(':');
+            const idx = entry.indexOf(':');
             if (idx < 0) { err('bad-timing', `signal '${name}': at entry must look like 'clk.fall[0]: 1'`, ep); return; }
             addEv(entry.slice(0, idx).trim(), entry.slice(idx + 1).trim(), ep);
           } else if (isObj(entry)) {
@@ -482,8 +492,13 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
     const step = gridNs ?? Object.values(clocks)[0]?.periodNs ?? 100;
     durationNs = maxT > tStart + EPS ? Math.ceil((maxT - tStart) / step + 1) * step : 10 * step;
   }
-  const tEnd = tStart + durationNs;
-  if (gridNs !== null && durationNs / gridNs > MAX_CLOCK_CYCLES) {
+  let tEnd = tStart + durationNs;
+  if (!Number.isFinite(durationNs) || !Number.isFinite(tEnd)) {
+    err('bad-timing', 'time window overflows finite range', ['time']);
+    durationNs = 1000;
+    tEnd = tStart + durationNs;
+  }
+  if (gridNs !== null && !(durationNs / gridNs <= MAX_CLOCK_CYCLES)) {
     warn('dense-grid', `time.grid has ~${Math.round(durationNs / gridNs)} steps in window (omitted above ${MAX_CLOCK_CYCLES})`, ['time', 'grid']);
     gridNs = null;
   }
@@ -498,7 +513,7 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
     if (!sig) return null;
     if (sig.kind === 'clock') {
       const cycles = durationNs / sig.periodNs;
-      if (cycles > MAX_CLOCK_CYCLES) {
+      if (!(cycles <= MAX_CLOCK_CYCLES)) {
         warn('dense-clock', `signal '${name}' has ~${Math.round(cycles)} cycles in window (capped to envelope above ${MAX_CLOCK_CYCLES} cycles)`, ['signals', name]);
         return { ...sig, dense: true, segments: [{ t0: tStart, t1: tEnd, state: 'x' }] };
       }
@@ -554,7 +569,14 @@ export function layoutTiming(model) {
       }
     }
     if (!indices.length) continue;
-    timingGroups.push({ group: grp, minIdx: Math.min(...indices), maxIdx: Math.max(...indices), depth: 0 });
+    indices.sort((a, b) => a - b);
+    // Split non-contiguous memberships into separate maximal contiguous runs so unrelated rows are never bracketed
+    const runs = [];
+    for (const idx of indices) {
+      if (!runs.length || idx > runs.at(-1).maxIdx + 1) runs.push({ minIdx: idx, maxIdx: idx });
+      else runs.at(-1).maxIdx = idx;
+    }
+    timingGroups.push({ group: grp, runs, depth: 0 });
   }
   // Nesting depth from bottom up: leaf groups = 0 (closest to signal names), enclosing parent groups = max(child) + 1
   const grpByName = new Map(timingGroups.map((tg) => [tg.group.name, tg]));
@@ -569,22 +591,33 @@ export function layoutTiming(model) {
   const baseRowH = 18, rowGap = 10;
   const rowHeights = signals.map((s) => Math.max(baseRowH, Math.ceil(labelSz + extraH(s.label, labelSz) + 6)));
   const gsz = Math.max(8.5, subSz);
-  const depthWidths = new Map();
-  for (const tg of timingGroups) {
-    let estSpanH = 0;
-    for (let idx = tg.minIdx; idx <= tg.maxIdx; idx++) estSpanH += rowHeights[idx] + (idx > tg.minIdx ? rowGap : 0);
-    const lw = measure(tg.group.label, gsz);
-    const laneW = estSpanH >= lw + 4 ? Math.max(22, gsz + 14) : lw + 16;
-    depthWidths.set(tg.depth, Math.max(depthWidths.get(tg.depth) ?? 0, laneW));
+  // Assign non-overlapping bracket lanes so interleaved or same-depth overlapping runs never share a bracket
+  const groupRuns = [];
+  const laneOccupied = new Map(); // lane -> [{minIdx, maxIdx}]
+  for (const tg of [...timingGroups].sort((a, b) => a.depth - b.depth)) {
+    tg.runs.forEach((run, runIdx) => {
+      let lane = tg.depth;
+      while ((laneOccupied.get(lane) ?? []).some((o) => o.minIdx <= run.maxIdx && run.minIdx <= o.maxIdx)) lane++;
+      (laneOccupied.get(lane) ?? laneOccupied.set(lane, []).get(lane)).push(run);
+      groupRuns.push({ group: tg.group, runIdx, minIdx: run.minIdx, maxIdx: run.maxIdx, depth: tg.depth, lane });
+    });
   }
-  const maxDepth = timingGroups.length ? Math.max(...timingGroups.map((tg) => tg.depth)) : -1;
-  // Allocate gutter x right-to-left (depth 0 closest to labels, outer depths further left)
+  const laneWidths = new Map();
+  for (const gr of groupRuns) {
+    let estSpanH = 0;
+    for (let idx = gr.minIdx; idx <= gr.maxIdx; idx++) estSpanH += rowHeights[idx] + (idx > gr.minIdx ? rowGap : 0);
+    const lw = measure(gr.group.label, gsz);
+    const laneW = estSpanH >= lw + 4 ? Math.max(22, gsz + 14) : lw + 16;
+    laneWidths.set(gr.lane, Math.max(laneWidths.get(gr.lane) ?? 0, laneW));
+  }
+  const maxLane = groupRuns.length ? Math.max(...groupRuns.map((gr) => gr.lane)) : -1;
+  // Allocate gutter x right-to-left (lane 0 closest to labels, outer lanes further left)
   let groupGutterW = 0;
-  const depthBracketX = new Map();
-  for (let d = maxDepth; d >= 0; d--) {
-    const w = depthWidths.get(d) ?? 22;
+  const laneBracketX = new Map();
+  for (let l = maxLane; l >= 0; l--) {
+    const w = laneWidths.get(l) ?? 22;
     groupGutterW += w;
-    depthBracketX.set(d, groupGutterW - 4);
+    laneBracketX.set(l, groupGutterW - 4);
   }
 
   let minPeriodNs = Infinity;
@@ -643,10 +676,11 @@ export function layoutTiming(model) {
   const botY = rows.length ? rows.at(-1).yBot : topY + baseRowH;
   const children = rows.map((r) => ({ id: r.id, x: groupGutterW, y: r.y, width: Math.max(0, traceX - groupGutterW - 6), height: r.height }));
   // Outer groups first so inner tints paint on top
-  const laidGroups = [...timingGroups].sort((a, b) => b.depth - a.depth).map((tg) => {
-    const r0 = rows[tg.minIdx], r1 = rows[tg.maxIdx];
-    const bx = depthBracketX.get(tg.depth) ?? (groupGutterW - 4);
-    return { id: tg.group.name, group: tg.group, x: 0, y: r0.yTop - 3, width: traceX + traceW, height: (r1.yBot + 3) - (r0.yTop - 3), yTop: r0.yTop, yBot: r1.yBot, bx };
+  const laidGroups = [...groupRuns].sort((a, b) => b.depth - a.depth || b.lane - a.lane).map((gr) => {
+    const r0 = rows[gr.minIdx], r1 = rows[gr.maxIdx];
+    const bx = laneBracketX.get(gr.lane) ?? (groupGutterW - 4);
+    const id = gr.runIdx > 0 ? `${gr.group.name}-part-${gr.runIdx}` : gr.group.name;
+    return { id, group: gr.group, x: 0, y: r0.yTop - 3, width: traceX + traceW, height: (r1.yBot + 3) - (r0.yTop - 3), yTop: r0.yTop, yBot: r1.yBot, bx };
   });
   return {
     id: 'root', mode: 'timing', children, groups: laidGroups, edges: [], rows, traceX, traceW, topY, botY, groupGutterW,
@@ -700,7 +734,8 @@ export function renderTimingSvg(g, model, info, opts) {
     const kMax = Math.ceil((time.durationNs - time.gridPhaseNs) / step + 1);
     const fill = bandColour(t);
     let bandsSvg = '', linesSvg = '';
-    for (let k = kMin; k <= kMax; k++) {
+    const maxIter = MAX_CLOCK_CYCLES + 4;
+    for (let k = kMin, iter = 0; k <= kMax && iter <= maxIter; k++, iter++) {
       const t0 = time.startNs + time.gridPhaseNs + k * step;
       const t1 = time.startNs + time.gridPhaseNs + (k + 1) * step;
       if (time.lines && t0 >= time.startNs - EPS && t0 <= time.endNs + EPS) {
@@ -742,7 +777,7 @@ export function renderTimingSvg(g, model, info, opts) {
         gInner += text(bx - 5, gyMid + gsz * 0.35, grp.label, { a: 'end', sz: gsz, bold: true });
       }
       ext(0, gn.yTop - 3); ext(traceX + traceW, gn.yBot + 3);
-      grpSvg += el('group', grp.name, gInner, grp.label);
+      grpSvg += el('group', gn.id, gInner, grp.label);
     }
     body += grpSvg;
   }
@@ -770,7 +805,8 @@ export function renderTimingSvg(g, model, info, opts) {
     const kMin = Math.ceil((0 - time.gridPhaseNs / step) - 1e-9);
     const kMax = Math.floor((time.durationNs - time.gridPhaseNs) / step + 1e-9);
     let tickSvg = '', lastTickRight = -Infinity;
-    for (let k = kMin; k <= kMax; k++) {
+    const maxIter = MAX_CLOCK_CYCLES + 4;
+    for (let k = kMin, iter = 0; k <= kMax && iter <= maxIter; k++, iter++) {
       const tNs = time.startNs + time.gridPhaseNs + k * step;
       if (tNs < time.startNs - EPS || tNs > time.endNs + EPS) continue;
       const tx = xOf(tNs);
@@ -883,8 +919,12 @@ export function renderTimingSvg(g, model, info, opts) {
     const lane = (isRowTop ? rowTopMarkers?.get(m.from)?.map.get(m)
       : isRowBot ? rowBotMarkers?.get(m.to)?.map.get(m)
         : isTop ? topMarkers.map.get(m) : botMarkers.map.get(m)) ?? 0;
-    const y0 = isRowTop ? fromRow.yTop - 4 - lane * 16 : fromRow ? fromRow.yTop - 4 : (isTop ? topY - 12 - lane * 16 : topY - 4);
-    const y1 = isRowBot ? toRow.yBot + 6 + lane * 16 : toRow ? toRow.yBot + 6 : (isTop ? botY + 6 : botMarkerY + lane * 16);
+    const y0 = isRowTop ? fromRow.yTop - 4 - lane * 16
+      : isTop ? (fromRow ? fromRow.yTop - 12 - lane * 16 : topY - 12 - lane * 16)
+        : (fromRow ? fromRow.yTop - 4 : topY - 4);
+    const y1 = isRowBot ? toRow.yBot + 6 + lane * 16
+      : !isTop ? (toRow ? toRow.yBot + 8 + lane * 16 : botMarkerY + lane * 16)
+        : (toRow ? toRow.yBot + 6 : botY + 6);
     ext(mx, y0); ext(mx, y1);
     let mSvg = S`<line x1="${mx}" y1="${y0}" x2="${mx}" y2="${y1}" stroke="${esc(m.color)}" stroke-width="1.2" stroke-dasharray="${esc(m.dash)}"/>`;
     if (m.label) {
@@ -906,7 +946,8 @@ export function renderTimingSvg(g, model, info, opts) {
     if (x1 - x0 <= 2) return;
     const row = rowByName.get(sp.pos);
     const lane = (row ? rowSpans.get(sp.pos)?.map.get(sp) : sp.pos === 'top' ? topSpans.map.get(sp) : botSpans.map.get(sp)) ?? 0;
-    const sy = row ? row.yTop - 10 - lane * 16 : sp.pos === 'top' ? topSpanBase - lane * 18 : botSpanBase + lane * 18;
+    const rowMkH = row && rowTopMarkers?.get(sp.pos)?.count ? 6 + rowTopMarkers.get(sp.pos).count * 16 : 0;
+    const sy = row ? row.yTop - 10 - rowMkH - lane * 16 : sp.pos === 'top' ? topSpanBase - lane * 18 : botSpanBase + lane * 18;
     const col = esc(sp.color);
     const mid = arrowMarker(col), sid = arrowMarker(col, true);
     ext(x0, sy - 6); ext(x1, sy + 6);

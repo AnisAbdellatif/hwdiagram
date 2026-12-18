@@ -138,13 +138,16 @@ function boxDraw(c, n, b) {
 }
 
 function circleDraw(c, { x, y, w, h, ports }, b) {
-  const { S, text, f } = c, cx = x + w / 2, cy = y + h / 2, r = Math.min(w, h) / 2, off = (d) => Math.sqrt(Math.max(0, r * r - d * d));
-  let s = S`<circle cx="${cx}" cy="${cy}" r="${r}" ${c.paint(b, c.t.op)}/>`;
+  const { S, text, f } = c, cx = x + w / 2, cy = y + h / 2, rx = w / 2, ry = h / 2;
+  let s = Math.abs(w - h) <= 0.5
+    ? S`<circle cx="${cx}" cy="${cy}" r="${rx}" ${c.paint(b, c.t.op)}/>`
+    : S`<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" ${c.paint(b, c.t.op)}/>`;
   s += text(cx, cy + f.sym * 0.32, b.label, { sz: f.sym });
   for (const p of ports) {
     const sign = p.side === 'W' || p.side === 'N' ? -1 : 1;
     s += portMark(c, b, p, p.side === 'W' || p.side === 'E'
-      ? t => cx + sign * off(t - cy) : t => cy + sign * off(t - cx));
+      ? t => cx + sign * rx * Math.sqrt(Math.max(0, 1 - ((t - cy) / ry) ** 2))
+      : t => cy + sign * ry * Math.sqrt(Math.max(0, 1 - ((t - cx) / rx) ** 2)));
   }
   return s;
 }

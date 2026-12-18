@@ -290,10 +290,19 @@ export function schema() {
       legend: { type: 'boolean', description: 'bitfield mode: render a field description table below the diagram' },
       fields: {
         type: 'array',
+        minItems: 1,
         description: 'bitfield mode: field list for a single register',
         items: {
           type: 'object',
           additionalProperties: false,
+          anyOf: [{ required: ['bits'] }, { required: ['width'] }, { required: ['range'] }],
+          not: {
+            anyOf: [
+              { required: ['bits', 'width'] },
+              { required: ['bits', 'range'] },
+              { required: ['width', 'range'] },
+            ],
+          },
           properties: {
             name: { type: ['string', 'number', 'null'] },
             label: { type: ['string', 'number', 'null'] },
@@ -318,6 +327,7 @@ export function schema() {
         oneOf: [
           {
             type: 'array',
+            minItems: 1,
             items: {
               type: 'object',
               additionalProperties: false,
@@ -336,6 +346,7 @@ export function schema() {
           },
           {
             type: 'object',
+            minProperties: 1,
             additionalProperties: {
               type: 'object',
               additionalProperties: false,
@@ -370,7 +381,13 @@ export function schema() {
       },
       {
         if: { anyOf: [{ properties: { mode: { const: 'bitfield' } }, required: ['mode'] }, ...BITFIELD_KEYS.map((k) => ({ required: [k] }))] },
-        then: { not: { anyOf: [...DATAPATH_KEYS, ...FSM_KEYS, ...TIMING_KEYS].map((k) => ({ required: [k] })) } },
+        then: {
+          not: { anyOf: [...DATAPATH_KEYS, ...FSM_KEYS, ...TIMING_KEYS].map((k) => ({ required: [k] })) },
+          allOf: [
+            { anyOf: [{ required: ['fields'] }, { required: ['registers'] }] },
+            { not: { required: ['fields', 'registers'] } },
+          ],
+        },
       },
     ],
   };

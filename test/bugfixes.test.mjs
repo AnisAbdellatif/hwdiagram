@@ -194,7 +194,7 @@ test('fix(fsm): thick transitions scale arrowheads proportionally including bidi
   assert.match(r.svg, /marker-start="url\(#[^"]+_s\)"/);
 });
 
-test('fix(registry): circleOp (add) with non-square size stays within bounding box', async () => {
+test('fix(registry): circleOp (add) with non-square size stays within bounding box and connects wires to outline', async () => {
   const r = await render({
     inputs: { a: 8, b: 8 },
     outputs: { y: 8 },
@@ -202,8 +202,27 @@ test('fix(registry): circleOp (add) with non-square size stays within bounding b
     nets: ['a -> u.a', 'b -> u.b', 'u.y -> y'],
   });
   assert.equal(r.ok, true, JSON.stringify(r.errors));
-  // Radius must be min(90, 46)/2 = 23, never 45
-  assert.match(r.svg, /<circle [^>]*r="23"/);
+  assert.match(r.svg, /<ellipse [^>]*rx="45" ry="23"/);
+
+  // #20: Tall circular operator (48x300) attaches wires to the rendered ellipse outline
+  const tall = await render({
+    inputs: { a: 8, b: 8 },
+    outputs: { y: 8 },
+    blocks: { u: { type: 'add', size: [48, 300] } },
+    nets: ['a -> u.a', 'b -> u.b', 'u.y -> y'],
+  });
+  assert.equal(tall.ok, true, JSON.stringify(tall.errors));
+  const em = /<ellipse cx="([\d.]+)" cy="([\d.]+)" rx="([\d.]+)" ry="([\d.]+)"/.exec(tall.svg);
+  assert.ok(em, 'tall add should render an ellipse');
+  const [, cx, cy, rx, ry] = em.map(Number);
+  for (const dataName of ['a -&gt; u.a', 'b -&gt; u.b']) {
+    const pm = new RegExp(`<path d="([^"]+)"[^>]*data-name="${dataName}"`).exec(tall.svg);
+    assert.ok(pm, `missing path for ${dataName}`);
+    const pts = pm[1].match(/[\d.]+/g).map(Number);
+    const ex = pts[pts.length - 2], ey = pts[pts.length - 1];
+    const norm = ((ex - cx) / rx) ** 2 + ((ey - cy) / ry) ** 2;
+    assert.ok(Math.abs(norm - 1) < 0.05, `wire ${dataName} end (${ex},${ey}) must lie on ellipse outline (norm=${norm})`);
+  }
 });
 
 test('fix(bitfield): multiline legend descriptions do not overlap previous row and 1-bit split partTag omits colon', async () => {
@@ -406,4 +425,124 @@ test('feat(yosys): maps $nand, $nor, $eqx, and $nex to built-in gates and compar
   assert.equal(spec.blocks.u_nex.label, '!==');
   const r = await render(spec);
   assert.equal(r.ok, true, JSON.stringify(r.errors));
+});
+
+test('review regressions: timing phase/groups/markers, grid 8 layers, schema constraints, CLI/MCP import contracts', async () => {
+  // #2: extreme finite clock phase (1e20) renders immediately without hanging, and overflow duration errors cleanly
+  const t0 = Date.now();
+  const rPhase = await render({
+    mode: 'timing',
+    time: { duration: '50ns', grid: 'clk', ticks: true },
+    signals: { clk: { period: '10ns', phase: 1e20 } },
+  });
+  assert.equal(rPhase.ok, true, JSON.stringify(rPhase.errors));
+  assert.ok(Date.now() - t0 < 1000, 'huge clock phase must not hang');
+  const rInf = validate({ mode: 'timing', time: { duration: '1e308s' }, signals: { a: { init: 0 } } });
+  assert.equal(rInf.ok, false);
+
+  // #8: colon inside bus label in shorthand 'at' string
+  const rColon = await render({
+    mode: 'timing',
+    time: { duration: '30ns' },
+    signals: { data: { init: '=init', at: ['10ns: =a:b', '20ns: =c:d'] } },
+  });
+  assert.equal(rColon.ok, true, JSON.stringify(rColon.errors));
+  assert.deepEqual(rColon.model.timing.signals[0].segments.map((s) => s.label), ['init', 'a:b', 'c:d']);
+
+  // #15: non-contiguous timing group splits into contiguous runs and does not shade intervening row 'b'
+  const rGrp = await render({
+    mode: 'timing',
+    time: { duration: '40ns' },
+    signals: { a: { init: 0 }, b: { init: 1 }, c: { init: 0 }, d: { init: 1 } },
+    groups: {
+      ac: { label: 'AC', fill: '#e0f2fe', members: ['a', 'c'] },
+      bd: { label: 'BD', members: ['b', 'd'] },
+    },
+  });
+  assert.equal(rGrp.ok, true, JSON.stringify(rGrp.errors));
+  const grpEls = [...rGrp.svg.matchAll(/class="hwdiagram-group"/g)];
+  assert.equal(grpEls.length, 4, 'two non-contiguous 2-member groups should render 4 separate contiguous runs');
+
+  // #16: two same-time top markers on first row and row marker + row span on same row do not collide
+  const rMark = await render({
+    mode: 'timing',
+    time: { duration: '60ns' },
+    signals: { s0: { init: 0, at: ['20ns: 1'] }, s1: { init: 0, at: ['30ns: 1'] } },
+    markers: [
+      { at: '20ns', label: 'M1', pos: 'top', row: 's0' },
+      { at: '20ns', label: 'M2', pos: 'top', row: 's0' },
+      { at: '30ns', label: 'M3', pos: 'top', row: 's1' },
+    ],
+    spans: [{ from: '20ns', to: '40ns', label: 'SP', pos: 's1' }],
+  });
+  assert.equal(rMark.ok, true, JSON.stringify(rMark.errors));
+  assert.equal(rMark.metrics.labelCollisions, 0, 'markers and row spans must not collide');
+
+  // #21: 8 sequentially layered states in grid engine get 8 distinct columns without silent relaxation
+  const states = {};
+  const transitions = [];
+  for (let i = 0; i < 8; i++) {
+    states[`S${i}`] = { layer: i };
+    if (i > 0) transitions.push(`S${i - 1} -> S${i}`);
+  }
+  const rGrid = await render({ mode: 'fsm', layout: { engine: 'grid' }, states, transitions });
+  assert.equal(rGrid.ok, true, JSON.stringify(rGrid.errors));
+  assert.equal(rGrid.warnings.some((w) => w.code === 'layout-relaxed'), false);
+  const stateXs = [...rGrid.svg.matchAll(/class="hwdiagram-state"[^>]*><title>S(\d+)<\/title><(?:rect|ellipse|circle) (?:x|cx)="([\d.]+)"/g)]
+    .map((m) => [Number(m[1]), Number(m[2])])
+    .sort((a, b) => a[0] - b[0]);
+  assert.equal(stateXs.length, 8);
+  for (let i = 1; i < stateXs.length; i++) {
+    assert.ok(stateXs[i][1] > stateXs[i - 1][1], `S${i} (x=${stateXs[i][1]}) must be strictly right of S${i - 1} (x=${stateXs[i - 1][1]})`);
+  }
+
+  // #23: CLI & MCP reject format-incompatible import flags/arguments
+  const { handleRequest } = await import('../src/mcp.mjs');
+  const mkCli = (input) => {
+    const o = { out: '', err: '' };
+    return {
+      o,
+      deps: {
+        stdin: async () => input,
+        stdout: { write: (s) => { o.out += s; return true; } },
+        stderr: { write: (s) => { o.err += s; return true; } },
+      },
+    };
+  };
+  const vcdText = '$timescale 1ns $end\n$var wire 1 ! a $end\n$enddefinitions $end\n#0 0!\n#10 1!\n';
+  const wdText = JSON.stringify({ signal: [{ name: 'a', wave: '01' }] });
+  const c1 = mkCli(vcdText);
+  assert.equal(await run(['import', '-', '--top', 'foo'], c1.deps), 2);
+  assert.match(c1.o.err, /--top is only valid/);
+  const c2 = mkCli(wdText);
+  assert.equal(await run(['import', '-', '--signals', 'a'], c2.deps), 2);
+  assert.match(c2.o.err, /only valid for VCD/);
+  const c3 = mkCli(vcdText);
+  assert.equal(await run(['import', '-', '--period', '10ns'], c3.deps), 2);
+  assert.match(c3.o.err, /--period is only valid/);
+
+  const mcpBad = await handleRequest({
+    jsonrpc: '2.0',
+    id: 99,
+    method: 'tools/call',
+    params: { name: 'hwdiagram_import', arguments: { vcd: vcdText, top: 'foo' } },
+  });
+  assert.equal(mcpBad.result.isError, true);
+  assert.match(mcpBad.result.content[0].text, /'top' is only valid/);
+
+  // #22: schema enforces bitfield structural constraints (non-empty fields/registers, mutually exclusive fields & registers)
+  const { schema } = await import('../src/index.mjs');
+  const sch = schema();
+  assert.equal(sch.properties.fields.minItems, 1);
+  assert.equal(sch.properties.registers.oneOf[0].minItems, 1);
+  assert.equal(sch.properties.registers.oneOf[1].minProperties, 1);
+  const bfRule = sch.allOf.find((r) => r.if?.anyOf?.some((x) => x.properties?.mode?.const === 'bitfield'));
+  assert.ok(bfRule);
+  assert.ok(bfRule.then.allOf.some((x) => x.not?.required?.includes('fields') && x.not?.required?.includes('registers')));
+  assert.ok(bfRule.then.allOf.some((x) => x.anyOf?.some((y) => y.required?.includes('fields'))));
+
+  // #24: time.ticks diagnostic reports structured valid values matching types/index.d.ts
+  const badTicks = validate({ mode: 'timing', time: { ticks: 'bogus' }, signals: { a: { init: 0 } } });
+  assert.equal(badTicks.ok, false);
+  assert.deepEqual(badTicks.errors[0].valid, [true, false, 'cycles']);
 });

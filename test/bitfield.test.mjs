@@ -149,3 +149,34 @@ test('bitfield: diagnostics catch overlaps, out-of-range bits, mixed range/width
   assert.ok(warns.warnings.some((w) => w.code === 'ignored-option' && w.path === 'layout'));
   assert.ok(warns.warnings.some((w) => w.code === 'ignored-option' && w.path === 'groups'));
 });
+
+test('bitfield: review regressions — empty registers, conflicting sizing, unbalanced brackets, label:null, duplicate IDs, lane distribution', async () => {
+  // #17: reject empty registers, conflicting sizing keys, and unbalanced brackets; accept label: null as reserved
+  assert.equal(validate({ mode: 'bitfield', registers: [] }).ok, false);
+  assert.equal(validate({ mode: 'bitfield', registers: {} }).ok, false);
+  assert.equal(validate({ mode: 'bitfield', bits: 8, fields: [{ bits: 2, width: 1, name: 'A' }] }).ok, false);
+  assert.equal(validate({ mode: 'bitfield', bits: 8, fields: [{ bits: '[7:0', name: 'A' }] }).ok, false);
+  const nullLbl = await render({ mode: 'bitfield', bits: 8, fields: [{ bits: '7:4', label: null }, { bits: '3:0', name: 'LO' }] });
+  assert.equal(nullLbl.ok, true, JSON.stringify(nullLbl.errors));
+  assert.equal(nullLbl.model.bitfield.registers[0].fields[0].reserved, true);
+
+  // #18: duplicate register names produce unique SVG element IDs
+  const dupRegs = await render({
+    mode: 'bitfield',
+    bits: 8,
+    registers: [
+      { name: 'CTRL', fields: [{ bits: '7:0', name: 'A' }] },
+      { name: 'CTRL', fields: [{ bits: '7:0', name: 'B' }] },
+    ],
+  });
+  assert.equal(dupRegs.ok, true, JSON.stringify(dupRegs.errors));
+  const ids = [...dupRegs.svg.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
+  assert.equal(new Set(ids).size, ids.length, `duplicate SVG IDs found: ${ids.join(', ')}`);
+
+  // #19: 5 bits across 4 lanes renders 4 distinct non-empty rows, and lanes > bits is rejected
+  const fiveFour = await render({ mode: 'bitfield', bits: 5, lanes: 4, fields: [{ bits: '4:0', name: 'ALL' }] });
+  assert.equal(fiveFour.ok, true, JSON.stringify(fiveFour.errors));
+  const fieldRects = [...fiveFour.svg.matchAll(/class="hwdiagram-field"/g)];
+  assert.equal(fieldRects.length, 4, '5 bits across 4 lanes must render 4 rows');
+  assert.equal(validate({ mode: 'bitfield', bits: 4, lanes: 5, fields: [{ bits: '3:0', name: 'ALL' }] }).ok, false);
+});
