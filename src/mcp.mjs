@@ -48,7 +48,7 @@ export const TOOLS = [
   },
   {
     name: 'rtldraw_inspect',
-    description: 'Inspect a rtldraw YAML spec and return the resolved model, unconnected ports, and layout metrics as JSON.',
+    description: 'Inspect a rtldraw YAML spec and return the resolved model, unconnected ports, and layout metrics as JSON. Prefer fewer bends (bendCount) when connections stay clear and crossings and label collisions do not increase.',
     inputSchema: {
       type: 'object',
       required: ['spec'],

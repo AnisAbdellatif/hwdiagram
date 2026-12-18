@@ -342,7 +342,79 @@ export async function layout(model) {
     out.edges = out.edges.filter((e) => !gone.has(e.id));
     out.children = out.children.filter((c) => !c.id.startsWith(','));
   }
+  if (lay.placement !== 'compact') alignIO(out, parent, f, Math.max(7, Number(model.theme?.bus ?? DEFAULT_THEME.bus) + 4));
   return out;
+}
+
+// ELK separates I/O labels like full blocks. Where port pitch is tighter,
+// slide a lone label along its side to remove a two-bend dogleg. Never move
+// a shared terminal or reroute around an obstacle by crossing it instead.
+function alignIO(g, parent, f, clearance) {
+  const nodes = new Map(g.children.map(n => [n.id, n]));
+  const degree = new Map();
+  const box = n => ({ x: n.x, y: n.y, width: n.width, height: n.height });
+  const span = (a, b) => ({
+    x: Math.min(a.x, b.x), y: Math.min(a.y, b.y),
+    width: Math.abs(a.x - b.x), height: Math.abs(a.y - b.y),
+  });
+  const near = (a, b, d) => a.x < b.x + b.width + d && b.x < a.x + a.width + d
+    && a.y < b.y + b.height + d && b.y < a.y + a.height + d;
+  const wires = new Map();
+  for (const e of g.edges) {
+    for (const id of [e.net.from, e.net.to]) degree.set(id, (degree.get(id) ?? 0) + 1);
+    const segments = [];
+    for (const s of e.sections ?? []) {
+      const pts = [s.startPoint, ...(s.bendPoints ?? []), s.endPoint];
+      for (let i = 1; i < pts.length; i++) segments.push(span(pts[i - 1], pts[i]));
+    }
+    wires.set(e, segments);
+  }
+  for (const e of g.edges) {
+    const { from, to } = e.net;
+    if (degree.get(from) !== 1 || degree.get(to) !== 1 || e.junctionPoints?.length || e.sections?.length !== 1) continue;
+    const s = e.sections[0];
+    if (s.bendPoints?.length !== 2) continue;
+    const input = nodes.get(from)?.io;
+    const io = nodes.get(input ? from : to), block = nodes.get((input ? to : from).split('.')[0]);
+    if (!io?.io || !block?.block || parent[io.id]) continue;
+    const [a, b, c, d] = [s.startPoint, ...s.bendPoints, s.endPoint];
+    const axis = 'WE'.includes(io.io.side) ? 'x' : 'y', cross = axis === 'x' ? 'y' : 'x';
+    if (Math.abs(a[cross] - b[cross]) > 0.01 || Math.abs(c[cross] - d[cross]) > 0.01 || Math.abs(b[axis] - c[axis]) > 0.01
+      || (b[axis] - a[axis]) * (d[axis] - c[axis]) <= 0) continue;
+    const end = input ? a : d, fixed = input ? d : a;
+    const delta = fixed[cross] - end[cross];
+    const route = span(fixed, { ...end, [cross]: fixed[cross] });
+    // Check the entire label movement to preserve I/O order, plus the new
+    // wire. Group borders can be crossed, but keep clear of their headings.
+    const sweep = box(io);
+    sweep[cross] += Math.min(0, delta);
+    sweep[cross === 'x' ? 'width' : 'height'] += Math.abs(delta);
+    const blocked = b => near(sweep, b, clearance) || near(route, b, clearance);
+    if (g.children.some(n => n !== io && n !== block && blocked(n))) continue;
+    if (g.groups.some(n => near(sweep, n, clearance) || near(route,
+      { ...box(n), height: f.title + extraH(n.group.label, f.title) + 10 }, clearance))) continue;
+    // A perpendicular through-wire may already cross the moving run. Keep
+    // that crossing only when both positions clear its ends and our turns.
+    const run = input ? span(a, b) : span(c, d);
+    const along = axis === 'x' ? 'width' : 'height', across = axis === 'x' ? 'height' : 'width';
+    const wireBlocks = seg => {
+      if (near(sweep, seg, clearance)) return true;
+      if (!near(route, seg, clearance)) return false;
+      return !(seg[along] === 0 && seg[axis] > run[axis] + clearance
+        && seg[axis] < run[axis] + run[along] - clearance
+        && seg[cross] < Math.min(end[cross], fixed[cross]) - clearance
+        && seg[cross] + seg[across] > Math.max(end[cross], fixed[cross]) + clearance);
+    };
+    let hit = false;
+    for (const [other, segments] of wires) {
+      if (other !== e && segments.some(wireBlocks)) { hit = true; break; }
+    }
+    if (hit) continue;
+    io[cross] += delta;
+    end[cross] = fixed[cross];
+    delete s.bendPoints;
+    wires.set(e, [route]);
+  }
 }
 
 // Drop repeated points and points inside a straight run, including the out-and-back spike a turn point can leave.

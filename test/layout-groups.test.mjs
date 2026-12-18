@@ -442,3 +442,27 @@ test('M2/#5: stages ELK folds back inside a group and mixed first/last groups ar
   assert.match(m.warnings[0].message, /group 'g' holds first and last members/);
   for (const spec of [CHAIN, { ...CHAIN, blocks: { r1: reg(0), r2: reg(1) } }]) assert.deepEqual((await lay(spec)).warnings, []);
 });
+
+test('straight placement aligns independent I/O labels with grouped pipeline ports', async () => {
+  const { model } = parse(readFileSync(new URL('../examples/cdc_pipeline.yaml', import.meta.url), 'utf8'));
+  const g = await layout(model);
+  for (const id of ['din_a', 'din_b', 'dout_a', 'dout_b']) {
+    const n = g.children.find(n => n.id === id);
+    const [s] = g.edges.find(e => e.net.from === id || e.net.to === id).sections;
+    assert.equal(s.bendPoints?.length ?? 0, 0, id);
+    assert.ok(Math.abs(s.startPoint.y - s.endPoint.y) < 0.01, id);
+    assert.ok(Math.abs(n.y + n.height / 2 - s.startPoint.y) < 0.01, id);
+  }
+  assert.ok(g.edges.find(e => e.net.to === 'fifo_empty').sections[0].bendPoints.length,
+    'do not move fifo_empty through the output labels');
+});
+
+test('straight placement keeps a detour around the input register', async () => {
+  const { model } = parse(readFileSync(new URL('../examples/groups.yaml', import.meta.url), 'utf8'));
+  const g = await layout(model);
+  const reg = g.children.find(n => n.id === 'in_reg');
+  const [s] = g.edges.find(e => e.net.from === 'coeff').sections;
+  assert.ok(s.endPoint.y > reg.y && s.endPoint.y < reg.y + reg.height);
+  assert.ok(s.startPoint.y > reg.y + reg.height);
+  assert.ok(s.bendPoints[0].x > reg.x + reg.width);
+});

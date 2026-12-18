@@ -23,6 +23,7 @@ You author diagrams using `rtldraw` (YAML -> ELK/dot layout -> SVG/PNG/PDF). Fol
 4. **Inspect layout quality**: Run `rtldraw inspect <file>` (or MCP `rtldraw_inspect`) and check:
    - `unconnected`: wire dangling ports or add them to `nc: [...]` if intentionally unused.
    - `metrics.edgeCrossings`, `metrics.labelCollisions`, `metrics.backwardEdges`: if non-zero, adjust `layout: {direction, density, spacing, placement, hops}`, assign stages with `layer: first|last|0..1000` on blocks, states, or groups, or reorder ports/groups.
+   - Check `metrics.bendCount` and look for short zigzags, especially between ports and I/O labels. Start with `layout.placement: straight` (the default). Match I/O and port order to the data flow where the hardware allows. Compare renders and keep the simpler route only if it preserves connections, label clearance, and junctions without adding crossings or overlaps.
 5. **Debug tight layouts (if needed)**: Run `rtldraw render <file> --debug --png` to overlay node/group/label bounding boxes, port pins, ELK bend points, and `dot` Bezier control polygons/label anchors so you can spot overlaps visually.
 6. **Final render**: Run `rtldraw render <file> --png --json` (or `--pdf`, or MCP `rtldraw_render`) without `--debug`, and verify `ok: true`.
 
