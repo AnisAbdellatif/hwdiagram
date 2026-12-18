@@ -168,7 +168,10 @@ jobs:
           else
             pre=${VERSION#*-}
             dist_tag=${pre%%.*}
-            [[ -z $dist_tag || $dist_tag == latest || $dist_tag =~ ^[0-9]+$ ]] && dist_tag=next
+            # Reject empty, reserved `latest`, and SemVer-range-compatible tags (digits, `x`/`X`, `v<digit|x>`)
+            if [[ ! $dist_tag =~ ^[A-Za-z][A-Za-z0-9-]*$ || ${dist_tag,,} == latest || ${dist_tag,,} == x || $dist_tag =~ ^[vV]([0-9]|[xX]) ]]; then
+              dist_tag=next
+            fi
           fi
           npm publish dist/*.tgz --tag "$dist_tag" --access public
           tags_json=""

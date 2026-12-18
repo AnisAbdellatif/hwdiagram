@@ -2022,152 +2022,242 @@
     "fields": {
       "type": "array",
       "minItems": 1,
-      "description": "bitfield mode: field list for a single register",
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "anyOf": [
-          {
-            "required": [
-              "bits"
-            ]
-          },
-          {
-            "required": [
-              "width"
-            ]
-          },
-          {
-            "required": [
-              "range"
-            ]
-          }
-        ],
-        "not": {
-          "anyOf": [
-            {
-              "required": [
-                "bits",
-                "width"
-              ]
-            },
-            {
-              "required": [
-                "bits",
-                "range"
-              ]
-            },
-            {
-              "required": [
-                "width",
-                "range"
-              ]
+      "description": "bitfield mode: field list for a single register (all explicit range or all sequential width)",
+      "oneOf": [
+        {
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "oneOf": [
+              {
+                "required": [
+                  "range"
+                ]
+              },
+              {
+                "required": [
+                  "bits"
+                ]
+              }
+            ],
+            "properties": {
+              "name": {
+                "type": [
+                  "string",
+                  "number",
+                  "null"
+                ]
+              },
+              "label": {
+                "type": [
+                  "string",
+                  "number",
+                  "null"
+                ]
+              },
+              "access": {
+                "type": "string",
+                "description": "access mode badge (e.g. RW, RO, WO, W1C)"
+              },
+              "reset": {
+                "type": [
+                  "string",
+                  "number"
+                ],
+                "description": "reset value annotation"
+              },
+              "attr": {
+                "oneOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": [
+                        "string",
+                        "number"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "desc": {
+                "type": "string",
+                "description": "field description (shown in hover tooltip and optional legend)"
+              },
+              "reserved": {
+                "type": "boolean"
+              },
+              "type": {
+                "enum": [
+                  "box",
+                  "reg",
+                  "op",
+                  "gate",
+                  "muted"
+                ]
+              },
+              "fill": {
+                "type": "string"
+              },
+              "stroke": {
+                "type": "string"
+              },
+              "dash": {
+                "oneOf": [
+                  {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              },
+              "rotate": {
+                "type": "boolean",
+                "description": "rotate narrow field label vertically by -90 deg"
+              },
+              "bits": {
+                "type": "string",
+                "pattern": "^\\s*(?:\\[\\s*\\d+(?:\\s*:\\s*\\d+)?\\s*\\]|\\d+(?:\\s*:\\s*\\d+)?)\\s*$",
+                "description": "explicit bit range like '31:24' or '0'"
+              },
+              "range": {
+                "oneOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 255
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^\\s*(?:\\[\\s*\\d+(?:\\s*:\\s*\\d+)?\\s*\\]|\\d+(?:\\s*:\\s*\\d+)?)\\s*$"
+                  }
+                ],
+                "description": "explicit bit range like '31:24' or bit index 0..255"
+              }
             }
-          ]
+          }
         },
-        "properties": {
-          "name": {
-            "type": [
-              "string",
-              "number",
-              "null"
-            ]
-          },
-          "label": {
-            "type": [
-              "string",
-              "number",
-              "null"
-            ]
-          },
-          "bits": {
-            "type": [
-              "integer",
-              "string"
-            ],
-            "description": "bit range like '31:24' or '0', or sequential integer width"
-          },
-          "width": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 256
-          },
-          "range": {
-            "type": [
-              "integer",
-              "string"
-            ],
-            "description": "explicit bit range like '31:24' or bit index 0"
-          },
-          "access": {
-            "type": "string",
-            "description": "access mode badge (e.g. RW, RO, WO, W1C)"
-          },
-          "reset": {
-            "type": [
-              "string",
-              "number"
-            ],
-            "description": "reset value annotation"
-          },
-          "attr": {
+        {
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
             "oneOf": [
               {
+                "required": [
+                  "width"
+                ]
+              },
+              {
+                "required": [
+                  "bits"
+                ]
+              }
+            ],
+            "properties": {
+              "name": {
+                "type": [
+                  "string",
+                  "number",
+                  "null"
+                ]
+              },
+              "label": {
+                "type": [
+                  "string",
+                  "number",
+                  "null"
+                ]
+              },
+              "access": {
+                "type": "string",
+                "description": "access mode badge (e.g. RW, RO, WO, W1C)"
+              },
+              "reset": {
+                "type": [
+                  "string",
+                  "number"
+                ],
+                "description": "reset value annotation"
+              },
+              "attr": {
+                "oneOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": [
+                        "string",
+                        "number"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "desc": {
+                "type": "string",
+                "description": "field description (shown in hover tooltip and optional legend)"
+              },
+              "reserved": {
+                "type": "boolean"
+              },
+              "type": {
+                "enum": [
+                  "box",
+                  "reg",
+                  "op",
+                  "gate",
+                  "muted"
+                ]
+              },
+              "fill": {
                 "type": "string"
               },
-              {
-                "type": "number"
-              },
-              {
-                "type": "array",
-                "items": {
-                  "type": [
-                    "string",
-                    "number"
-                  ]
-                }
-              }
-            ]
-          },
-          "desc": {
-            "type": "string",
-            "description": "field description (shown in hover tooltip and optional legend)"
-          },
-          "reserved": {
-            "type": "boolean"
-          },
-          "type": {
-            "enum": [
-              "box",
-              "reg",
-              "op",
-              "gate",
-              "muted"
-            ]
-          },
-          "fill": {
-            "type": "string"
-          },
-          "stroke": {
-            "type": "string"
-          },
-          "dash": {
-            "oneOf": [
-              {
-                "type": "number",
-                "exclusiveMinimum": 0
-              },
-              {
+              "stroke": {
                 "type": "string"
+              },
+              "dash": {
+                "oneOf": [
+                  {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              },
+              "rotate": {
+                "type": "boolean",
+                "description": "rotate narrow field label vertically by -90 deg"
+              },
+              "bits": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 256,
+                "description": "sequential field width in bits (1..256)"
+              },
+              "width": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 256,
+                "description": "sequential field width in bits (1..256)"
               }
-            ]
-          },
-          "rotate": {
-            "type": "boolean",
-            "description": "rotate narrow field label vertically by -90 deg"
+            }
           }
         }
-      }
+      ]
     },
     "registers": {
       "description": "bitfield mode: list or mapping of stacked registers",

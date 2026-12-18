@@ -288,40 +288,55 @@ export function schema() {
       order: { enum: ['msb', 'lsb'], description: 'bitfield mode: packing order for sequential width fields (default msb)' },
       bitWidth: { type: 'number', minimum: 10, maximum: 80, description: 'bitfield mode: column width per bit in px (10..80)' },
       legend: { type: 'boolean', description: 'bitfield mode: render a field description table below the diagram' },
-      fields: {
-        type: 'array',
-        minItems: 1,
-        description: 'bitfield mode: field list for a single register',
-        items: {
+      fields: (() => {
+        const rangeStr = {
+          type: 'string',
+          pattern: '^\\s*(?:\\[\\s*\\d+(?:\\s*:\\s*\\d+)?\\s*\\]|\\d+(?:\\s*:\\s*\\d+)?)\\s*$',
+        };
+        const common = {
+          name: { type: ['string', 'number', 'null'] },
+          label: { type: ['string', 'number', 'null'] },
+          access: { type: 'string', description: 'access mode badge (e.g. RW, RO, WO, W1C)' },
+          reset: { type: ['string', 'number'], description: 'reset value annotation' },
+          attr: { oneOf: [{ type: 'string' }, { type: 'number' }, { type: 'array', items: { type: ['string', 'number'] } }] },
+          desc: { type: 'string', description: 'field description (shown in hover tooltip and optional legend)' },
+          reserved: { type: 'boolean' },
+          type: { enum: ['box', 'reg', 'op', 'gate', 'muted'] },
+          fill: { type: 'string' },
+          stroke: { type: 'string' },
+          dash: dashSchema,
+          rotate: { type: 'boolean', description: 'rotate narrow field label vertically by -90 deg' },
+        };
+        const rangeItem = {
           type: 'object',
           additionalProperties: false,
-          anyOf: [{ required: ['bits'] }, { required: ['width'] }, { required: ['range'] }],
-          not: {
-            anyOf: [
-              { required: ['bits', 'width'] },
-              { required: ['bits', 'range'] },
-              { required: ['width', 'range'] },
-            ],
-          },
+          oneOf: [{ required: ['range'] }, { required: ['bits'] }],
           properties: {
-            name: { type: ['string', 'number', 'null'] },
-            label: { type: ['string', 'number', 'null'] },
-            bits: { type: ['integer', 'string'], description: "bit range like '31:24' or '0', or sequential integer width" },
-            width: { type: 'integer', minimum: 1, maximum: 256 },
-            range: { type: ['integer', 'string'], description: "explicit bit range like '31:24' or bit index 0" },
-            access: { type: 'string', description: 'access mode badge (e.g. RW, RO, WO, W1C)' },
-            reset: { type: ['string', 'number'], description: 'reset value annotation' },
-            attr: { oneOf: [{ type: 'string' }, { type: 'number' }, { type: 'array', items: { type: ['string', 'number'] } }] },
-            desc: { type: 'string', description: 'field description (shown in hover tooltip and optional legend)' },
-            reserved: { type: 'boolean' },
-            type: { enum: ['box', 'reg', 'op', 'gate', 'muted'] },
-            fill: { type: 'string' },
-            stroke: { type: 'string' },
-            dash: dashSchema,
-            rotate: { type: 'boolean', description: 'rotate narrow field label vertically by -90 deg' },
+            ...common,
+            bits: { ...rangeStr, description: "explicit bit range like '31:24' or '0'" },
+            range: { oneOf: [{ type: 'integer', minimum: 0, maximum: 255 }, rangeStr], description: "explicit bit range like '31:24' or bit index 0..255" },
           },
-        },
-      },
+        };
+        const widthItem = {
+          type: 'object',
+          additionalProperties: false,
+          oneOf: [{ required: ['width'] }, { required: ['bits'] }],
+          properties: {
+            ...common,
+            bits: { type: 'integer', minimum: 1, maximum: 256, description: 'sequential field width in bits (1..256)' },
+            width: { type: 'integer', minimum: 1, maximum: 256, description: 'sequential field width in bits (1..256)' },
+          },
+        };
+        return {
+          type: 'array',
+          minItems: 1,
+          description: 'bitfield mode: field list for a single register (all explicit range or all sequential width)',
+          oneOf: [
+            { items: rangeItem },
+            { items: widthItem },
+          ],
+        };
+      })(),
       registers: {
         description: 'bitfield mode: list or mapping of stacked registers',
         oneOf: [

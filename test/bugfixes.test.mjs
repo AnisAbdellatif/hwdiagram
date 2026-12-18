@@ -449,34 +449,40 @@ test('review regressions: timing phase/groups/markers, grid 8 layers, schema con
   assert.equal(rColon.ok, true, JSON.stringify(rColon.errors));
   assert.deepEqual(rColon.model.timing.signals[0].segments.map((s) => s.label), ['init', 'a:b', 'c:d']);
 
-  // #15: non-contiguous timing group splits into contiguous runs and does not shade intervening row 'b'
+  // #15: non-contiguous timing group splits into contiguous runs without colliding with explicit 'g-part-1' group ID
   const rGrp = await render({
     mode: 'timing',
     time: { duration: '40ns' },
     signals: { a: { init: 0 }, b: { init: 1 }, c: { init: 0 }, d: { init: 1 } },
     groups: {
-      ac: { label: 'AC', fill: '#e0f2fe', members: ['a', 'c'] },
-      bd: { label: 'BD', members: ['b', 'd'] },
+      g: { label: 'G', fill: '#e0f2fe', members: ['a', 'c'] },
+      'g-part-1': { label: 'GP1', members: ['b', 'd'] },
     },
   });
   assert.equal(rGrp.ok, true, JSON.stringify(rGrp.errors));
-  const grpEls = [...rGrp.svg.matchAll(/class="hwdiagram-group"/g)];
-  assert.equal(grpEls.length, 4, 'two non-contiguous 2-member groups should render 4 separate contiguous runs');
+  const grpIds = [...rGrp.svg.matchAll(/<g id="([^"]+)" class="hwdiagram-group"/g)].map((m) => m[1]);
+  assert.equal(grpIds.length, 4, 'two non-contiguous 2-member groups should render 4 separate contiguous runs');
+  assert.equal(new Set(grpIds).size, grpIds.length, `duplicate timing group IDs: ${grpIds.join(', ')}`);
 
-  // #16: two same-time top markers on first row and row marker + row span on same row do not collide
+  // #16: same-time top markers on first row + first-row span, row marker + row span, and last-row bottom marker + ticks all have 0 collisions and 0 warnings
   const rMark = await render({
     mode: 'timing',
-    time: { duration: '60ns' },
+    time: { duration: '60ns', grid: '10ns', ticks: true },
     signals: { s0: { init: 0, at: ['20ns: 1'] }, s1: { init: 0, at: ['30ns: 1'] } },
     markers: [
-      { at: '20ns', label: 'M1', pos: 'top', row: 's0' },
-      { at: '20ns', label: 'M2', pos: 'top', row: 's0' },
-      { at: '30ns', label: 'M3', pos: 'top', row: 's1' },
+      { at: '20ns', label: 'M1', pos: 'top', from: 's0', to: 's0' },
+      { at: '20ns', label: 'M2', pos: 'top', from: 's0', to: 's0' },
+      { at: '30ns', label: 'M3', pos: 'top', from: 's1', to: 's1' },
+      { at: '40ns', label: 'MB', pos: 'bottom', from: 's1', to: 's1' },
     ],
-    spans: [{ from: '20ns', to: '40ns', label: 'SP', pos: 's1' }],
+    spans: [
+      { from: '10ns', to: '30ns', label: 'SP0', pos: 's0' },
+      { from: '20ns', to: '40ns', label: 'SP1', pos: 's1' },
+    ],
   });
   assert.equal(rMark.ok, true, JSON.stringify(rMark.errors));
-  assert.equal(rMark.metrics.labelCollisions, 0, 'markers and row spans must not collide');
+  assert.deepEqual(rMark.warnings, []);
+  assert.equal(rMark.metrics.labelCollisions, 0, 'markers, row spans, and ruler ticks must not collide');
 
   // #21: 8 sequentially layered states in grid engine get 8 distinct columns without silent relaxation
   const states = {};
@@ -530,10 +536,18 @@ test('review regressions: timing phase/groups/markers, grid 8 layers, schema con
   assert.equal(mcpBad.result.isError, true);
   assert.match(mcpBad.result.content[0].text, /'top' is only valid/);
 
-  // #22: schema enforces bitfield structural constraints (non-empty fields/registers, mutually exclusive fields & registers)
+  // #22: schema enforces bitfield structural constraints (non-empty, uniform mode, bounded integer bits/range, balanced brackets)
   const { schema } = await import('../src/index.mjs');
   const sch = schema();
   assert.equal(sch.properties.fields.minItems, 1);
+  assert.equal(sch.properties.fields.oneOf.length, 2);
+  const [rangeBranch, widthBranch] = sch.properties.fields.oneOf;
+  assert.equal(rangeBranch.items.properties.range.oneOf[0].maximum, 255);
+  assert.equal(widthBranch.items.properties.bits.minimum, 1);
+  assert.equal(widthBranch.items.properties.bits.maximum, 256);
+  const rangeRe = new RegExp(rangeBranch.items.properties.bits.pattern);
+  assert.equal(rangeRe.test('[7:0]'), true);
+  assert.equal(rangeRe.test('[7:0'), false);
   assert.equal(sch.properties.registers.oneOf[0].minItems, 1);
   assert.equal(sch.properties.registers.oneOf[1].minProperties, 1);
   const bfRule = sch.allOf.find((r) => r.if?.anyOf?.some((x) => x.properties?.mode?.const === 'bitfield'));

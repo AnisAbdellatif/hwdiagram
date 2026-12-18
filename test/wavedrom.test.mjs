@@ -205,4 +205,23 @@ test('wavedrom: review regressions — extreme phases, mixed clock continuations
   assert.ok(revArrow && revArrow.from.startsWith('b.') && revArrow.to.startsWith('a.'), JSON.stringify(revArrow));
   const rendArr = await render(rArr.spec);
   assert.equal(rendArr.ok, true, JSON.stringify(rendArr.errors));
+
+  // M3: bounded aggregated warnings even with a 2048-char signal name and 128 unrecognized tokens
+  const longName = 'S'.repeat(2048);
+  const rWarn = fromWavedrom({ signal: [{ name: longName, wave: '?'.repeat(128) }] });
+  assert.equal(rWarn.warnings.length, 1);
+  assert.ok(JSON.stringify(rWarn.warnings).length < 300, `warnings should be bounded, got ${JSON.stringify(rWarn.warnings).length} chars`);
+
+  // Sub-0.1ps arrow offset is preserved (not dropped by 1e-4ns threshold)
+  const rSubArr = fromWavedrom({
+    signal: [
+      { name: 'a', wave: '01.', node: 'a..' },
+      { name: 'b', wave: '0.1', node: '..b' },
+    ],
+    edge: ['a->b tiny'],
+  }, { period: '0.05ps' });
+  const rendSubArr = await render(rSubArr.spec);
+  assert.equal(rendSubArr.ok, true, JSON.stringify(rendSubArr.errors));
+  const ar = rendSubArr.model.timing.arrows[0];
+  assert.ok(Math.abs(ar.t0 - 0) < 1e-9 && Math.abs(ar.t1 - 1e-4) < 1e-9, `expected arrow 0 -> 1e-4ns, got ${ar.t0} -> ${ar.t1}`);
 });

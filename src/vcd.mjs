@@ -36,23 +36,18 @@ function pickUnit(spanNs) {
   return spanNs < 1 ? { unit: 'ps', ns: 1e-3 } : { unit: 'ns', ns: 1 };
 }
 
-function stripZeros(str) {
-  return str.includes('.') ? str.replace(/\.?0+$/, '') : str;
+function fmtNumber(val) {
+  return String(Number(val.toPrecision(15)));
 }
 
-/** Format a time in nanoseconds without silently rounding distinct transitions to zero. */
+/** Format a time in nanoseconds with round-trip precision so distinct transitions never collapse. */
 function fmtTime(tNs, u) {
-  if (Math.abs(tNs) < 1e-12) return `0${u.unit}`;
+  if (tNs === 0) return `0${u.unit}`;
   const val = tNs / u.ns;
   if (Math.abs(val) < 1e-6) {
-    const ps = tNs / 1e-3;
-    return `${stripZeros(Number(ps.toPrecision(12)).toString())}ps`;
+    return `${fmtNumber(tNs / 1e-3)}ps`;
   }
-  const clean = Number(val.toPrecision(12));
-  const str = Math.abs(clean) >= 1e-6 && Math.abs(clean) < 1e15
-    ? stripZeros(clean.toFixed(9))
-    : String(clean);
-  return `${str}${u.unit}`;
+  return `${fmtNumber(val)}${u.unit}`;
 }
 
 /** Return a clean frequency string only when its rounded period introduces negligible drift over the window. */
@@ -138,48 +133,59 @@ function detectPeriodicClock(initVal, events, startNs, endNs) {
   if (rises.length < 2 || falls.length < 2) return null;
 
   const period = rises[1] - rises[0];
-  if (!(period > 0)) return null;
-  const tol = period * 0.015 + 1e-6;
+  if (!(period > 0) || !Number.isFinite(period)) return null;
+  const tol = Math.max(1e-9, period * 1e-4);
+  const edgeEps = Math.min(1e-6, period * 1e-9);
 
   // Check duty cycle: time from first rise to immediately following fall
   const firstRise = rises[0];
-  const nextFall = falls.find((f) => f > firstRise + 1e-9);
-  const prevFall = falls.find((f) => f < firstRise - 1e-9);
+  const nextFall = falls.find((f) => f > firstRise + edgeEps);
+  const prevFall = falls.find((f) => f < firstRise - edgeEps);
   const hiDur = nextFall !== undefined ? nextFall - firstRise : (period - (firstRise - prevFall));
   const duty = hiDur / period;
   if (!(duty > 0.05 && duty < 0.95)) return null;
   const firstFall = firstRise + hiDur;
 
-  // Verify EVERY expected rise and fall strictly inside (startNs + tol, endNs - tol) matches observed edges
-  const expectedBetween = (anchor) => {
-    const kMin = Math.floor((startNs + tol - anchor) / period) + 1;
-    const kMax = Math.ceil((endNs - tol - anchor) / period) - 1;
-    const out = [];
-    for (let k = kMin; k <= kMax; k++) {
-      const t = anchor + k * period;
-      if (t > startNs + tol && t < endNs - tol) out.push(t);
+  // Count and verify EVERY expected edge strictly inside (startNs + edgeEps, endNs - edgeEps) in O(obs.length) with zero allocation
+  const matchesExpected = (anchor, obs) => {
+    const spanCycles = (endNs - startNs) / period;
+    if (!Number.isFinite(spanCycles) || spanCycles > obs.length + 4) return false;
+    let kMin = Math.floor((startNs + edgeEps - anchor) / period) + 1;
+    let kMax = Math.ceil((endNs - edgeEps - anchor) / period) - 1;
+    while (kMin <= kMax && anchor + kMin * period <= startNs + edgeEps) kMin++;
+    while (kMax >= kMin && anchor + kMax * period >= endNs - edgeEps) kMax--;
+    const count = kMax >= kMin ? kMax - kMin + 1 : 0;
+    if (!Number.isFinite(count) || count !== obs.length) return false;
+    for (let i = 0; i < count; i++) {
+      const expected = anchor + (kMin + i) * period;
+      if (Math.abs(obs[i] - expected) > tol) return false;
     }
-    return out;
+    return true;
   };
-  const expRises = expectedBetween(firstRise);
-  const expFalls = expectedBetween(firstFall);
-  const obsRises = rises.filter((t) => t > startNs + tol && t < endNs - tol);
-  const obsFalls = falls.filter((t) => t > startNs + tol && t < endNs - tol);
-  if (obsRises.length !== expRises.length || obsFalls.length !== expFalls.length) return null;
-  for (let i = 0; i < expRises.length; i++) if (Math.abs(obsRises[i] - expRises[i]) > tol) return null;
-  for (let i = 0; i < expFalls.length; i++) if (Math.abs(obsFalls[i] - expFalls[i]) > tol) return null;
+  const obsRises = rises.filter((t) => t > startNs + edgeEps && t < endNs - edgeEps);
+  const obsFalls = falls.filter((t) => t > startNs + edgeEps && t < endNs - edgeEps);
+  if (!matchesExpected(firstRise, obsRises) || !matchesExpected(firstFall, obsFalls)) return null;
 
   // Verify initial state right after startNs matches the periodic waveform
   let phase = ((firstRise - startNs) / period) % 1;
   if (phase < 0) phase += 1;
   if (phase > 0.5) phase -= 1;
-  const rel = ((0.001 - phase) % 1 + 1) % 1;
+  const rel = ((1e-6 - phase) % 1 + 1) % 1;
   const expectedInit = rel < duty - 1e-9 ? '1' : '0';
   if (expectedInit !== initVal) return null;
 
-  const cleanPhase = Math.round(phase * 10000) / 10000;
-  const cleanDuty = Math.round(duty * 1000) / 1000;
-  return { periodNs: period, phase: Math.abs(cleanPhase) < 1e-4 ? 0 : cleanPhase, duty: cleanDuty };
+  // Only round phase/duty when the rounded values keep every edge within tolerance
+  const cycles = Math.max(1, (endNs - startNs) / period);
+  const cleanPhaseRaw = Math.round(phase * 1e6) / 1e6;
+  const cleanPhase = Math.abs(cleanPhaseRaw) * period <= tol ? 0 : cleanPhaseRaw;
+  if (Math.abs(cleanPhase - phase) * period > tol) return null;
+
+  const cleanDutyRaw = Math.round(duty * 1e6) / 1e6;
+  const cleanDuty = Math.abs(cleanDutyRaw - 0.5) * period <= tol ? 0.5 : cleanDutyRaw;
+  if (Math.abs(cleanDuty - duty) * period > tol) return null;
+  if (cycles > 2000) return null;
+
+  return { periodNs: period, phase: cleanPhase, duty: cleanDuty };
 }
 
 /**
@@ -197,9 +203,9 @@ export function fromVcd(vcdText, opts = {}) {
   const maxEvents = opts.maxEvents ?? 5000;
   const detectClocks = opts.detectClocks !== false;
 
-  // 1. Parse header declarations up to $enddefinitions ... $end
-  const endDef = /\$enddefinitions\b([\s\S]*?)\$end\b/.exec(vcdText);
-  if (!endDef) throw new Error('invalid VCD: missing $enddefinitions ... $end');
+  // 1. Parse header declarations up to $enddefinitions $end (no body tokens allowed inside $enddefinitions)
+  const endDef = /\$enddefinitions\s+\$end\b/.exec(vcdText);
+  if (!endDef) throw new Error('invalid VCD: missing $enddefinitions $end');
   const header = vcdText.slice(0, endDef.index);
   const bodyStart = endDef.index + endDef[0].length;
 
@@ -315,14 +321,19 @@ export function fromVcd(vcdText, opts = {}) {
   }
 
   let curT = 0;
-  let firstT = null, lastT = 0;
+  let firstT = null, lastT = null;
   let totalEvents = 0, decodedChars = 0, truncatedEvents = false;
   const preInit = new Map(sigInfos.map((s) => [s.name, 'x']));
   const rawChanges = new Map(sigInfos.map((s) => [s.name, []]));
+  const noteTime = (t) => {
+    if (firstT === null || t < firstT) firstT = t;
+    if (lastT === null || t > lastT) lastT = t;
+  };
+  const timeTol = Math.min(1e-9, tickNs * 1e-3);
 
   const record = (s, val) => {
-    if (firstT === null) firstT = curT;
-    if (fromOpt !== null && curT <= fromOpt + 1e-9) {
+    noteTime(curT);
+    if (fromOpt !== null && curT <= fromOpt + timeTol) {
       preInit.set(s.name, val);
       return;
     }
@@ -354,14 +365,17 @@ export function fromVcd(vcdText, opts = {}) {
       while ((tok = nextTok()) !== null && tok !== '$end') { /* skip comment */ }
       continue;
     }
-    if (tok.startsWith('$')) continue; // $dumpvars, $dumpall, $dumpoff, $dumpon, $end
+    if (tok === '$dumpvars' || tok === '$dumpall' || tok === '$dumpon' || tok === '$dumpoff') {
+      noteTime(curT);
+      continue;
+    }
+    if (tok.startsWith('$')) continue; // $end or other simulation directives
     if (tok[0] === '#') {
       const ts = Number(tok.slice(1));
       if (Number.isFinite(ts)) {
         curT = ts * tickNs;
-        if (firstT === null) firstT = curT;
-        if (curT > lastT) lastT = curT;
-        if (toOpt !== null && curT > toOpt + 1e-9) break;
+        noteTime(curT);
+        if (toOpt !== null && curT > toOpt + timeTol) break;
       }
       continue;
     }
@@ -369,6 +383,7 @@ export function fromVcd(vcdText, opts = {}) {
     if (ch === 'b' || ch === 'B') {
       const id = nextTok();
       if (!id) break;
+      noteTime(curT);
       const targets = byId.get(id);
       if (!targets) continue;
       const bits = tok.slice(1);
@@ -376,6 +391,7 @@ export function fromVcd(vcdText, opts = {}) {
     } else if (ch === 'r' || ch === 'R') {
       const id = nextTok();
       if (!id) break;
+      noteTime(curT);
       const targets = byId.get(id);
       if (!targets) continue;
       const rawVal = tok.slice(1);
@@ -384,6 +400,7 @@ export function fromVcd(vcdText, opts = {}) {
     } else if (ch === '0' || ch === '1' || ch === 'x' || ch === 'X' || ch === 'z' || ch === 'Z') {
       const id = tok.slice(1);
       if (!id) continue;
+      noteTime(curT);
       const targets = byId.get(id);
       if (!targets) continue;
       const val = ch.toLowerCase();
@@ -395,11 +412,20 @@ export function fromVcd(vcdText, opts = {}) {
   if (truncatedEvents) warnings.push(`VCD exceeded event or decoded-size budget; waveform was truncated (narrow the window with --from/--to or --signals)`);
 
   // 4. Determine window [startNs, endNs]
-  const startNs = fromOpt ?? (firstT ?? 0);
-  let endNs = toOpt ?? lastT;
-  if (!(endNs > startNs)) endNs = startNs + Math.max(tickNs * 10, 100);
+  const traceMin = firstT ?? 0;
+  const traceMax = lastT ?? traceMin;
+  const startNs = fromOpt ?? traceMin;
+  let endNs = toOpt ?? traceMax;
+  if (fromOpt !== null || toOpt !== null) {
+    if (!(endNs > startNs) || (firstT !== null && toOpt !== null && toOpt <= traceMin) || (lastT !== null && fromOpt !== null && fromOpt >= traceMax)) {
+      throw new Error(`VCD window does not overlap trace range [${traceMin}ns, ${traceMax}ns]`);
+    }
+  } else if (!(endNs > startNs)) {
+    endNs = startNs + Math.max(tickNs * 10, 100);
+  }
   const durationNs = endNs - startNs;
   const unitInfo = pickUnit(durationNs);
+  const winTol = Math.min(1e-9, Math.max(1e-15, durationNs * 1e-12));
 
   // 5. Build timing spec signals
   const signals = {};
@@ -409,9 +435,9 @@ export function fromVcd(vcdText, opts = {}) {
     let init = preInit.get(s.name);
     const inWin = [];
     for (const c of chgs) {
-      if (c.t <= startNs + 1e-9) {
+      if (c.t <= startNs + winTol) {
         init = c.v;
-      } else if (c.t <= endNs + 1e-9) {
+      } else if (c.t <= endNs + winTol) {
         const prevVal = inWin.length ? inWin.at(-1).v : init;
         if (c.v !== prevVal) inWin.push(c);
       }
@@ -425,7 +451,7 @@ export function fromVcd(vcdText, opts = {}) {
         if (freq) entry.freq = freq;
         else entry.period = fmtTime(clk.periodNs, unitInfo);
         if (clk.phase !== 0) entry.phase = clk.phase;
-        if (Math.abs(clk.duty - 0.5) > 0.01) entry.duty = clk.duty;
+        if (clk.duty !== 0.5) entry.duty = clk.duty;
         signals[s.name] = entry;
         if (!firstClockName) firstClockName = s.name;
         continue;

@@ -58,23 +58,20 @@ function extractText(v) {
   return s || null;
 }
 
-function stripZeros(str) {
-  return str.includes('.') ? str.replace(/\.?0+$/, '') : str;
+/** Format nanoseconds with round-trip precision so distinct transitions never collapse. */
+function fmtNs(ns) {
+  if (ns === 0) return '0ns';
+  if (Math.abs(ns) < 1e-3) {
+    return `${Number((ns / 1e-3).toPrecision(15))}ps`;
+  }
+  return `${Number(ns.toPrecision(15))}ns`;
 }
 
-/** Format nanoseconds preserving sub-ns precision without rounding distinct transitions to zero. */
-function fmtNs(ns) {
-  if (Math.abs(ns) < 1e-12) return '0ns';
-  if (Math.abs(ns) < 1e-3) {
-    const ps = ns / 1e-3;
-    return `${stripZeros(Number(ps.toPrecision(12)).toString())}ps`;
-  }
-  const clean = Number(ns.toPrecision(12));
-  const str = Math.abs(clean) >= 1e-6 && Math.abs(clean) < 1e15
-    ? stripZeros(clean.toFixed(9))
-    : String(clean);
-  return `${str}ns`;
-}
+const MAX_WARNINGS = 32;
+const shortName = (s) => {
+  const str = String(s ?? '');
+  return str.length > 64 ? `${str.slice(0, 61)}...` : str;
+};
 
 function normPhase(p) {
   const m = ((p % 1) + 1) % 1;
@@ -170,6 +167,11 @@ function fromWavedromTiming(obj, opts, warnings) {
   let maxEndNs = 0;
   let firstClock = null;
   let warnedGap = false;
+  let suppressedWarnings = 0;
+  const addWarn = (msg) => {
+    if (warnings.length < MAX_WARNINGS) warnings.push(msg);
+    else suppressedWarnings++;
+  };
 
   const walk = (items, depth = 0) => {
     const members = [];
@@ -267,6 +269,7 @@ function fromWavedromTiming(obj, opts, warnings) {
         }
       };
 
+      const unknownTokens = new Set();
       for (let i = 0; i < wave.length; i++) {
         const ch = wave[i];
         const tNs = (i - rawPhase) * sigPeriodNs;
@@ -276,7 +279,7 @@ function fromWavedromTiming(obj, opts, warnings) {
           continue;
         }
         if (ch === '|') {
-          if (!warnedGap) { warnings.push("WaveDrom gap '|' is rendered as continuous time"); warnedGap = true; }
+          if (!warnedGap) { addWarn("WaveDrom gap '|' is rendered as continuous time"); warnedGap = true; }
           if (lastToken === 'p' || lastToken === 'P') emitClockCycle(tNs, false);
           else if (lastToken === 'n' || lastToken === 'N') emitClockCycle(tNs, true);
           continue;
@@ -299,15 +302,20 @@ function fromWavedromTiming(obj, opts, warnings) {
           const fill = WD_BUS_COLORS[ch] ?? null;
           pushEv(tNs, { bus: lbl, ...(fill && { fill }) }, `bus:${i}`);
         } else {
-          warnings.push(`signal '${rawName}': unrecognized wave token '${ch}' treated as hold`);
+          unknownTokens.add(ch);
         }
+      }
+      if (unknownTokens.size) {
+        const toks = [...unknownTokens].slice(0, 8).map((c) => `'${c}'`).join(', ');
+        addWarn(`signal '${shortName(rawName)}': unrecognized wave token(s) ${toks} treated as hold`);
       }
 
       // Separate pre/at-t=0 init state from post-t=0 transitions
+      const zeroEps = Math.min(1e-9, sigPeriodNs * 1e-6);
       let initVal = { state: '0' };
       const after = [];
       for (const ev of events) {
-        if (ev.t <= 1e-9) initVal = ev.val;
+        if (ev.t <= zeroEps) initVal = ev.val;
         else after.push(ev);
       }
 
@@ -364,7 +372,8 @@ function fromWavedromTiming(obj, opts, warnings) {
       if (k < 0) k = 0;
       const edgeT = firstEdge + k * meta.periodNs;
       const delta = node.tNs - edgeT;
-      if (Math.abs(delta) <= 1e-4) return `${node.sig}.${edgeKind}[${k}]`;
+      const arrowEps = Math.min(1e-9, meta.periodNs * 1e-6);
+      if (Math.abs(delta) <= arrowEps) return `${node.sig}.${edgeKind}[${k}]`;
       const sign = delta >= 0 ? '+' : '-';
       return `${node.sig}.${edgeKind}[${k}] ${sign} ${fmtNs(Math.abs(delta))}`;
     }
@@ -375,7 +384,8 @@ function fromWavedromTiming(obj, opts, warnings) {
       if (d < bestDist) { bestDist = d; bestIdx = i; }
     }
     const delta = node.tNs - meta.changes[bestIdx].t;
-    if (Math.abs(delta) <= 1e-4) return `${node.sig}.change[${bestIdx}]`;
+    const arrowEps = Math.min(1e-9, basePeriodNs * 1e-6);
+    if (Math.abs(delta) <= arrowEps) return `${node.sig}.change[${bestIdx}]`;
     const sign = delta >= 0 ? '+' : '-';
     return `${node.sig}.change[${bestIdx}] ${sign} ${fmtNs(Math.abs(delta))}`;
   };
@@ -386,10 +396,10 @@ function fromWavedromTiming(obj, opts, warnings) {
     for (const rawEdge of obj.edge) {
       if (typeof rawEdge !== 'string') continue;
       const m = /^\s*(\S)\s*([<~|-]+>?|[-~]+>)\s*(\S)(?:\s+(.*))?$/.exec(rawEdge.trim());
-      if (!m) { warnings.push(`unrecognized WaveDrom edge '${rawEdge}'; skipped`); continue; }
+      if (!m) { addWarn(`unrecognized WaveDrom edge '${shortName(rawEdge)}'; skipped`); continue; }
       const [, uCh, op, vCh, lblRaw = ''] = m;
       const u = nodes.get(uCh), v = nodes.get(vCh);
-      if (!u || !v) { warnings.push(`WaveDrom edge '${rawEdge}' references undefined node(s); skipped`); continue; }
+      if (!u || !v) { addWarn(`WaveDrom edge '${shortName(rawEdge)}' references undefined node(s); skipped`); continue; }
       const label = lblRaw.trim();
       const hasLeft = op.includes('<'), hasRight = op.includes('>');
       if (hasLeft && hasRight) {
@@ -410,7 +420,7 @@ function fromWavedromTiming(obj, opts, warnings) {
             ...(op.includes('~') && { dash: '4 3' }),
           });
         } else {
-          warnings.push(`WaveDrom edge '${rawEdge}' targets a constant signal with no edges; rendered as a time span`);
+          addWarn(`WaveDrom edge '${shortName(rawEdge)}' targets a constant signal with no edges; rendered as a time span`);
           spans.push({
             from: fmtNs(Math.min(u.tNs, v.tNs)),
             to: fmtNs(Math.max(u.tNs, v.tNs)),
@@ -420,6 +430,7 @@ function fromWavedromTiming(obj, opts, warnings) {
       }
     }
   }
+  if (suppressedWarnings > 0) warnings.push(`... and ${suppressedWarnings} more WaveDrom warnings omitted`);
 
   const title = opts.title ?? extractText(obj.head?.text);
   const caption = extractText(obj.foot?.text);

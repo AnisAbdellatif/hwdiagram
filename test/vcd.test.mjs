@@ -228,7 +228,64 @@ test('vcd: review regressions — bounds, initial interval, precision, late wind
   const r13 = fromVcd(collVcd, { detectClocks: false });
   assert.equal(Object.keys(r13.spec.signals).length, 2);
 
-  // #14: missing $end after $enddefinitions is rejected
+  // #14: missing $end after $enddefinitions is rejected (even when $dumpvars ... $end follows)
   const badHdr = `$timescale 1ns $end\n$var wire 1 ! a $end\n$enddefinitions\n#0 0!\n`;
   assert.throws(() => fromVcd(badHdr), /\$enddefinitions/);
+  const badHdrDump = `$timescale 1ns $end\n$var wire 1 ! a $end\n$enddefinitions\n$dumpvars 0! $end\n#10 1!\n`;
+  assert.throws(() => fromVcd(badHdrDump), /\$enddefinitions/);
+
+  // B1: 5-event clock with huge idle tail must not allocate expected-edge arrays or hang
+  const tB1 = Date.now();
+  const hugeIdle = `$timescale 1ns $end\n$var wire 1 ! c $end\n$enddefinitions $end\n#0 0!\n#5 1!\n#10 0!\n#15 1!\n#20 0!\n#1000000000000\n`;
+  const rB1 = fromVcd(hugeIdle);
+  assert.ok(Date.now() - tB1 < 500, 'clock detection with huge idle tail must be O(observed)');
+  assert.equal(rB1.spec.signals.c.freq, undefined);
+  assert.equal(rB1.spec.signals.c.period, undefined);
+
+  // M1a: edges at 200, 700, 1200, 1700 ns ending at 2205 ns must NOT invent a rising edge at 2200 ns
+  const m1a = `$timescale 1ns $end\n$var wire 1 ! c $end\n$enddefinitions $end\n#0 0!\n#200 1!\n#700 0!\n#1200 1!\n#1700 0!\n#2205\n`;
+  const rM1a = fromVcd(m1a);
+  const rendM1a = await render(rM1a.spec);
+  assert.equal(rendM1a.ok, true, JSON.stringify(rendM1a.errors));
+  assert.deepEqual(
+    rendM1a.model.timing.signals[0].segments.map((s) => [Math.round(s.t0), Math.round(s.t1), s.state]),
+    [[0, 200, '0'], [200, 700, '1'], [700, 1200, '0'], [1200, 1700, '1'], [1700, 2205, '0']],
+  );
+
+  // M1b: duty 0.509 (200, 709, 1200, 1709 ns) must preserve falling edges at 709 and 1709 ns
+  const m1b = `$timescale 1ns $end\n$var wire 1 ! c $end\n$enddefinitions $end\n#0 0!\n#200 1!\n#709 0!\n#1200 1!\n#1709 0!\n#2000\n`;
+  const rM1b = fromVcd(m1b);
+  const rendM1b = await render(rM1b.spec);
+  assert.equal(rendM1b.ok, true, JSON.stringify(rendM1b.errors));
+  assert.deepEqual(
+    rendM1b.model.timing.signals[0].segments.map((s) => [Math.round(s.t0), Math.round(s.t1), s.state]),
+    [[0, 200, '0'], [200, 709, '1'], [709, 1200, '0'], [1200, 1709, '1'], [1709, 2000, '0']],
+  );
+
+  // M2a: 1ps transitions inside a 1s trace keep distinct timestamps
+  const m2a = `$timescale 1ps $end\n$var wire 1 ! s $end\n$enddefinitions $end\n#0 0!\n#1000000000 1!\n#1000000001 0!\n#1000000000000\n`;
+  const rM2a = fromVcd(m2a, { detectClocks: false });
+  const ts2a = rM2a.spec.signals.s.at.map((e) => e.split(':')[0]);
+  assert.notEqual(ts2a[0], ts2a[1], '1ps-separated timestamps in a 1s trace must remain distinct');
+  const rendM2a = await render(rM2a.spec);
+  assert.equal(rendM2a.ok, true, JSON.stringify(rendM2a.errors));
+  assert.equal(rendM2a.model.timing.signals[0].segments.length, 3);
+
+  // M2b: 1fs trace preserves 1fs pulse during rendering
+  const m2b = `$timescale 1fs $end\n$var wire 1 ! s $end\n$enddefinitions $end\n#0 0!\n#1 1!\n#2 0!\n#5\n`;
+  const rM2b = fromVcd(m2b, { detectClocks: false });
+  const rendM2b = await render(rM2b.spec);
+  assert.equal(rendM2b.ok, true, JSON.stringify(rendM2b.errors));
+  assert.equal(rendM2b.model.timing.signals[0].segments.length, 3);
+
+  // M4: non-overlapping --from / --to windows throw instead of fabricating [100, 200]
+  assert.throws(() => fromVcd(`$timescale 1ns $end\n$var wire 1 ! s $end\n$enddefinitions $end\n#100 0!\n#200 1!\n`, { to: '50ns' }), /does not overlap/i);
+  assert.throws(() => fromVcd(`$timescale 1ns $end\n$var wire 1 ! s $end\n$enddefinitions $end\n#0 0!\n#60 1!\n`, { from: '100ns' }), /does not overlap/i);
+
+  // Filtered $dumpvars containing only unselected signals still establishes time zero
+  const filtDump = `$timescale 1ns $end\n$var wire 1 ! u $end\n$var wire 1 " s $end\n$enddefinitions $end\n$dumpvars 0! $end\n#5 1"\n#10\n`;
+  const rFilt = fromVcd(filtDump, { signals: 's', detectClocks: false });
+  assert.equal(rFilt.spec.time.start, undefined);
+  assert.equal(rFilt.spec.time.duration, '10ns');
+  assert.deepEqual(rFilt.spec.signals.s.at, ['5ns: 1']);
 });
