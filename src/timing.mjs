@@ -600,33 +600,70 @@ export function layoutTiming(model) {
       }
     }
   }
+  const MAX_GROUP_RUNS = 2000;
   const groupInfo = new Map(); // name -> { group, runs, depth }
   const timingGroups = [];
+  const layoutWarnings = [];
+  let totalRuns = 0;
+  let runsCapped = false;
   for (const name of postOrder) {
-    const intervals = [];
-    // Collapse direct signal indices (already ascending) into runs first
     const sigs = directSigs.get(name) ?? [];
-    for (const idx of sigs) {
-      if (!intervals.length || idx > intervals.at(-1).maxIdx + 1) intervals.push({ minIdx: idx, maxIdx: idx });
-      else intervals.at(-1).maxIdx = idx;
-    }
+    const chList = childGrps.get(name) ?? [];
     let maxChildDepth = -1;
-    for (const ch of childGrps.get(name) ?? []) {
+    let estIntervals = sigs.length;
+    for (const ch of chList) {
       const ci = groupInfo.get(ch);
       if (!ci) continue;
       if (ci.depth > maxChildDepth) maxChildDepth = ci.depth;
-      for (const r of ci.runs) intervals.push({ minIdx: r.minIdx, maxIdx: r.maxIdx });
+      estIntervals += ci.runs.length;
     }
-    if (!intervals.length) continue;
-    intervals.sort((a, b) => a.minIdx - b.minIdx || a.maxIdx - b.maxIdx);
-    const runs = [];
-    for (const iv of intervals) {
-      if (!runs.length || iv.minIdx > runs.at(-1).maxIdx + 1) runs.push({ minIdx: iv.minIdx, maxIdx: iv.maxIdx });
-      else if (iv.maxIdx > runs.at(-1).maxIdx) runs.at(-1).maxIdx = iv.maxIdx;
+    if (estIntervals === 0) continue;
+
+    let runs;
+    if (runsCapped || totalRuns + estIntervals > MAX_GROUP_RUNS) {
+      // Collapse fragmented nested groups to their bounding span once cumulative run budget is exceeded
+      let minIdx = Infinity, maxIdx = -Infinity;
+      if (sigs.length) { minIdx = sigs[0]; maxIdx = sigs[sigs.length - 1]; }
+      for (const ch of chList) {
+        const ci = groupInfo.get(ch);
+        if (!ci) continue;
+        if (ci.runs[0].minIdx < minIdx) minIdx = ci.runs[0].minIdx;
+        if (ci.runs[ci.runs.length - 1].maxIdx > maxIdx) maxIdx = ci.runs[ci.runs.length - 1].maxIdx;
+      }
+      runs = [{ minIdx, maxIdx }];
+      runsCapped = true;
+    } else {
+      const intervals = [];
+      for (const idx of sigs) {
+        if (!intervals.length || idx > intervals.at(-1).maxIdx + 1) intervals.push({ minIdx: idx, maxIdx: idx });
+        else intervals.at(-1).maxIdx = idx;
+      }
+      for (const ch of chList) {
+        const ci = groupInfo.get(ch);
+        if (!ci) continue;
+        for (const r of ci.runs) intervals.push({ minIdx: r.minIdx, maxIdx: r.maxIdx });
+      }
+      intervals.sort((a, b) => a.minIdx - b.minIdx || a.maxIdx - b.maxIdx);
+      runs = [];
+      for (const iv of intervals) {
+        if (!runs.length || iv.minIdx > runs.at(-1).maxIdx + 1) runs.push({ minIdx: iv.minIdx, maxIdx: iv.maxIdx });
+        else if (iv.maxIdx > runs.at(-1).maxIdx) runs.at(-1).maxIdx = iv.maxIdx;
+      }
     }
+    totalRuns += runs.length;
     const tg = { group: grpObjByName.get(name), runs, depth: maxChildDepth + 1 };
     groupInfo.set(name, tg);
     timingGroups.push(tg);
+  }
+  if (runsCapped) {
+    layoutWarnings.push({
+      code: 'group-runs-capped',
+      severity: 'warning',
+      message: `fragmented timing groups exceeded ${MAX_GROUP_RUNS} runs; remaining groups collapsed to bounding spans`,
+      path: 'groups',
+      line: null,
+      col: null,
+    });
   }
   const baseRowH = 18, rowGap = 10;
   const rowHeights = signals.map((s) => Math.max(baseRowH, Math.ceil(labelSz + extraH(s.label, labelSz) + 6)));
@@ -762,7 +799,7 @@ export function layoutTiming(model) {
   });
   return {
     id: 'root', mode: 'timing', children, groups: laidGroups, edges: [], rows, traceX, traceW, topY, botY, groupGutterW,
-    topMarkers, botMarkers, rowTopMarkers, rowBotMarkers, topSpans, botSpans, rowSpans, labelSz, subSz, warnings: [],
+    topMarkers, botMarkers, rowTopMarkers, rowBotMarkers, topSpans, botSpans, rowSpans, labelSz, subSz, warnings: layoutWarnings,
   };
 }
 

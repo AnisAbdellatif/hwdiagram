@@ -63,10 +63,9 @@ function place(n, links, initial, groups, layer, { ux, uy, vert }, full) {
     }
     return [...byVal.entries()].sort((a, b) => a[0] - b[0]).map(([, list]) => list);
   })();
-  const layerCnt = new Int32Array(C);
-  const layerGeCnt = new Int32Array(C);
-  const layerGeSum = new Int32Array(C);
-  const glob = () => {   // O(n) terms: extent, aspect, area, initial at the reading start, layer hints, group contiguity
+  const bitCnt = new Int32Array(C + 1);
+  const bitSum = new Int32Array(C + 1);
+  const glob = () => {   // O(n log C) terms: extent, aspect, area, initial at the reading start, layer hints, group contiguity
     let c0 = 1e9, c1 = -1e9, r0 = 1e9, r1 = -1e9;
     for (let i = 0; i < n; i++) { c0 = Math.min(c0, col[i]); c1 = Math.max(c1, col[i]); r0 = Math.min(r0, row[i]); r1 = Math.max(r1, row[i]); }
     const W = (c1 - c0) * ux + ux, H = (r1 - r0) * uy + uy, ar = vert ? H / W : W / H;
@@ -77,24 +76,23 @@ function place(n, links, initial, groups, layer, { ux, uy, vert }, full) {
       else if (layer[i] === 'last') s += Q(6 * (c1 - col[i]));
     }
     if (numLayerBuckets.length >= 2) {
-      layerCnt.fill(0);
+      bitCnt.fill(0);
+      bitSum.fill(0);
       let violSum = 0;
       for (let b = 0; b < numLayerBuckets.length; b++) {
         const bucket = numLayerBuckets[b];
         if (b > 0) {
-          let runCnt = 0, runSum = 0;
-          for (let c = C - 1; c >= 0; c--) {
-            runCnt += layerCnt[c];
-            runSum += layerCnt[c] * c;
-            layerGeCnt[c] = runCnt;
-            layerGeSum[c] = runSum;
-          }
           for (let k = 0; k < bucket.length; k++) {
             const cj = col[bucket[k]];
-            violSum += layerGeSum[cj] + (1 - cj) * layerGeCnt[cj];
+            let geCnt = 0, geSum = 0;
+            for (let x = C - cj; x > 0; x -= x & -x) { geCnt += bitCnt[x]; geSum += bitSum[x]; }
+            violSum += geSum + (1 - cj) * geCnt;
           }
         }
-        for (let k = 0; k < bucket.length; k++) layerCnt[col[bucket[k]]]++;
+        for (let k = 0; k < bucket.length; k++) {
+          const ci = col[bucket[k]];
+          for (let x = C - ci; x <= C; x += x & -x) { bitCnt[x]++; bitSum[x] += ci; }
+        }
       }
       if (violSum > 0) s += Q(6 * violSum);
     }

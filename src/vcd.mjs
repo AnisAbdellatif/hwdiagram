@@ -385,10 +385,25 @@ export function fromVcd(vcdText, opts = {}) {
       ).filter(Boolean),
     )];
     const varsByLeaf = new Map();
+    const varsByScopeLeaf = new Map(); // scopeId -> Map<leaf, var[]>
     for (const v of vars) {
       let list = varsByLeaf.get(v.leaf);
       if (!list) varsByLeaf.set(v.leaf, list = []);
       list.push(v);
+      let sMap = varsByScopeLeaf.get(v.scopeId);
+      if (!sMap) varsByScopeLeaf.set(v.scopeId, sMap = new Map());
+      let sl = sMap.get(v.leaf);
+      if (!sl) sMap.set(v.leaf, sl = []);
+      sl.push(v);
+    }
+    const scopeChildren = new Map(); // parentScopeId -> Map<childName, scopeId[]>
+    for (let id = 1; id < scopeNodes.length; id++) {
+      const node = scopeNodes[id];
+      let cMap = scopeChildren.get(node.parent);
+      if (!cMap) scopeChildren.set(node.parent, cMap = new Map());
+      let cl = cMap.get(node.name);
+      if (!cl) cMap.set(node.name, cl = []);
+      cl.push(id);
     }
     const seenKey = new Set();
     const globBudget = { rem: MAX_GLOB_STEPS };
@@ -402,22 +417,36 @@ export function fromVcd(vcdText, opts = {}) {
       matchedCount++;
       if (selected.length < maxSignals) selected.push(v);
     };
-    // Exact scoped matcher walking backwards from leaf: O(req.length) with zero scope-table allocation, supports dotted escaped leaves
-    const matchesExactScoped = (req, v) => {
-      if (v.scopeId === 0) return false;
-      let pos = req.length - v.leaf.length;
-      if (pos <= 0 || !req.startsWith(v.leaf, pos)) return false;
-      let id = v.scopeId;
-      while (id > 0) {
-        charge();
-        if (pos <= 0 || req[pos - 1] !== '.') return false;
-        pos--;
-        const node = scopeNodes[id];
-        pos -= node.name.length;
-        if (pos < 0 || !req.startsWith(node.name, pos)) return false;
-        id = node.parent;
+    // Exact scoped lookup via scopeChildren + varsByScopeLeaf trie: O(segments) with zero leaf-bucket scans or path allocations
+    const lookupExactScoped = (req) => {
+      let curScopes = [0];
+      let pos = 0;
+      let hit = false;
+      while (curScopes.length) {
+        if (pos > 0) {
+          const rest = req.slice(pos);
+          for (const sid of curScopes) {
+            charge();
+            const hits = varsByScopeLeaf.get(sid)?.get(rest);
+            if (hits) {
+              hit = true;
+              for (const v of hits) { charge(); addMatch(v); }
+            }
+          }
+        }
+        const dot = req.indexOf('.', pos);
+        if (dot < 0) break;
+        const seg = req.slice(pos, dot);
+        const nextScopes = [];
+        for (const sid of curScopes) {
+          charge();
+          const kids = scopeChildren.get(sid)?.get(seg);
+          if (kids) for (const kid of kids) { charge(); nextScopes.push(kid); }
+        }
+        curScopes = nextScopes;
+        pos = dot + 1;
       }
-      return pos === 0;
+      return hit;
     };
     for (const req of reqs) {
       if (req.length > MAX_GLOB_LEN) throw new Error(`VCD signal selector '${req.slice(0, 32)}...' exceeds maximum length ${MAX_GLOB_LEN}`);
@@ -432,18 +461,7 @@ export function fromVcd(vcdText, opts = {}) {
           foundAny = true;
           for (const v of exactLeaf) { charge(); addMatch(v); }
         }
-        if (dotIdx >= 0) {
-          // Check every dot-separated suffix against varsByLeaf so both plain (`top.a`) and escaped dotted (`top.\a.data`) leaves resolve in O(1)
-          for (let d = req.indexOf('.'); d >= 0; d = req.indexOf('.', d + 1)) {
-            charge();
-            const scopedCands = varsByLeaf.get(req.slice(d + 1));
-            if (!scopedCands) continue;
-            for (const v of scopedCands) {
-              charge();
-              if (matchesExactScoped(req, v)) { foundAny = true; addMatch(v); }
-            }
-          }
-        }
+        if (dotIdx >= 0 && lookupExactScoped(req)) foundAny = true;
       } else {
         const initSt = globInitState(req);
         const scopeStates = new Map([[0, initSt]]);

@@ -483,4 +483,17 @@ test('vcd: review regressions — bounds, initial interval, precision, late wind
   const rSameTail = fromVcd(sameTailLines.join('\n'), { signals: sameTailSels, detectClocks: false });
   assert.equal(Object.keys(rSameTail.spec.signals).length, 32);
   assert.ok(Date.now() - tSameTail < 200, '2300 same-tail dotted selectors must resolve in O(N) (<200ms)');
+
+  // Round-11 #3: 2,300 ordinary scoped selectors sharing the same leaf (`top.a0.data`..`top.a2299.data`) resolve via scope trie in O(N)
+  const sharedLeafLines = ['$timescale 1ns $end', '$scope module top $end'];
+  const sharedLeafSels = [];
+  for (let i = 0; i < 2300; i++) {
+    sharedLeafLines.push(`$scope module a${i} $end`, `$var wire 1 p${i} data $end`, '$upscope $end');
+    sharedLeafSels.push(`top.a${i}.data`);
+  }
+  sharedLeafLines.push('$upscope $end', '$enddefinitions $end', '#0 0p0', '#10 1p0');
+  const tSharedLeaf = Date.now();
+  const rSharedLeaf = fromVcd(sharedLeafLines.join('\n'), { signals: sharedLeafSels, detectClocks: false });
+  assert.equal(Object.keys(rSharedLeaf.spec.signals).length, 32);
+  assert.ok(Date.now() - tSharedLeaf < 300, '2300 shared-leaf scoped selectors must resolve in O(N) (<300ms)');
 });
