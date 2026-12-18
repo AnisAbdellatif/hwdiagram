@@ -179,4 +179,17 @@ test('bitfield: review regressions — empty registers, conflicting sizing, unba
   const fieldRects = [...fiveFour.svg.matchAll(/class="hwdiagram-field"/g)];
   assert.equal(fieldRects.length, 4, '5 bits across 4 lanes must render 4 rows');
   assert.equal(validate({ mode: 'bitfield', bits: 4, lanes: 5, fields: [{ bits: '3:0', name: 'ALL' }] }).ok, false);
+
+  // Round-14 #2: huge register name (10,000 '&' chars) with 256 1-bit fields stays compact (<250KB SVG) and emits unique IDs
+  const hugeRegFields = Array.from({ length: 256 }, (_, i) => ({ bits: String(i), name: `b${i}` }));
+  const rHugeReg = await render({
+    mode: 'bitfield',
+    bits: 256,
+    lanes: 8,
+    registers: [{ name: '&'.repeat(10000), label: 'R', fields: hugeRegFields }],
+  });
+  assert.equal(rHugeReg.ok, true, JSON.stringify(rHugeReg.errors));
+  assert.ok(rHugeReg.svg.length < 250 * 1024, `huge register name must not amplify across 256 fields (<250KB), got ${(rHugeReg.svg.length / 1024).toFixed(0)}KB`);
+  const hugeIds = [...rHugeReg.svg.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
+  assert.equal(new Set(hugeIds).size, hugeIds.length, 'bounded field IDs must remain unique');
 });

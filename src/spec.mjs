@@ -13,7 +13,11 @@ export { MODES, STATE_SHAPES, GROUP_SHAPES, LAYOUT } from './grammar.mjs';
 // Measured: compact (NETWORK_SIMPLEX) placement goes past ~1-2 s above ~60 nodes and up to 15 s at 120.
 export const COMPACT_MAX_NODES = 60;
 const nl = (s) => s.replace(/\\n/g, '\n');   // a literal backslash-n in a label is a line break too
-const okDash = (v) => (typeof v === 'number' ? v > 0 && Number.isFinite(v) : /^\d+(\.\d+)?([ ,]+\d+(\.\d+)?)*$/.test(String(v)));
+const okDash = (v) => {
+  if (typeof v === 'number') return v > 0 && Number.isFinite(v);
+  const s = String(v);
+  return s.length <= 128 && /^\d+(?:\.\d+)?(?:[ ,]+\d+(?:\.\d+)?)*$/.test(s);
+};
 // CSS colour syntax only: hex, a CSS named colour, or a colour function of 3-4 numeric arguments (no url() paints or markup)
 const NAMED = new Set(('aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue '
   + 'chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki '
@@ -28,7 +32,7 @@ const NAMED = new Set(('aliceblue antiquewhite aqua aquamarine azure beige bisqu
   + 'springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen transparent currentcolor none').split(' '));
 const CSS_ARG = /^(?:[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?(?:%|deg|grad|rad|turn)?|none)$/;
 const okColour = (v) => {
-  if (typeof v !== 'string') return false;
+  if (typeof v !== 'string' || v.length > 128) return false;
   const s = v.trim().toLowerCase(), fn = /^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(([^()]*)\)$/.exec(s), args = fn?.[1].split(/[\s,/]+/).filter(Boolean);
   return /^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/.test(s) || NAMED.has(s) || (!!args && args.length >= 3 && args.length <= 4 && args.every((a) => CSS_ARG.test(a)));
 };

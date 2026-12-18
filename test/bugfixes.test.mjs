@@ -648,6 +648,16 @@ test('review regressions: timing phase/groups/markers, grid 8 layers, schema con
   const noPreGrpIds = [...rNoPremature.svg.matchAll(/<g id="([^"]+)" class="hwdiagram-group"/g)].map((m) => m[1]);
   assert.equal(noPreGrpIds.length, 3, '1 contiguous run + 2 fragmented runs must all remain intact');
 
+  // Round-14 #1: whitespace-padded theme.groupStroke ('red' + 100k spaces) is rejected by okColour instead of producing a 30MB SVG
+  const vBadStroke = validate({
+    mode: 'timing',
+    theme: { groupStroke: `red${' '.repeat(100000)}` },
+    time: { duration: '10ns' },
+    signals: { a: { init: 0 } },
+    groups: { g: { members: ['a'] } },
+  });
+  assert.equal(vBadStroke.ok, false, 'oversized whitespace-padded theme.groupStroke must be rejected');
+
   // Round-10 #3 & Round-11 #1: 120-state FSM with 120 DISTINCT numeric layers uses O(n log C) Fenwick tree (<2500ms)
   const fsm120States = {};
   for (let i = 0; i < 120; i++) fsm120States[`S${i}`] = { layer: i };

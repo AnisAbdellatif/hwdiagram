@@ -405,7 +405,9 @@ export function layoutBitfield(model) {
 
   for (let ri = 0; ri < bf.registers.length; ri++) {
     const reg = bf.registers[ri];
-    const baseRegId = reg.name ?? `reg-${ri}`;
+    // Bound register SVG ID prefix to <= 64 chars so huge register names cannot amplify across 256 fields
+    const rawRegId = reg.name ?? `reg-${ri}`;
+    const baseRegId = rawRegId.length > 64 ? `reg-${ri}` : rawRegId;
     let regId = baseRegId, rk = 2;
     while (seenRegIds.has(regId)) regId = `${baseRegId}-${rk++}`;
     seenRegIds.add(regId);

@@ -628,12 +628,13 @@ export function layoutTiming(model) {
     if (estRuns === 0) continue;
 
     const grpObj = grpObjByName.get(name);
-    // Worst-case per-run SVG byte cost across escaped id, data-name, visible text, <title>, and style attributes
+    // Worst-case per-run SVG byte cost across escaped id, data-name, visible text, <title>, and effective styles
+    const effStroke = grpObj?.stroke ?? model.theme?.groupStroke ?? '';
     const runByteCost = 200
       + String(grpObj?.label ?? '').length * 10
       + String(grpObj?.name ?? '').length * 10
       + String(grpObj?.fill ?? '').length * 6
-      + String(grpObj?.stroke ?? '').length * 6
+      + String(effStroke).length * 6
       + String(grpObj?.dash ?? '').length * 6;
     let runs;
     if (runsCapped || (estRuns > 1 && totalRuns + estRuns > MAX_GROUP_RUNS)) {
