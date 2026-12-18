@@ -620,6 +620,34 @@ test('review regressions: timing phase/groups/markers, grid 8 layers, schema con
   assert.ok(rAmpLbl.warnings.some((w) => w.code === 'group-runs-capped'), 'huge repeated group label should cap runs');
   assert.ok(rAmpLbl.svg.length < 500 * 1024, `huge-label group SVG must stay bounded (<500KB), got ${(rAmpLbl.svg.length / 1024).toFixed(0)}KB`);
 
+  // Round-13 #1: 600 alternating signals + 1 group with a 10,000-char '&' group NAME and short label also caps runs (<500KB SVG)
+  const rAmpName = await render({
+    mode: 'timing',
+    time: { duration: '10ns' },
+    signals: ampSigs,
+    groups: { ['&'.repeat(10000)]: { label: 'G', members: ampMembers } },
+  });
+  assert.equal(rAmpName.ok, true, JSON.stringify(rAmpName.errors));
+  assert.ok(rAmpName.warnings.some((w) => w.code === 'group-runs-capped'), 'huge repeated group name should cap runs');
+  assert.ok(rAmpName.svg.length < 500 * 1024, `huge-name group SVG must stay bounded (<500KB), got ${(rAmpName.svg.length / 1024).toFixed(0)}KB`);
+
+  // Round-13 #2: 21 consecutive signals with 1,000-char label merge into 1 run and do NOT trigger premature collapse of subsequent groups
+  const contigSigs = {};
+  for (let i = 0; i < 24; i++) contigSigs[`c${i}`] = { init: i % 2 };
+  const rNoPremature = await render({
+    mode: 'timing',
+    time: { duration: '10ns' },
+    signals: contigSigs,
+    groups: {
+      bigContig: { label: 'L'.repeat(1000), members: Array.from({ length: 21 }, (_, i) => `c${i}`) },
+      fragAfter: { label: 'F', members: ['c21', 'c23'] },
+    },
+  });
+  assert.equal(rNoPremature.ok, true, JSON.stringify(rNoPremature.errors));
+  assert.equal(rNoPremature.warnings.some((w) => w.code === 'group-runs-capped'), false, 'contiguous group must not prematurely trigger group-runs-capped');
+  const noPreGrpIds = [...rNoPremature.svg.matchAll(/<g id="([^"]+)" class="hwdiagram-group"/g)].map((m) => m[1]);
+  assert.equal(noPreGrpIds.length, 3, '1 contiguous run + 2 fragmented runs must all remain intact');
+
   // Round-10 #3 & Round-11 #1: 120-state FSM with 120 DISTINCT numeric layers uses O(n log C) Fenwick tree (<2500ms)
   const fsm120States = {};
   for (let i = 0; i < 120; i++) fsm120States[`S${i}`] = { layer: i };
