@@ -243,4 +243,21 @@ test('wavedrom: review regressions — extreme phases, mixed clock continuations
     edge: Array.from({ length: 128 }, (_, i) => `a->b e${i}`),
   });
   assert.ok(JSON.stringify(rAmpDistinct.spec).length < 30000, `distinct-edge spec too large: ${JSON.stringify(rAmpDistinct.spec).length} bytes`);
+
+  // Round-7 #1: 2000-cycle WaveDrom clock with period '1.001ns' (2002/1.001 = 2000.0000000000002) must NOT trigger dense-clock
+  const r2000 = fromWavedrom({ signal: [{ name: 'clk', wave: `p${'.'.repeat(1999)}` }] }, { period: '1.001ns' });
+  const rend2000 = await render(r2000.spec);
+  assert.equal(rend2000.ok, true, JSON.stringify(rend2000.errors));
+  assert.equal(rend2000.warnings.some((w) => w.code === 'dense-clock'), false, JSON.stringify(rend2000.warnings));
+  assert.equal(rend2000.warnings.some((w) => w.code === 'dense-grid'), false, JSON.stringify(rend2000.warnings));
+  assert.equal(rend2000.model.timing.signals[0].segments.length, 4000);
+
+  // Round-7 #2: 4000 unnamed + 4000 duplicate-named signals run in linear time (<500ms)
+  const tLinear = Date.now();
+  const rUnnamed = fromWavedrom({ signal: Array.from({ length: 4000 }, () => ({ wave: '01' })) });
+  const rDupNames = fromWavedrom({ signal: Array.from({ length: 4000 }, () => ({ name: 'clk', wave: '01' })) });
+  const dtLinear = Date.now() - tLinear;
+  assert.equal(Object.keys(rUnnamed.spec.signals).length, 4000);
+  assert.equal(Object.keys(rDupNames.spec.signals).length, 4000);
+  assert.ok(dtLinear < 500, `unnamed/duplicate signal allocation must be linear (<500ms), took ${dtLinear}ms`);
 });

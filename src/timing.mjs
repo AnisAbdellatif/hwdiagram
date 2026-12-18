@@ -9,6 +9,7 @@ const FREQ_LABEL = { hz: 'Hz', khz: 'kHz', mhz: 'MHz', ghz: 'GHz' };
 const MARKER_POS = ['top', 'bottom'];
 const EDGES = ['rise', 'fall'];
 const MAX_CLOCK_CYCLES = 2000;
+const CYCLE_TOL = 1e-9;
 export const timeEps = (a, b = a) => Math.max(1e-15, 64 * Number.EPSILON * Math.max(Math.abs(a), Math.abs(b)));
 export const normPhase = (p) => { const m = ((p % 1) + 1) % 1; return m >= 1 - 1e-12 ? 0 : m; };
 
@@ -498,7 +499,7 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
     durationNs = 1000;
     tEnd = tStart + durationNs;
   }
-  if (gridNs !== null && !(durationNs / gridNs <= MAX_CLOCK_CYCLES)) {
+  if (gridNs !== null && !(durationNs / gridNs <= MAX_CLOCK_CYCLES + CYCLE_TOL)) {
     warn('dense-grid', `time.grid has ~${Math.round(durationNs / gridNs)} steps in window (omitted above ${MAX_CLOCK_CYCLES})`, ['time', 'grid']);
     gridNs = null;
   }
@@ -513,7 +514,7 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
     if (!sig) return null;
     if (sig.kind === 'clock') {
       const cycles = durationNs / sig.periodNs;
-      if (!(cycles <= MAX_CLOCK_CYCLES)) {
+      if (!(cycles <= MAX_CLOCK_CYCLES + CYCLE_TOL)) {
         warn('dense-clock', `signal '${name}' has ~${Math.round(cycles)} cycles in window (capped to envelope above ${MAX_CLOCK_CYCLES} cycles)`, ['signals', name]);
         return { ...sig, dense: true, segments: [{ t0: tStart, t1: tEnd, r0: 0, r1: durationNs, state: 'x' }] };
       }

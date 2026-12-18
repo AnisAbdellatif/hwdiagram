@@ -31,10 +31,17 @@ function cleanName(raw, fallback = 'sig') {
 }
 
 function makeUnique(used) {
+  const nextSuffix = new Map();
   return (raw, fallback) => {
     const base = cleanName(raw, fallback);
-    let name = base, k = 2;
-    while (used.has(name)) name = `${base}_${k++}`;
+    if (!used.has(base)) {
+      used.add(base);
+      return base;
+    }
+    let k = nextSuffix.get(base) ?? 2;
+    let name = `${base}_${k}`;
+    while (used.has(name)) name = `${base}_${++k}`;
+    nextSuffix.set(base, k + 1);
     used.add(name);
     return name;
   };
@@ -168,6 +175,8 @@ function fromWavedromTiming(obj, opts, warnings) {
   const sigMeta = new Map(); // sigName -> { kind, periodNs, phase, invert, changes: [{t}] }
   let maxEndNs = 0;
   let firstClock = null;
+  let sigCount = 0;
+  let grpCount = 0;
   let warnedGap = false;
   let suppressedWarnings = 0;
   const addWarn = (msg) => {
@@ -180,11 +189,12 @@ function fromWavedromTiming(obj, opts, warnings) {
     for (const item of items) {
       if (Array.isArray(item)) {
         if (!item.length) continue;
-        const gLabel = extractText(item[0]) ?? `Group ${Object.keys(groups).length + 1}`;
+        const gLabel = extractText(item[0]) ?? `Group ${grpCount + 1}`;
         const childMembers = walk(item.slice(1), depth + 1);
         if (childMembers.length) {
           const gName = allocName(gLabel, 'grp');
           groups[gName] = { label: gLabel, members: childMembers };
+          grpCount++;
           members.push(gName);
         }
         continue;
@@ -192,8 +202,9 @@ function fromWavedromTiming(obj, opts, warnings) {
       if (!isObj(item)) continue;
       if (item.wave === undefined && item.name === undefined) continue; // spacer `{}`
 
-      const rawName = extractText(item.name) ?? `sig${Object.keys(signals).length}`;
+      const rawName = extractText(item.name) ?? `sig${sigCount}`;
       const sigName = allocName(rawName, 'sig');
+      sigCount++;
       const wave = typeof item.wave === 'string' ? item.wave : '';
       if (wave.length > MAX_WAVE_LEN) {
         throw new Error(`WaveDrom signal '${rawName}' wave length ${wave.length} exceeds maximum ${MAX_WAVE_LEN}`);

@@ -396,4 +396,19 @@ test('vcd: review regressions — bounds, initial interval, precision, late wind
   const dtTrail = Date.now() - tTrail;
   assert.ok(Object.keys(rTrail.spec.signals).includes('sig0'));
   assert.ok(dtTrail < 150, `trailing-wildcard deep-scope match must be linear (<150ms), took ${dtTrail}ms`);
+
+  // Round-7 #3: 16,000 declarations with 16,000 exact leaf selectors resolves via O(1) index in <400ms
+  const manyDecl = ['$timescale 1ns $end'];
+  const manySels = [];
+  for (let i = 0; i < 16000; i++) {
+    manyDecl.push(`$var wire 1 k${i} leaf_${i} $end`);
+    manySels.push(`leaf_${i}`);
+  }
+  manyDecl.push('$enddefinitions $end', '#0 0k0', '#10 1k0');
+  const manyVcd = manyDecl.join('\n');
+  const tExact = Date.now();
+  const rExact = fromVcd(manyVcd, { signals: manySels, detectClocks: false });
+  const dtExact = Date.now() - tExact;
+  assert.equal(Object.keys(rExact.spec.signals).length, 32);
+  assert.ok(dtExact < 400, `16k exact leaf selectors must be O(N) (<400ms), took ${dtExact}ms`);
 });
