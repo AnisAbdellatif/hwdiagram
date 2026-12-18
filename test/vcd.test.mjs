@@ -348,4 +348,35 @@ test('vcd: review regressions — bounds, initial interval, precision, late wind
   const heapDelta = process.memoryUsage().heapUsed - heapBefore;
   assert.deepEqual(Object.keys(rSib.spec.signals), ['sig0']);
   assert.ok(heapDelta < 4 * 1024 * 1024, `expected bounded heap delta (<4MB), got ${(heapDelta / 1024 / 1024).toFixed(2)}MB`);
+
+  // Round-5 #1: 4000 alternating transitions at 508ns spacing (exact 2000 cycles) must NOT emit drifting freq that triggers dense-clock
+  const clk4kLines = ['$timescale 1ns $end', '$var wire 1 ! c $end', '$enddefinitions $end', '#0 0!'];
+  for (let i = 0; i < 4000; i++) clk4kLines.push(`#${254 + i * 508} ${(i + 1) % 2}!`);
+  clk4kLines.push('#2032000');
+  const r4k = fromVcd(clk4kLines.join('\n'));
+  const rend4k = await render(r4k.spec);
+  assert.equal(rend4k.ok, true, JSON.stringify(rend4k.errors));
+  assert.equal(rend4k.warnings.some((w) => w.code === 'dense-clock'), false, JSON.stringify(rend4k.warnings));
+  assert.equal(rend4k.model.timing.signals[0].segments.length, 4001);
+
+  // Round-5 #2: 1fs pulse at 100ms + 1fs..2fs with from: '100ms' preserves ['0', '1', '0'] with 0 warnings
+  const lateFs = `$timescale 1fs $end\n$var wire 1 ! p $end\n$enddefinitions $end\n#0 0!\n#100000000000001 1!\n#100000000000002 0!\n#100000000000010\n`;
+  const rLate = fromVcd(lateFs, { from: '100ms', detectClocks: false });
+  const rendLate = await render(rLate.spec);
+  assert.equal(rendLate.ok, true, JSON.stringify(rendLate.errors));
+  assert.deepEqual(rendLate.warnings, []);
+  assert.deepEqual(rendLate.model.timing.signals[0].segments.map((s) => s.state), ['0', '1', '0']);
+
+  // Round-5 #3: depth-2048 nested scope with 120 sibling signals matches '*.sig0' in linear time (<200ms)
+  const deepLines = ['$timescale 1ns $end'];
+  for (let d = 0; d < 2048; d++) deepLines.push(`$scope module s${d} $end`);
+  for (let i = 0; i < 120; i++) deepLines.push(`$var wire 1 v${i} sig${i} $end`);
+  for (let d = 0; d < 2048; d++) deepLines.push('$upscope $end');
+  deepLines.push('$enddefinitions $end', '#0 0v0', '#10 1v0');
+  const deepVcd = deepLines.join('\n');
+  const tDeep = Date.now();
+  const rDeep = fromVcd(deepVcd, { signals: '*.sig0', detectClocks: false });
+  const dtDeep = Date.now() - tDeep;
+  assert.deepEqual(Object.keys(rDeep.spec.signals), ['sig0']);
+  assert.ok(dtDeep < 200, `deep-scope wildcard match must be linear (<200ms), took ${dtDeep}ms`);
 });

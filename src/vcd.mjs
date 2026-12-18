@@ -3,6 +3,14 @@ import { badName } from './grammar.mjs';
 import { clockSegments, normPhase, timeEps } from './timing.mjs';
 
 const SCALE_NS = { fs: 1e-6, ps: 1e-3, ns: 1, us: 1e3, ms: 1e6, s: 1e9 };
+const SCALE_FS = {
+  fs: 1n,
+  ps: 1_000n,
+  ns: 1_000_000n,
+  us: 1_000_000_000n,
+  ms: 1_000_000_000_000n,
+  s: 1_000_000_000_000_000n,
+};
 const UNIT_ORDER = [
   { unit: 's', ns: 1e9 },
   { unit: 'ms', ns: 1e6 },
@@ -12,17 +20,43 @@ const UNIT_ORDER = [
 ];
 const MAX_VECTOR_WIDTH = 4096;
 const MAX_DECODED_CHARS = 2_000_000;
+const MAX_CLOCK_CYCLES = 2000;
 
-function parseTimeOpt(v, defaultUnit = 'ns') {
+/** Parse a CLI/API time option into exact integer femtoseconds (BigInt) when possible. */
+function parseTimeOptFs(v, defaultUnit = 'ns') {
   if (v === undefined || v === null) return null;
-  if (typeof v === 'number' && Number.isFinite(v)) return v * (SCALE_NS[defaultUnit] ?? 1);
+  if (typeof v === 'number' && Number.isFinite(v)) {
+    const fs = Math.round(v * (SCALE_NS[defaultUnit] ?? 1) * 1e6);
+    if (!Number.isFinite(fs)) throw new Error(`time value ${JSON.stringify(v)} is out of range`);
+    return BigInt(fs);
+  }
   if (typeof v !== 'string') throw new Error(`invalid time value ${JSON.stringify(v)}`);
   const m = /^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*(fs|ps|ns|us|ms|s)?\s*$/i.exec(v);
   if (!m) throw new Error(`invalid time value ${JSON.stringify(v)} (use e.g. '100ns' or '2us')`);
-  const num = Number(m[1]), u = (m[2] ?? defaultUnit).toLowerCase();
-  const ns = num * SCALE_NS[u];
+  const numStr = m[1], u = (m[2] ?? defaultUnit).toLowerCase();
+  // Exact decimal -> BigInt femtoseconds when non-scientific
+  const dm = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(numStr);
+  if (dm) {
+    const sign = dm[1] === '-' ? -1n : 1n;
+    const scale = SCALE_FS[u];
+    const intPart = BigInt(dm[2]) * scale;
+    let fracPart = 0n;
+    if (dm[3]) {
+      const fracStr = dm[3];
+      const scaleDigits = String(scale).length - 1;
+      if (fracStr.length <= scaleDigits) {
+        fracPart = BigInt(fracStr.padEnd(scaleDigits, '0'));
+      } else {
+        fracPart = BigInt(fracStr.slice(0, scaleDigits));
+      }
+    }
+    return sign * (intPart + fracPart);
+  }
+  const ns = Number(numStr) * SCALE_NS[u];
   if (!Number.isFinite(ns)) throw new Error(`time value ${JSON.stringify(v)} is out of range`);
-  return ns;
+  const fs = Math.round(ns * 1e6);
+  if (!Number.isFinite(fs)) throw new Error(`time value ${JSON.stringify(v)} is out of range`);
+  return BigInt(fs);
 }
 
 function cleanSigName(raw) {
@@ -98,47 +132,72 @@ function formatVector(bits, width, radix) {
   return `=0b${padded}`;
 }
 
-/** O(N*M) linear glob matcher directly over dot-joined segment arrays without concatenating path strings. */
+/** O(totalLen) cursor-based glob matcher directly over segment arrays with zero path concatenation. */
 function matchGlobSegments(pattern, segs) {
-  let totalLen = 0;
-  for (let i = 0; i < segs.length; i++) totalLen += segs[i].length + (i > 0 ? 1 : 0);
+  const nSegs = segs.length;
+  if (!nSegs) return /^\*+$/.test(pattern);
 
-  const charAt = (pos) => {
-    let cur = pos;
-    for (let i = 0; i < segs.length; i++) {
-      if (i > 0) {
-        if (cur === 0) return '.';
-        cur--;
-      }
-      const seg = segs[i];
-      if (cur < seg.length) return seg[cur];
-      cur -= seg.length;
-    }
-    return '';
-  };
-
-  // Fast literal suffix check after last '*' to skip long parent scopes in O(suffix)
+  // Fast literal suffix check from the end of segs in O(suffix) to skip deep parent scopes
   const lastStar = pattern.lastIndexOf('*');
   if (lastStar >= 0 && lastStar < pattern.length - 1) {
-    const sufLen = pattern.length - 1 - lastStar;
-    if (sufLen > totalLen) return false;
-    for (let k = 0; k < sufLen; k++) {
-      const pc = pattern[pattern.length - 1 - k];
-      if (pc !== '?' && pc !== charAt(totalLen - 1 - k)) return false;
+    let sIdx = nSegs - 1;
+    let cIdx = segs[sIdx].length - 1;
+    let atDot = false;
+    for (let pk = pattern.length - 1; pk > lastStar; pk--) {
+      while (!atDot && sIdx >= 0 && cIdx < 0) {
+        sIdx--;
+        if (sIdx >= 0) { atDot = true; break; }
+      }
+      if (sIdx < 0) return false;
+      const sc = atDot ? '.' : segs[sIdx][cIdx];
+      const pc = pattern[pk];
+      if (pc !== '?' && pc !== sc) return false;
+      if (atDot) {
+        atDot = false;
+        cIdx = segs[sIdx].length - 1;
+      } else {
+        cIdx--;
+      }
     }
   }
 
-  let pi = 0, si = 0, starIdx = -1, matchIdx = 0;
-  while (si < totalLen) {
-    const sc = charAt(si);
+  // O(1) cursor advance over dot-interleaved segments
+  let si = 0, ci = 0, isDot = false;
+  while (si < nSegs && segs[si].length === 0) {
+    si++;
+    if (si < nSegs) { isDot = true; break; }
+  }
+  const advance = () => {
+    if (isDot) {
+      isDot = false;
+      ci = 0;
+      while (si < nSegs && segs[si].length === 0) {
+        si++;
+        if (si < nSegs) { isDot = true; return; }
+      }
+    } else if (ci + 1 < segs[si].length) {
+      ci++;
+    } else {
+      si++;
+      if (si < nSegs) { isDot = true; ci = 0; }
+    }
+  };
+
+  let pi = 0, starPi = -1;
+  let mSi = 0, mCi = 0, mDot = false;
+  while (si < nSegs) {
+    const sc = isDot ? '.' : segs[si][ci];
     if (pi < pattern.length && (pattern[pi] === '?' || pattern[pi] === sc)) {
-      pi++; si++;
+      pi++;
+      advance();
     } else if (pi < pattern.length && pattern[pi] === '*') {
-      starIdx = pi++;
-      matchIdx = si;
-    } else if (starIdx !== -1) {
-      pi = starIdx + 1;
-      si = ++matchIdx;
+      starPi = pi++;
+      mSi = si; mCi = ci; mDot = isDot;
+    } else if (starPi !== -1) {
+      pi = starPi + 1;
+      si = mSi; ci = mCi; isDot = mDot;
+      advance();
+      mSi = si; mCi = ci; mDot = isDot;
     } else {
       return false;
     }
@@ -164,7 +223,7 @@ function equalsSegments(target, segs) {
   return true;
 }
 
-function detectPeriodicClock(initVal, events, startNs, endNs) {
+function detectPeriodicClock(initVal, events, startNs, endNs, unitInfo) {
   if (initVal !== '0' && initVal !== '1') return null;
   const edges = [];
   let prev = initVal;
@@ -183,7 +242,7 @@ function detectPeriodicClock(initVal, events, startNs, endNs) {
   if (!(period > 0) || !Number.isFinite(period)) return null;
   const durationNs = endNs - startNs;
   const cycles = Math.max(1, durationNs / period);
-  if (!Number.isFinite(cycles) || cycles > 2000 || cycles > edges.length + 4) return null;
+  if (!Number.isFinite(cycles) || cycles > MAX_CLOCK_CYCLES || cycles > edges.length + 4) return null;
 
   const tol = Math.max(1e-9, period * 1e-4);
 
@@ -208,8 +267,9 @@ function detectPeriodicClock(initVal, events, startNs, endNs) {
   const duty = hiDur / period;
   if (!(duty > 0.05 && duty < 0.95)) return null;
 
-  // Validate candidate using the EXACT clockSegments() renderer so synthesized output can never diverge
+  // Validate candidate against BOTH the renderer's MAX_CLOCK_CYCLES limit AND exact clockSegments() output
   const matchesCandidate = (effPeriod, effPhase, effDuty) => {
+    if (!(effPeriod > 0) || !(durationNs / effPeriod <= MAX_CLOCK_CYCLES)) return false;
     const synth = clockSegments(
       { startNs, periodNs: effPeriod, phase: normPhase(effPhase), duty: effDuty, invert: false },
       startNs,
@@ -243,8 +303,11 @@ function detectPeriodicClock(initVal, events, startNs, endNs) {
       }
     }
   }
-  if (matchesCandidate(period, cleanPhase, cleanDuty)) {
-    return { periodNs: period, freq: null, phase: cleanPhase, duty: cleanDuty };
+  const periodStr = fmtTime(period, unitInfo);
+  const pm = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(ps|ns|us|ms|s)$/.exec(periodStr);
+  const parsedPeriodNs = pm ? Number(pm[1]) * SCALE_NS[pm[2]] : period;
+  if (matchesCandidate(parsedPeriodNs, cleanPhase, cleanDuty)) {
+    return { periodNs: period, periodStr, freq: null, phase: cleanPhase, duty: cleanDuty };
   }
   return null;
 }
@@ -271,6 +334,7 @@ export function fromVcd(vcdText, opts = {}) {
   const bodyStart = endDef.index + endDef[0].length;
 
   let tickNs = 1;
+  let tickFs = 1_000_000n;
   let timescaleUnit = 'ns';
   // Store scopes in a compact parent-pointer table so long scope names are never duplicated per $var
   const scopeNodes = [{ parent: -1, name: '' }];
@@ -288,6 +352,7 @@ export function fromVcd(vcdText, opts = {}) {
       if (tm) {
         const mult = Number(tm[1]), u = tm[2].toLowerCase();
         tickNs = mult * SCALE_NS[u];
+        tickFs = BigInt(tm[1]) * SCALE_FS[u];
         timescaleUnit = u === 'fs' ? 'ps' : u;
       } else {
         warnings.push(`unrecognized $timescale '${trimmed}'; defaulting to 1ns`);
@@ -325,12 +390,18 @@ export function fromVcd(vcdText, opts = {}) {
 
   if (!vars.length) throw new Error('VCD contains no $var signal declarations');
 
+  // Single-slot cache of scope prefix pointers avoids repeated parent walks for sibling $vars without retaining paths
+  let cachedScopeId = -1;
+  let cachedScopeSegs = [];
   const getSegments = (v) => {
-    const segs = [];
-    for (let id = v.scopeId; id > 0; id = scopeNodes[id].parent) segs.push(scopeNodes[id].name);
-    segs.reverse();
-    segs.push(v.leaf);
-    return segs;
+    if (v.scopeId !== cachedScopeId) {
+      const segs = [];
+      for (let id = v.scopeId; id > 0; id = scopeNodes[id].parent) segs.push(scopeNodes[id].name);
+      segs.reverse();
+      cachedScopeId = v.scopeId;
+      cachedScopeSegs = segs;
+    }
+    return [...cachedScopeSegs, v.leaf];
   };
   const buildScopedName = (v) => {
     const segs = getSegments(v);
@@ -403,38 +474,37 @@ export function fromVcd(vcdText, opts = {}) {
     list.push(s);
   }
 
-  // 3. Stream value-change body without allocating an unbounded token array
-  const fromOpt = parseTimeOpt(opts.from, timescaleUnit);
-  const toOpt = parseTimeOpt(opts.to, timescaleUnit);
-  if (fromOpt !== null && toOpt !== null && toOpt <= fromOpt) {
+  // 3. Stream value-change body using exact BigInt femtosecond timestamps (zero precision loss at late windows)
+  const fromFs = parseTimeOptFs(opts.from, timescaleUnit);
+  const toFs = parseTimeOptFs(opts.to, timescaleUnit);
+  if (fromFs !== null && toFs !== null && toFs <= fromFs) {
     throw new Error("'to' time must be greater than 'from' time");
   }
 
-  let curT = 0;
-  let firstT = null, lastT = null;
+  let curFs = 0n;
+  let firstFs = null, lastFs = null;
   let totalEvents = 0, decodedChars = 0, truncatedEvents = false;
   const preInit = new Map(sigInfos.map((s) => [s.name, 'x']));
   const rawChanges = new Map(sigInfos.map((s) => [s.name, []]));
-  const noteTime = (t) => {
-    if (firstT === null || t < firstT) firstT = t;
-    if (lastT === null || t > lastT) lastT = t;
+  const noteTime = (fs) => {
+    if (firstFs === null || fs < firstFs) firstFs = fs;
+    if (lastFs === null || fs > lastFs) lastFs = fs;
   };
-  const timeTol = Math.min(1e-9, tickNs * 1e-3);
 
   const record = (s, val) => {
-    noteTime(curT);
-    if (fromOpt !== null && curT <= fromOpt + timeTol) {
+    noteTime(curFs);
+    if (fromFs !== null && curFs <= fromFs) {
       preInit.set(s.name, val);
       return;
     }
     const list = rawChanges.get(s.name);
     const prevVal = list.length ? list.at(-1).v : preInit.get(s.name);
-    if (fromOpt !== null && val === prevVal) return;
+    if (fromFs !== null && val === prevVal) return;
     if (totalEvents >= maxEvents || decodedChars + val.length > MAX_DECODED_CHARS) {
       truncatedEvents = true;
       return;
     }
-    list.push({ t: curT, v: val });
+    list.push({ fs: curFs, v: val });
     totalEvents++;
     decodedChars += val.length;
   };
@@ -456,16 +526,23 @@ export function fromVcd(vcdText, opts = {}) {
       continue;
     }
     if (tok === '$dumpvars' || tok === '$dumpall' || tok === '$dumpon' || tok === '$dumpoff') {
-      noteTime(curT);
+      noteTime(curFs);
       continue;
     }
     if (tok.startsWith('$')) continue; // $end or other simulation directives
     if (tok[0] === '#') {
-      const ts = Number(tok.slice(1));
-      if (Number.isFinite(ts)) {
-        curT = ts * tickNs;
-        noteTime(curT);
-        if (toOpt !== null && curT > toOpt + timeTol) break;
+      const rawTs = tok.slice(1);
+      if (/^\d+$/.test(rawTs)) {
+        curFs = BigInt(rawTs) * tickFs;
+        noteTime(curFs);
+        if (toFs !== null && curFs > toFs) break;
+      } else {
+        const ts = Number(rawTs);
+        if (Number.isFinite(ts)) {
+          curFs = BigInt(Math.round(ts * tickNs * 1e6));
+          noteTime(curFs);
+          if (toFs !== null && curFs > toFs) break;
+        }
       }
       continue;
     }
@@ -473,7 +550,7 @@ export function fromVcd(vcdText, opts = {}) {
     if (ch === 'b' || ch === 'B') {
       const id = nextTok();
       if (!id) break;
-      noteTime(curT);
+      noteTime(curFs);
       const targets = byId.get(id);
       if (!targets) continue;
       const bits = tok.slice(1);
@@ -481,7 +558,7 @@ export function fromVcd(vcdText, opts = {}) {
     } else if (ch === 'r' || ch === 'R') {
       const id = nextTok();
       if (!id) break;
-      noteTime(curT);
+      noteTime(curFs);
       const targets = byId.get(id);
       if (!targets) continue;
       const rawVal = tok.slice(1);
@@ -490,7 +567,7 @@ export function fromVcd(vcdText, opts = {}) {
     } else if (ch === '0' || ch === '1' || ch === 'x' || ch === 'X' || ch === 'z' || ch === 'Z') {
       const id = tok.slice(1);
       if (!id) continue;
-      noteTime(curT);
+      noteTime(curFs);
       const targets = byId.get(id);
       if (!targets) continue;
       const val = ch.toLowerCase();
@@ -501,22 +578,24 @@ export function fromVcd(vcdText, opts = {}) {
   }
   if (truncatedEvents) warnings.push(`VCD exceeded event or decoded-size budget; waveform was truncated (narrow the window with --from/--to or --signals)`);
 
-  // 4. Determine window [startNs, endNs]
-  const traceMin = firstT ?? 0;
-  const traceMax = lastT ?? traceMin;
-  const startNs = fromOpt ?? traceMin;
-  let endNs = toOpt ?? traceMax;
-  if (fromOpt !== null || toOpt !== null) {
-    if (!(endNs > startNs) || (firstT !== null && toOpt !== null && toOpt <= traceMin) || (lastT !== null && fromOpt !== null && fromOpt >= traceMax)) {
-      throw new Error(`VCD window does not overlap trace range [${traceMin}ns, ${traceMax}ns]`);
+  // 4. Determine window [startFs, endFs] in exact integer femtoseconds
+  const traceMinFs = firstFs ?? 0n;
+  const traceMaxFs = lastFs ?? traceMinFs;
+  const startFs = fromFs ?? traceMinFs;
+  let endFs = toFs ?? traceMaxFs;
+  if (fromFs !== null || toFs !== null) {
+    if (!(endFs > startFs) || (firstFs !== null && toFs !== null && toFs <= traceMinFs) || (lastFs !== null && fromFs !== null && fromFs >= traceMaxFs)) {
+      throw new Error(`VCD window does not overlap trace range [${Number(traceMinFs) * 1e-6}ns, ${Number(traceMaxFs) * 1e-6}ns]`);
     }
-  } else if (!(endNs > startNs)) {
-    endNs = startNs + Math.max(tickNs * 10, 100);
+  } else if (!(endFs > startFs)) {
+    const padFs = tickFs * 10n > 100_000_000n ? tickFs * 10n : 100_000_000n;
+    endFs = startFs + padFs;
   }
-  const durationNs = endNs - startNs;
+  const startNs = Number(startFs) * 1e-6;
+  const durationNs = Number(endFs - startFs) * 1e-6;
   const unitInfo = pickUnit(durationNs);
 
-  // 5. Build timing spec signals
+  // 5. Build timing spec signals using exact window-relative offsets (c.fs - startFs)
   const signals = {};
   let firstClockName = null;
   for (const s of sigInfos) {
@@ -524,20 +603,20 @@ export function fromVcd(vcdText, opts = {}) {
     let init = preInit.get(s.name);
     const inWin = [];
     for (const c of chgs) {
-      if (c.t <= startNs + timeEps(startNs, c.t)) {
+      if (c.fs <= startFs) {
         init = c.v;
-      } else if (c.t <= endNs + timeEps(endNs, c.t)) {
+      } else if (c.fs <= endFs) {
         const prevVal = inWin.length ? inWin.at(-1).v : init;
-        if (c.v !== prevVal) inWin.push(c);
+        if (c.v !== prevVal) inWin.push({ t: Number(c.fs - startFs) * 1e-6, v: c.v });
       }
     }
 
     if (detectClocks && s.width === 1) {
-      const clk = detectPeriodicClock(init, inWin, startNs, endNs);
+      const clk = detectPeriodicClock(init, inWin, 0, durationNs, unitInfo);
       if (clk) {
         const entry = {};
         if (clk.freq) entry.freq = clk.freq;
-        else entry.period = fmtTime(clk.periodNs, unitInfo);
+        else entry.period = clk.periodStr ?? fmtTime(clk.periodNs, unitInfo);
         if (clk.phase !== 0) entry.phase = clk.phase;
         if (clk.duty !== 0.5) entry.duty = clk.duty;
         signals[s.name] = entry;
@@ -549,14 +628,15 @@ export function fromVcd(vcdText, opts = {}) {
     const entry = { init: init === '0' ? 0 : init === '1' ? 1 : init };
     if (s.width > 1) entry.sub = `${s.width}b`;
     if (inWin.length) {
-      entry.at = inWin.map((c) => `${fmtTime(c.t - startNs, unitInfo)}: ${c.v}`);
+      entry.at = inWin.map((c) => `${fmtTime(c.t, unitInfo)}: ${c.v}`);
     }
     signals[s.name] = entry;
   }
 
+  const startUnit = startFs > 0n ? pickUnit(startNs) : unitInfo;
   const time = {
     unit: unitInfo.unit,
-    ...(startNs > 0 && { start: fmtTime(startNs, unitInfo) }),
+    ...(startFs > 0n && { start: fmtTime(startNs, startUnit) }),
     duration: fmtTime(durationNs, unitInfo),
     ...(firstClockName && { grid: firstClockName }),
     bands: true,
