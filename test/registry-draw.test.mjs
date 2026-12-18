@@ -69,3 +69,23 @@ test('custom stroke without dash reaches clock triangles, bubbles and XOR arcs',
     assert.doesNotMatch(mark, /dasharray/);
   }
 });
+
+test('inverted ports touch the block and wires meet the outer circle edges', async () => {
+  const { model } = parse({
+    inputs: { a: 1, b: 1 }, outputs: { y: 1 },
+    blocks: { g: { type: 'and', invert: ['in1', 'y'] } },
+    nets: ['a -> g.in0', 'b -> g.in1', 'g.y -> y'],
+  });
+  const graph = await layout(model);
+  const { x, width } = graph.children.find(n => n.id === 'g');
+  const svg = renderSvg(graph, model);
+  const centers = [...svg.matchAll(/<circle cx="([^"]+)" cy="[^"]+" r="3.2"/g)].map(m => Number(m[1]));
+  const paths = [...svg.matchAll(/<path d="([^"]+)" [^>]*class="rtldraw-net" data-name="([^ ]+)/g)];
+  const wires = Object.fromEntries(paths.map(([, d, source]) => [source, d.split(/[ML]/).slice(1).map(pt => parseFloat(pt))]));
+  const near = (a, b) => assert.ok(Math.abs(a - b) < 0.06, `${a} vs ${b}`);
+  near(Math.min(...centers), x - 3.2);
+  near(Math.max(...centers), x + width + 3.2);
+  near(wires.a.at(-1), x);
+  near(wires.b.at(-1), x - 6.4);
+  near(wires['g.y'][0], x + width + 6.4);
+});

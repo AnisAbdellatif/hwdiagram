@@ -50,16 +50,21 @@ function triangle(c, b, side, x, y) {
 }
 
 // Mark the actual outline where a stub ends, not the layout bounding box.
-function portMark(c, b, p, x = p.px, y = p.py) {
+function portMark(c, b, p, x = p.px, y = p.py, width) {
   let s = isClock(b, p) ? triangle(c, b, p.side, x, y) : '';
   if (inverted(b, p) && !(invertedGates.has(b.type) && p.name === 'y' && p.side === 'E')) {
-    s += c.S`<circle cx="${x}" cy="${y}" r="3.2" fill="${c.t.bubble}" ${c.sw(1.3, { stroke: b.stroke })}/>`;
+    const r = 3.2, [dx, dy] = { W: [-1, 0], E: [1, 0], N: [0, -1], S: [0, 1] }[p.side];
+    const cx = x + dx * r, cy = y + dy * r;
+    x = cx + dx * r;
+    y = cy + dy * r;
+    c.anchor(p, x, y);
+    s += c.S`<circle cx="${cx}" cy="${cy}" r="${r}" fill="${c.t.bubble}" ${c.sw(1.3, { stroke: b.stroke })}/>`;
+    return s;
   }
-  return s;
+  return c.line(p.px, p.py, x, y, width) + s;
 }
 
 const marked = (draw) => (c, n, b) => draw(c, n, b) + n.ports.map(p => portMark(c, b, p)).join('');
-const stub = (c, b, p, x, y, width) => c.line(p.px, p.py, x, y, width) + portMark(c, b, p, x, y);
 
 function boxSize(b, { fs, f }) {
   const { W, E, N, S } = b.ports, { top, bottom } = boxMargins(b, fs);
@@ -76,7 +81,7 @@ function boxSize(b, { fs, f }) {
 }
 
 function boxDraw(c, n, b) {
-  const { x, y, w, h } = n, { S, text, line, fs, f } = c, bd = boxMargins(b, fs);
+  const { x, y, w, h } = n, { S, text, fs, f } = c, bd = boxMargins(b, fs);
   const sh = SHAPES[b.shape] ?? SHAPES.rounded, mx = x + w / 2, my = y + h / 2;
   const clocked = CLOCKED.has(b.type), fill = clocked ? c.t.reg : OP_BOX.has(b.type) ? c.t.op : c.t.box;
   let s = sh.draw(c, n, c.paint(b, fill), b);
@@ -91,7 +96,6 @@ function boxDraw(c, n, b) {
       const hz = p.side === 'W' || p.side === 'E', sg = p.side === 'W' || p.side === 'N' ? -1 : 1;
       const k = sh.edge(n, hz, Math.min(1, hz ? Math.abs(py - my) / (h / 2) : Math.abs(px - mx) / (w / 2)));
       const [qx, qy] = hz ? [mx + (sg * k * w) / 2, py] : [px, my + (sg * k * h) / 2];
-      s += line(px, py, qx, qy);
       [px, py] = [qx, qy];
     }
     s += portMark(c, b, p, px, py);
@@ -110,10 +114,10 @@ function circleDraw(c, { x, y, w, h, ports }, b) {
   let s = S`<circle cx="${cx}" cy="${cy}" r="${r}" ${c.paint(b, c.t.op)}/>`;
   s += text(cx, cy + f.sym * 0.32, b.label, { sz: f.sym });
   for (const p of ports) {
-    if (p.side === 'W') s += stub(c, b, p, cx - off(p.py - cy), p.py);
-    else if (p.side === 'E') s += stub(c, b, p, cx + off(p.py - cy), p.py);
-    else if (p.side === 'N') s += stub(c, b, p, p.px, cy - off(p.px - cx));
-    else s += stub(c, b, p, p.px, cy + off(p.px - cx));
+    if (p.side === 'W') s += portMark(c, b, p, cx - off(p.py - cy), p.py);
+    else if (p.side === 'E') s += portMark(c, b, p, cx + off(p.py - cy), p.py);
+    else if (p.side === 'N') s += portMark(c, b, p, p.px, cy - off(p.px - cx));
+    else s += portMark(c, b, p, p.px, cy + off(p.px - cx));
   }
   return s;
 }
@@ -127,7 +131,7 @@ function andDraw(c, { x, y, w, h }, b) {
   const inv = b.type === 'nand', bw = inv ? w - 7 : w;
   const r = Math.min(h / 2, bw * 0.55), bx = x + bw - r;   // quarter arcs + straight right edge keep tall gates inside the box
   let s = c.S`<path d="M${x} ${y} H${bx} A${r} ${r} 0 0 1 ${x + bw} ${y + r} V${y + h - r} A${r} ${r} 0 0 1 ${bx} ${y + h} H${x} Z" ${c.paint(b, c.t.gate)}/>`;
-  if (inv) s += c.S`<circle cx="${x + w - 4}" cy="${y + h / 2}" r="3.5" fill="${c.t.bubble}" ${c.sw(1.4, { stroke: b.stroke })}/>`;
+  if (inv) s += c.S`<circle cx="${x + w - 3.5}" cy="${y + h / 2}" r="3.5" fill="${c.t.bubble}" ${c.sw(1.4, { stroke: b.stroke })}/>`;
   return s;
 }
 
@@ -136,10 +140,10 @@ function orDraw(c, { x, y, w, h, ports }, b) {
   const bw = inv ? w - 7 : w, gx = xorg ? x + 6 : x, gw = bw - (gx - x);
   let s = S`<path d="M${gx} ${y} Q${gx + gw * 0.62} ${y} ${x + bw} ${y + h / 2} Q${gx + gw * 0.62} ${y + h} ${gx} ${y + h} Q${gx + gw * 0.22} ${y + h / 2} ${gx} ${y} Z" ${c.paint(b, c.t.gate)}/>`;
   if (xorg) s += S`<path d="M${x} ${y} Q${x + gw * 0.22} ${y + h / 2} ${x} ${y + h}" fill="none" ${c.sw(1.4, { stroke: b.stroke })}/>`;
-  if (inv) s += S`<circle cx="${x + w - 4}" cy="${y + h / 2}" r="3.5" fill="${c.t.bubble}" ${c.sw(1.4, { stroke: b.stroke })}/>`;
+  if (inv) s += S`<circle cx="${x + w - 3.5}" cy="${y + h / 2}" r="3.5" fill="${c.t.bubble}" ${c.sw(1.4, { stroke: b.stroke })}/>`;
   for (const p of ports) if (p.side === 'W') {
     const u = (y + h - p.py) / h;   // back curve is a quadratic with linear y, so solve x directly
-    s += stub(c, b, p, gx + 2 * u * (1 - u) * gw * 0.22, p.py);
+    s += portMark(c, b, p, gx + 2 * u * (1 - u) * gw * 0.22, p.py);
   } else s += portMark(c, b, p);
   return s;
 }
@@ -187,7 +191,7 @@ const bar = (many, one, pfx, bus) => ({
     let s = S`<rect x="${bx}" y="${y}" width="6" height="${h}" ${c.paint(b, c.t.stroke, 1)}/>`;
     for (const p of ports) {
       const e = p.side === 'E' ? bx + 6 : bx;
-      s += stub(c, b, p, e, p.py, wd[p.name] > 1 ? c.t.bus : c.t.wire);
+      s += portMark(c, b, p, e, p.py, wd[p.name] > 1 ? c.t.bus : c.t.wire);
       if (p.side === many) s += text(many === 'E' ? bx + 9 : x + 2, p.py - 4, rg[p.name], { a: 'start', sz: f.mux });
     }
     return s;
@@ -218,7 +222,7 @@ function muxDraw(c, { x, y, w, h, ports }, b) {
       i++;
     }
     const slope = k * dir * (p.px - wide) / w;
-    if (p.side === 'S' || p.side === 'N') s += stub(c, b, p, p.px, p.side === 'S' ? y + h - slope : y + slope);
+    if (p.side === 'S' || p.side === 'N') s += portMark(c, b, p, p.px, p.side === 'S' ? y + h - slope : y + slope);
     else s += portMark(c, b, p);
   }
   return s;
@@ -285,7 +289,7 @@ export const REGISTRY = {
   not: {
     options: {}, ports: () => ({ W: ['a'], E: ['y'] }), dirs: sideDirs, widthGroups: () => [['a', 'y']],
     label: () => '', size: (b, ctx) => gateSize(b, ctx, true),
-    draw: gateDraw(marked((c, { x, y, w, h }, b) => c.S`<path d="M${x} ${y} L${x + w - 7} ${y + h / 2} L${x} ${y + h} Z" ${c.paint(b, c.t.gate)}/><circle cx="${x + w - 4}" cy="${y + h / 2}" r="3.5" fill="${c.t.bubble}" ${c.sw(1.4, { stroke: b.stroke })}/>`), true),
+    draw: gateDraw(marked((c, { x, y, w, h }, b) => c.S`<path d="M${x} ${y} L${x + w - 7} ${y + h / 2} L${x} ${y + h} Z" ${c.paint(b, c.t.gate)}/><circle cx="${x + w - 3.5}" cy="${y + h / 2}" r="3.5" fill="${c.t.bubble}" ${c.sw(1.4, { stroke: b.stroke })}/>`), true),
     example: 'blocks: {i: {type: not}}', doc: 'inverter: a -> y',
   },
   buf: {
@@ -294,8 +298,8 @@ export const REGISTRY = {
     draw: gateDraw((c, { x, y, w, h, ports }, b) => {
       let s = c.S`<path d="M${x} ${y} L${x + w} ${y + h / 2} L${x} ${y + h} Z" ${c.paint(b, c.t.gate)}/>`;
       for (const p of ports) {
-        if (p.side === 'S') s += stub(c, b, p, p.px, y + h - (h / 2) * ((p.px - x) / w));
-        else if (p.side === 'N') s += stub(c, b, p, p.px, y + (h / 2) * ((p.px - x) / w));
+        if (p.side === 'S') s += portMark(c, b, p, p.px, y + h - (h / 2) * ((p.px - x) / w));
+        else if (p.side === 'N') s += portMark(c, b, p, p.px, y + (h / 2) * ((p.px - x) / w));
         else s += portMark(c, b, p);
       }
       return s;
@@ -319,9 +323,9 @@ export const REGISTRY = {
       let s = S`<path d="M${x} ${y} L${x + w} ${y + k} L${x + w} ${y + h - k} L${x} ${y + h} L${x} ${my + nh} L${x + nw} ${my} L${x} ${my - nh} Z" ${c.paint(b, c.t.op)}/>`;
       s += text(x + (w + nw) / 2, my + f.title * 0.35, b.label, { bold: true, sz: f.title });
       for (const p of ports) {
-        if (p.side === 'W' && Math.abs(p.py - my) < nh) s += stub(c, b, p, x + nw * (1 - Math.abs(p.py - my) / nh), p.py);
-        else if (p.side === 'S') s += stub(c, b, p, p.px, y + h - slope(p.px));
-        else if (p.side === 'N') s += stub(c, b, p, p.px, y + slope(p.px));
+        if (p.side === 'W' && Math.abs(p.py - my) < nh) s += portMark(c, b, p, x + nw * (1 - Math.abs(p.py - my) / nh), p.py);
+        else if (p.side === 'S') s += portMark(c, b, p, p.px, y + h - slope(p.px));
+        else if (p.side === 'N') s += portMark(c, b, p, p.px, y + slope(p.px));
         else s += portMark(c, b, p);
       }
       return s;

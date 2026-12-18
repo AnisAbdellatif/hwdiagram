@@ -13,7 +13,13 @@ export function renderSvg(g, model, info = {}, opts = {}) {
   if (model.mode === 'timing') return renderTimingSvg(g, model, info, opts);
   const cx = svgContext(model, info), { S, esc, t, f, fs, bb, ext, sw, paint, text, el, marker } = cx;
   const line = (ax, ay, bx, by, w = t.wire) => (Math.hypot(bx - ax, by - ay) < 0.5 ? '' : S`<line x1="${ax}" y1="${ay}" x2="${bx}" y2="${by}" ${sw(w)}/>`);
-  const c = { S, sw, paint, text, line, t, f, fs };
+  const anchors = new Map();
+  const pk = (p) => `${num(p.x)},${num(p.y)}`;
+  function anchor(p, x, y) {
+    anchors.set(pk({ x: p.px, y: p.py }), { x, y });
+    ext(x, y);
+  }
+  const c = { anchor, S, sw, paint, text, line, t, f, fs };
   let body = cx.groups(g);
 
   for (const n of g.children) {
@@ -31,7 +37,14 @@ export function renderSvg(g, model, info = {}, opts = {}) {
   }
 
   // wires: fan-out branches share trunk segments, so each segment / junction dot is drawn once
-  const pk = (p) => `${num(p.x)},${num(p.y)}`, drawn = new Set(), dots = new Set(), groups = new Map();
+  // Keep the layout reusable. Wire paths, arrow bounds and labels share the adjusted endpoints.
+  const edges = anchors.size ? g.edges.map(e => ({
+    ...e, sections: e.sections?.map(s => ({
+      ...s, startPoint: anchors.get(pk(s.startPoint)) ?? s.startPoint,
+      endPoint: anchors.get(pk(s.endPoint)) ?? s.endPoint,
+    })),
+  })) : g.edges;
+  const drawn = new Set(), dots = new Set(), groups = new Map();
   const nodeBoxes = g.children.map((n) => ({ x0: n.x - 2, y0: n.y - 2, x1: n.x + n.width + 2, y1: n.y + n.height + 2 }));
   const allSegs = [], seenSeg = new Set(), arrowBoxes = [];
   const overlaps = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
@@ -58,7 +71,7 @@ export function renderSvg(g, model, info = {}, opts = {}) {
     };
   };
   const wires = [], hops = opts.hops ?? model.layout?.hops;   // every wire segment with its style, for hops
-  for (const e of g.edges) {
+  for (const e of edges) {
     const bus = e.net.width > 1, segs = [], muted = !!e.net.role, st = e.net.style;
     const stKey = st ? `${st.color ?? ''}|${st.dashed ? 1 : 0}|${st.thick ? 1 : 0}|${st.bidir ? 1 : 0}` : '';
     let d = '', last = null;
@@ -106,7 +119,7 @@ export function renderSvg(g, model, info = {}, opts = {}) {
   // labels: ~100 ms for 1000 coincident bits; index the boxes if wide buses with many distinct routes get slow
   const poly = (e) => (e.sections ?? []).flatMap((sc, i) => [...(i ? [] : [sc.startPoint]), ...(sc.bendPoints ?? []), sc.endPoint]);
   const ends = new Map();   // 'from|a' / 'to|r.d' -> [{ e, p (polyline from that endpoint), sl }]
-  for (const e of g.edges) {
+  for (const e of edges) {
     const p = poly(e);
     if (p.length < 2) continue;
     for (const [role, at, sl, pp] of [['from', e.net.from, e.net.fromSlice, p], ['to', e.net.to, e.net.toSlice, [...p].reverse()]]) {
