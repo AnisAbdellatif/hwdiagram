@@ -2,7 +2,7 @@
 
 Textbook-style hardware block diagrams, finite state machines, multi-rate timing diagrams, and register/bitfield maps from a short YAML spec. Uses [ELK](https://github.com/kieler/elkjs) for orthogonal datapath routing, [Graphviz](https://graphviz.org/) (`dot`) or circular/grid layout for state machines, physical-time waveforms for timing diagrams, and datasheet-style bit rulers for register maps. Outputs SVG natively, with optional PNG/PDF export via `rsvg-convert`.
 
-Requires Node.js >= 20. PNG and PDF rasterization requires `rsvg-convert` (`librsvg2-bin` on Debian/Ubuntu, `librsvg` via Homebrew).
+Requires Node.js >= 22. PNG and PDF rasterization requires `rsvg-convert` (`librsvg2-bin` on Debian/Ubuntu, `librsvg` via Homebrew).
 
 ## Quick start
 

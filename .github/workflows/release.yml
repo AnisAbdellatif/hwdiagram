@@ -40,7 +40,8 @@ jobs:
           set -euo pipefail
           if [ "$REF_TYPE" = tag ]; then
             tag=$REF_NAME
-            [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::bad tag $tag" >&2; exit 1; }
+            semver='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+            [[ $tag =~ $semver ]] || { echo "::error::bad tag $tag" >&2; exit 1; }
             version=$(scripts/check-version.sh "$tag")
           else
             version=$(scripts/check-version.sh)   # dry run: the manifests are the truth
@@ -79,11 +80,18 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run validate:examples
-      - run: npm run typecheck
-      - name: Pack npm tarball
+      - name: Render all examples (SVG + PNG) and verify tracked outputs
         run: |
+          set -euo pipefail
+          node bin/hwdiagram.mjs render examples/*.yaml --png
+          git diff --exit-code examples/
+      - run: npm run typecheck
+      - name: Pack and smoke-test npm tarball
+        run: |
+          set -euo pipefail
           mkdir -p dist
           npm pack --pack-destination dist
+          scripts/smoke-pack.sh dist/*.tgz
           npm publish dist/*.tgz --dry-run --tag dry-run
       - uses: actions/upload-artifact@v7
         with:
@@ -160,10 +168,19 @@ jobs:
           else
             pre=${VERSION#*-}
             dist_tag=${pre%%.*}
-            [[ $dist_tag =~ ^[0-9]+$ ]] && dist_tag=next
+            [[ -z $dist_tag || $dist_tag =~ ^[0-9]+$ ]] && dist_tag=next
           fi
           npm publish dist/*.tgz --tag "$dist_tag" --access public
+          latest=""
+          for _ in 1 2 3; do
+            latest=$(npm view hwdiagram dist-tags.latest 2>/dev/null || true)
+            if [ "$PRERELEASE" = false ] && [ "$latest" = "$VERSION" ]; then break; fi
+            if [ "$PRERELEASE" = true ] && [ -n "$latest" ]; then break; fi
+            sleep 3
+          done
+          echo "npm dist-tags.latest=$latest"
           if [ "$PRERELEASE" = false ]; then
-            latest=$(npm view hwdiagram dist-tags.latest || true)
-            echo "npm dist-tags.latest=$latest"
+            [ "$latest" = "$VERSION" ] || { echo "::error::expected npm dist-tags.latest=$VERSION, got '$latest'" >&2; exit 1; }
+          else
+            [ "$latest" != "$VERSION" ] || { echo "::error::prerelease $VERSION became npm dist-tags.latest" >&2; exit 1; }
           fi

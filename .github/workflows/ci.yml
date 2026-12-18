@@ -9,13 +9,17 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   test:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        node-version: [20, 22, 24]
+        node-version: [22, 24]
     steps:
       - uses: actions/checkout@v7
 
@@ -35,11 +39,44 @@ jobs:
       - name: Validate examples strictly
         run: npm run validate:examples
 
+      - name: Render all examples (SVG + PNG) and verify tracked outputs
+        run: |
+          set -euo pipefail
+          node bin/hwdiagram.mjs render examples/*.yaml --png
+          for f in examples/*.yaml; do
+            base=${f%.yaml}
+            test -s "${base}.svg" && test -s "${base}.png"
+          done
+          git diff --exit-code examples/
+
       - name: Typecheck declarations
         run: npm run typecheck
 
       - name: Verify npm package tarball
-        run: npm pack --dry-run
+        run: |
+          npm pack --dry-run
+          scripts/smoke-pack.sh
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - name: Run test suite
+        run: npm test
+
+      - name: Validate examples strictly
+        run: npm run validate:examples
+
+      - name: Smoke-test npm tarball
+        run: scripts/smoke-pack.sh
 
   scripts:
     runs-on: ubuntu-latest
@@ -57,8 +94,15 @@ jobs:
           shellcheck "${sh[@]}"
 
       - name: Workflows
+        env:
+          ACTIONLINT_VERSION: 1.7.12
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
         run: |
-          bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash)
+          set -euo pipefail
+          tgz="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${tgz}" -o "$tgz"
+          echo "${ACTIONLINT_SHA256}  ${tgz}" | sha256sum -c -
+          tar -xzf "$tgz" actionlint
           ./actionlint -color
 
       - name: Version manifests agree

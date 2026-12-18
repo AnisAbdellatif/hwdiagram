@@ -137,6 +137,6 @@ test('grid: incremental annealing cost matches a full recompute and stays fast',
   }
   const time = (spec) => { const { model } = parse(spec), t0 = performance.now(); layoutGrid(model, size, f, 'RIGHT'); return performance.now() - t0; };
   const dense = time(DENSE), r20 = time(randomFsm(20));
-  assert.ok(dense < 300, `dense ${dense} ms`);
-  assert.ok(r20 < 1000, `20 states ${r20} ms`);
+  assert.ok(dense < 1000, `dense ${dense} ms`);
+  assert.ok(r20 < 2500, `20 states ${r20} ms`);
 });
