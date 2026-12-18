@@ -1,4 +1,4 @@
-// Yosys JSON netlist (write_json, word-level cells after `proc; opt`) -> rtldraw spec object.
+// Yosys JSON netlist (write_json, word-level cells after `proc; opt`) -> hwdiagram spec object.
 import { REGISTRY } from './registry.mjs';
 import { badName, isObj } from './grammar.mjs';
 import { MAX_DEPTH } from './modules.mjs';

@@ -53,7 +53,7 @@ test('import resolves bundled schema and JSON-only validation uses object paths'
   const r = await cli(['import', '-', '-o', target], { stdin: async () => netlist() });
   assert.equal(r.exit, 0);
   const header = readFileSync(target, 'utf8').match(/^# yaml-language-server: \$schema=(.*)/)[1];
-  assert.equal(path.resolve(path.dirname(target), header), path.resolve('schema/rtldraw.schema.json'));
+  assert.equal(path.resolve(path.dirname(target), header), path.resolve('schema/hwdiagram.schema.json'));
   const bad = await cli(['import', '-', '--json'], { stdin: async () => netlist([]) });
   assert.equal(bad.json().errors[0].line, null);
 });
@@ -196,7 +196,7 @@ test('validate and inspect return JSON for unreadable inputs and default config'
   for (const cmd of ['validate', 'inspect']) for (const code of ['EACCES', 'EISDIR']) {
     const r = await cli([cmd, '-'], { stdin: async () => wire, readFile() { throw Object.assign(new Error(code), { code }); } });
     assert.equal(r.exit, 2);
-    assert.equal(r.json().errors[0].file, 'rtldraw.config.yaml');
+    assert.equal(r.json().errors[0].file, 'hwdiagram.config.yaml');
     assert.equal((await cli([cmd, 'does-not-exist.yaml'])).json().errors[0].code, 'io-error');
   }
 });
@@ -261,7 +261,7 @@ test('validate --fix keeps its fixes on disk even when another error remains', a
 
 test('import writes a $schema header only inside the package', async (t) => {
   const os = await import('node:os');
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'rtldraw-io-'));
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'hwdiagram-io-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(path.join(dir, 'n.json'), netlist());
   assert.equal((await cli(['import', path.join(dir, 'n.json'), '-o', path.join(dir, 'x.yaml')])).exit, 0);
@@ -269,5 +269,5 @@ test('import writes a $schema header only inside the package', async (t) => {
   const p = workspace(t);
   writeFileSync(p('n.json'), netlist());
   await cli(['import', p('n.json'), '-o', p('x.yaml')]);
-  assert.match(readFileSync(p('x.yaml'), 'utf8'), /^# yaml-language-server: \$schema=\.\.\/schema\/rtldraw\.schema\.json\n/);
+  assert.match(readFileSync(p('x.yaml'), 'utf8'), /^# yaml-language-server: \$schema=\.\.\/schema\/hwdiagram\.schema\.json\n/);
 });

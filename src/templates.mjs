@@ -1,4 +1,4 @@
-// Starter templates for `rtldraw init`.
+// Starter templates for `hwdiagram init`.
 
 export const TEMPLATES = {
   datapath: {
@@ -132,8 +132,8 @@ markers:
   },
 
   config: {
-    description: 'Starter rtldraw.config.yaml with theme and reusable custom types',
-    defaultFile: 'rtldraw.config.yaml',
+    description: 'Starter hwdiagram.config.yaml with theme and reusable custom types',
+    defaultFile: 'hwdiagram.config.yaml',
     content: `theme: light
 types:
   queue:

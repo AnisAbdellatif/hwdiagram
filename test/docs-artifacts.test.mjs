@@ -11,7 +11,7 @@ test('every examples/*.yaml has schema header and passes strict validation', () 
   assert.ok(files.length > 0);
   for (const file of files) {
     const text = readFileSync(new URL(file, dir), 'utf8');
-    assert.match(text, /^# yaml-language-server: \$schema=\.\.\/schema\/rtldraw\.schema\.json\n/, `${file} missing schema header`);
+    assert.match(text, /^# yaml-language-server: \$schema=\.\.\/schema\/hwdiagram\.schema\.json\n/, `${file} missing schema header`);
     const r = api.validate(text);
     assert.equal(r.ok, true, `${file} errors: ${JSON.stringify(r.errors)}`);
     assert.deepEqual(r.warnings, [], `${file} warnings: ${JSON.stringify(r.warnings)}`);
@@ -20,7 +20,7 @@ test('every examples/*.yaml has schema header and passes strict validation', () 
 
 test('schema() covers new spec constructs, limits, mode exclusivity, and $id', () => {
   const s = api.schema();
-  assert.equal(s.$id, 'urn:rtldraw:schema:v1');
+  assert.equal(s.$id, 'urn:hwdiagram:schema:v1');
   assert.ok(s.properties.caption);
   assert.ok(s.properties.notes);
   assert.ok(Array.isArray(s.properties.inputs.additionalProperties.oneOf));

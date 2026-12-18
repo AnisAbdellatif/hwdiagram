@@ -55,6 +55,6 @@ export const validScale = (s) => typeof s === 'number' && Number.isFinite(s) && 
 /** output scale from render opts (default 1.6); throws on a bad value */
 export function scaleOf(opts) {
   const s = opts?.scale ?? 1.6;
-  if (!validScale(s)) throw new Error(`rtldraw render: scale must be a finite number > 0 and <= 20 (got ${s})`);
+  if (!validScale(s)) throw new Error(`hwdiagram render: scale must be a finite number > 0 and <= 20 (got ${s})`);
   return s;
 }

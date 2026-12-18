@@ -16,7 +16,7 @@ const LIMIT = { blocks: MAX_EXPANDED_BLOCKS, nets: MAX_EXPANDED_NETS, groups: MA
 // temporary work (memoised module copies, pass-through pieces, scans); generous, independent of the output limits
 const MAX_STEPS = 200_000;
 /** Expansion metadata handed to parse(): Symbol-keyed so an authored spec can never forge it. */
-export const EXPANSION = Symbol('rtldraw.expansion');
+export const EXPANSION = Symbol('hwdiagram.expansion');
 // root sections whose diagnostics the collapsed pre-pass owns
 const PRE_OWNED = new Set(['inputs', 'outputs', 'blocks', 'nets', 'types', 'clock', 'groups']);
 const OVERFLOW = Symbol('overflow');

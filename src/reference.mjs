@@ -21,7 +21,7 @@ export function describe() {
     return `- ${x.name} [${side(x.ports)}]${o ? ` opts ${o}` : ''}: ${x.doc}`;
   });
   return [
-    'rtldraw: YAML -> SVG (datapath:ELK, FSM:dot/circular/ELK, timing:multi-rate).',
+    'hwdiagram: YAML -> SVG (datapath:ELK, FSM:dot/circular/ELK, timing:multi-rate).',
     'keys: title, caption?, notes?, mode?(datapath|fsm|timing), inputs, outputs, blocks, nets, states, transitions, time, signals, markers, spans, arrows, layout, groups, theme, types, clock, modules.',
     'io: {name: width|{width,label?,side?}} (W/E/N/S, west/east/north/south, left/right/top/bottom, in/out).',
     'net: "a->b[,c] [:w [lbl]] [{dashed,bidir,thick,color=<c>}]"; slices a[7:0]->y[7:0]; \\n wraps.',

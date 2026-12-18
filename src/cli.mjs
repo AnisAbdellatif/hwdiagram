@@ -19,21 +19,21 @@ import { TEMPLATES, TEMPLATE_NAMES } from './templates.mjs';
 import { validScale } from './measure.mjs';
 import { fromYosys } from './yosys.mjs';
 
-const HELP = `usage: rtldraw init     [file|-] [-o file] [--template|-t name] [--list] [--force|-f] [--json]
-       rtldraw validate <spec.yaml|-> [more.yaml ...] [--strict] [--fix] [--config file] [--theme name]
-       rtldraw fmt      <spec.yaml|-> [--write|-w] [--check] [--fix] [--json]
-       rtldraw render   <spec.yaml|-> [more.yaml ...] [-o out.svg|out.png|out.pdf|-] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug] [--scale n]
-       rtldraw watch    <spec.yaml> [-o out.svg|out.png|out.pdf] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug] [--scale n] [--debounce ms]
-       rtldraw inspect  <spec.yaml|-> [--strict] [--theme name] [--config file]   resolved model + layout metrics (JSON)
-       rtldraw import   <yosys.json|-> [-o out.yaml] [--top name] [--json]   Yosys write_json netlist -> spec
-       rtldraw types | schema | describe [--json]   language reference (types/schema: JSON; describe: prompt-sized text)
-       rtldraw mcp                                  run MCP server over stdio (JSON-RPC 2.0)
+const HELP = `usage: hwdiagram init     [file|-] [-o file] [--template|-t name] [--list] [--force|-f] [--json]
+       hwdiagram validate <spec.yaml|-> [more.yaml ...] [--strict] [--fix] [--config file] [--theme name]
+       hwdiagram fmt      <spec.yaml|-> [--write|-w] [--check] [--fix] [--json]
+       hwdiagram render   <spec.yaml|-> [more.yaml ...] [-o out.svg|out.png|out.pdf|-] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug] [--scale n]
+       hwdiagram watch    <spec.yaml> [-o out.svg|out.png|out.pdf] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug] [--scale n] [--debounce ms]
+       hwdiagram inspect  <spec.yaml|-> [--strict] [--theme name] [--config file]   resolved model + layout metrics (JSON)
+       hwdiagram import   <yosys.json|-> [-o out.yaml] [--top name] [--json]   Yosys write_json netlist -> spec
+       hwdiagram types | schema | describe [--json]   language reference (types/schema: JSON; describe: prompt-sized text)
+       hwdiagram mcp                                  run MCP server over stdio (JSON-RPC 2.0)
 
 --scale n multiplies the SVG width/height attrs (default 1.6, max 20); png/pdf are rasterised from them, so it also sets raster resolution
 
 batch: render and validate accept several files; -o requires one input
 
-config: rtldraw.config.yaml in the cwd (or --config) may hold 'types:' and 'theme:' defaults; the spec wins
+config: hwdiagram.config.yaml in the cwd (or --config) may hold 'types:' and 'theme:' defaults; the spec wins
 
 exit codes: 0 ok, 1 invalid spec, 2 usage/IO error, 3 conversion failure
 `;
@@ -60,7 +60,7 @@ const OPTIONS = {
   version: { type: 'boolean' },
 };
 
-const DEFAULT_CONFIG = 'rtldraw.config.yaml';
+const DEFAULT_CONFIG = 'hwdiagram.config.yaml';
 const renderFlags = ['output', 'png', 'pdf', 'json', 'strict', 'theme', 'config', 'debug', 'scale'];
 const allowed = {
   init: ['template', 'list', 'force', 'json', 'output'],
@@ -214,7 +214,7 @@ export async function run(argv, deps = {}) {
   } catch (e) {
     const d = diagnostic(e);
     if (asJson) await json({ ok: false, errors: [d], ...(e.outputs && { outputs: e.outputs }) });
-    else await writeTo(stderr, `rtldraw: ${d.message}\n`);
+    else await writeTo(stderr, `hwdiagram: ${d.message}\n`);
     return e.exit ?? 2;
   }
 
@@ -274,7 +274,7 @@ export async function run(argv, deps = {}) {
       // shortcut: no header for specs outside the package, until the schema has a published URL
       const pkg = fileURLToPath(new URL('..', import.meta.url)), base = path.resolve(dest ? path.dirname(dest) : '.');
       const inside = !path.relative(pkg, base).startsWith('..') && !path.isAbsolute(path.relative(pkg, base));
-      const relative = path.relative(base, path.join(pkg, 'schema', 'rtldraw.schema.json')).split(path.sep).join('/');
+      const relative = path.relative(base, path.join(pkg, 'schema', 'hwdiagram.schema.json')).split(path.sep).join('/');
       const formatted = formatSpec(YAML.stringify(spec));
       if (!formatted.ok) throw new CliError(1, 'import-failed', formatted.errors[0].message);
       text = (inside ? `# yaml-language-server: $schema=${relative}\n` : '') + formatted.text;

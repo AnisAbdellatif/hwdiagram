@@ -29,9 +29,9 @@ test('multi-line title sits above the diagram (last baseline 10px over the top)'
 
 test('ids: per-diagram default prefix, opts.idPrefix, unique ids, no unused FSM marker', async () => {
   const a = (await render(DP)).svg, b = (await render(DP.replace('a: 8', 'a: 4'))).svg, f = (await render(FSM)).svg;
-  const pa = /aria-labelledby="(\w+)-rtldraw-title"/.exec(a)[1], pb = /aria-labelledby="(\w+)-rtldraw-title"/.exec(b)[1];
+  const pa = /aria-labelledby="(\w+)-hwdiagram-title"/.exec(a)[1], pb = /aria-labelledby="(\w+)-hwdiagram-title"/.exec(b)[1];
   assert.notEqual(pa, pb);
-  assert.equal(/aria-labelledby="(\w+)-rtldraw-title"/.exec((await render(DP)).svg)[1], pa, 'stable for the same input');
+  assert.equal(/aria-labelledby="(\w+)-hwdiagram-title"/.exec((await render(DP)).svg)[1], pa, 'stable for the same input');
   for (const svg of [a, b, f]) {
     const all = ids(svg);
     assert.equal(new Set(all).size, all.length, 'ids unique within a diagram');
@@ -40,13 +40,13 @@ test('ids: per-diagram default prefix, opts.idPrefix, unique ids, no unused FSM 
   assert.ok(!ids(a).some((i) => ids(f).includes(i)), 'datapath and fsm ids never collide');
   assert.ok(!f.includes('arrm'), 'FSM svg has no unused muted marker');
   const own = (await render(DP, { idPrefix: 'x1-' })).svg;
-  assert.match(own, /aria-labelledby="x1-rtldraw-title"/);
+  assert.match(own, /aria-labelledby="x1-hwdiagram-title"/);
   assert.match(own, /<marker id="x1-arr"/);
-  assert.match((await render(DP, { idPrefix: '' })).svg, /<title id="rtldraw-title">/);
+  assert.match((await render(DP, { idPrefix: '' })).svg, /<title id="hwdiagram-title">/);
 });
 
 test('ids: wide default digest and injective idPrefix encoding (C-62 review #11)', async () => {
-  const pre = async (spec, o) => /aria-labelledby="([^"]+)rtldraw-title"/.exec((await render(spec, o)).svg)[1];
+  const pre = async (spec, o) => /aria-labelledby="([^"]+)hwdiagram-title"/.exec((await render(spec, o)).svg)[1];
   const io = 'inputs: {i: 1}\noutputs: {o: 1}\nnets: [i -> o]\n';
   // these two collided under the old 32-bit FNV digest
   assert.notEqual(await pre(io + 'theme: {stroke: "#0003f8"}\n'), await pre(io + 'theme: {stroke: "#00a7a1"}\n'));
@@ -58,13 +58,13 @@ test('ids: wide default digest and injective idPrefix encoding (C-62 review #11)
 
 test('per-element id/class/data-name and <title> tooltips', async () => {
   const { svg } = await render('inputs: {"a_b": 8}\noutputs: {y: 8}\nblocks: {r1: {type: reg}}\ngroups: {g: {label: Stage, members: [r1]}}\nnets: [a_b -> r1.d, r1.q -> y]\n', { idPrefix: 'p-' });
-  assert.match(svg, /<g id="p-block-r1" class="rtldraw-block" data-name="r1" data-type="reg"><title>r1<\/title>/);
-  assert.match(svg, /<g id="p-io-a_5f_b" class="rtldraw-io" data-name="a_b"><title>a_b<\/title>/);
-  assert.match(svg, /<g id="p-group-g" class="rtldraw-group" data-name="g"><title>Stage<\/title>/);
-  assert.match(svg, /class="rtldraw-net" data-name="a_b -&gt; r1.d"><title>a_b -&gt; r1.d<\/title><\/path>/);
+  assert.match(svg, /<g id="p-block-r1" class="hwdiagram-block" data-name="r1" data-type="reg"><title>r1<\/title>/);
+  assert.match(svg, /<g id="p-io-a_5f_b" class="hwdiagram-io" data-name="a_b"><title>a_b<\/title>/);
+  assert.match(svg, /<g id="p-group-g" class="hwdiagram-group" data-name="g"><title>Stage<\/title>/);
+  assert.match(svg, /class="hwdiagram-net" data-name="a_b -&gt; r1.d"><title>a_b -&gt; r1.d<\/title><\/path>/);
   const f = (await render(FSM.replace('A -> B,', 'A -> B: go,'), { idPrefix: 'q-' })).svg;
-  assert.match(f, /<g id="q-state-A" class="rtldraw-state" data-name="A"><title>A<\/title>/);
-  assert.match(f, /id="q-transition-1" class="rtldraw-transition" data-name="A -&gt; B: go"/);
+  assert.match(f, /<g id="q-state-A" class="hwdiagram-state" data-name="A"><title>A<\/title>/);
+  assert.match(f, /id="q-transition-1" class="hwdiagram-transition" data-name="A -&gt; B: go"/);
 });
 
 test('tiny scale keeps a positive root size', async () => {
@@ -175,16 +175,16 @@ test('opts.hops draws one hop per crossing of different sources; off by default 
   const { readFileSync } = await import('node:fs');
   const ex = readFileSync(new URL('../examples/gain_control.yaml', import.meta.url), 'utf8');
   const off = await render(ex), on = await render(ex, { hops: true });
-  assert.doesNotMatch(off.svg, /rtldraw-hop/);
-  assert.equal((on.svg.match(/class="rtldraw-hop"/g) ?? []).length, on.metrics.edgeCrossings);
+  assert.doesNotMatch(off.svg, /hwdiagram-hop/);
+  assert.equal((on.svg.match(/class="hwdiagram-hop"/g) ?? []).length, on.metrics.edgeCrossings);
   assert.ok(on.metrics.edgeCrossings > 0);
 });
 
 test('layout.hops: true turns hops on from the spec; opts.hops still overrides (CI-30)', async () => {
   const { readFileSync } = await import('node:fs');
   const ex = readFileSync(new URL('../examples/gain_control.yaml', import.meta.url), 'utf8').replace(/^layout:.*$/m, '') + '\nlayout: {hops: true}\n';
-  assert.match((await render(ex)).svg, /rtldraw-hop/);
-  assert.doesNotMatch((await render(ex, { hops: false })).svg, /rtldraw-hop/);
+  assert.match((await render(ex)).svg, /hwdiagram-hop/);
+  assert.doesNotMatch((await render(ex, { hops: false })).svg, /hwdiagram-hop/);
 });
 
 test('H2: slices of bits wired fully in parallel stay at their own ends', async () => {
@@ -228,7 +228,7 @@ test('same-colour wires and buses scale arrowheads at both ends', async () => {
   const sizes = new Map([...svg.matchAll(/<marker id="([^"]+)"[^>]*markerWidth="([^"]+)"/g)]
     .map(([, id, width]) => [id, Number(width)]));
   const widths = new Map();
-  for (const [path, width, end] of svg.matchAll(/<path [^>]*stroke-width="([^"]+)"[^>]*marker-end="url\(#([^)]+)\)"[^>]*class="rtldraw-net"/g)) {
+  for (const [path, width, end] of svg.matchAll(/<path [^>]*stroke-width="([^"]+)"[^>]*marker-end="url\(#([^)]+)\)"[^>]*class="hwdiagram-net"/g)) {
     widths.set(Number(width), sizes.get(end));
     if (width === '3.5') {
       const start = /marker-start="url\(#([^)]+)\)"/.exec(path)[1];

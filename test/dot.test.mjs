@@ -221,10 +221,10 @@ test('group shapes: circle and ellipse outlines + validation', async () => {
   };
   const rCircle = await render(spec);
   assert.deepEqual(rCircle.errors, []);
-  assert.match(rCircle.svg, /class="rtldraw-group"[^>]*>.*?<circle /);
+  assert.match(rCircle.svg, /class="hwdiagram-group"[^>]*>.*?<circle /);
   assert.ok(rCircle.svg.includes('State B'));
 
   const rEllipse = await render({ ...spec, groups: { B: { label: 'State B', shape: 'ellipse', members: ['B1', 'B2'] } } });
   assert.deepEqual(rEllipse.errors, []);
-  assert.match(rEllipse.svg, /class="rtldraw-group"[^>]*>.*?<ellipse /);
+  assert.match(rEllipse.svg, /class="hwdiagram-group"[^>]*>.*?<ellipse /);
 });

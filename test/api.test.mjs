@@ -29,7 +29,7 @@ test('validate', () => {
 });
 
 test('committed schema equals schema()', () => {
-  assert.equal(readFileSync(new URL('../schema/rtldraw.schema.json', import.meta.url), 'utf8'), JSON.stringify(api.schema(), null, 2) + '\n');
+  assert.equal(readFileSync(new URL('../schema/hwdiagram.schema.json', import.meta.url), 'utf8'), JSON.stringify(api.schema(), null, 2) + '\n');
 });
 
 test('schema covers every type and shape', () => {
@@ -51,7 +51,7 @@ test('CLI types/describe/schema/inspect and render --json metrics', async () => 
   const t = JSON.parse(h.o.out);
   assert.deepEqual(t.types.map((x) => x.name), api.TYPES);
   assert.deepEqual(t.types.find((x) => x.name === 'box').ports, { W: [], E: [], N: [], S: [] });
-  h = mk(); assert.equal(await run(['describe'], h.deps), 0); assert.match(h.o.out, /^rtldraw:/);
+  h = mk(); assert.equal(await run(['describe'], h.deps), 0); assert.match(h.o.out, /^hwdiagram:/);
   h = mk(); await run(['describe', '--json'], h.deps); assert.ok(JSON.parse(h.o.out).types);
   h = mk(); await run(['schema'], h.deps); assert.equal(JSON.parse(h.o.out).$schema, api.schema().$schema);
   const files = { 'a.yaml': JSON.stringify(GOOD) };

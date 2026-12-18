@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { run } from '../src/cli.mjs';
 
 const wire = 'inputs: {a: 1}\noutputs: {q: 1}\nnets: ["a -> q"]\n';
-const config = 'rtldraw.config.yaml';
+const config = 'hwdiagram.config.yaml';
 const spec = 'dir/design.yaml';
 const watchArgs = ['watch', spec, '--json', '--debounce', '0'];
 

@@ -7,7 +7,7 @@ import { execFile } from '../src/convert.mjs';
 
 const spec = 'inputs: {a: 1}\noutputs: {q: 1}\nnets: ["a -> q"]\n';
 const rpc = (id, method, params) => ({ jsonrpc: '2.0', id, method, params });
-const request = (name, args, id = 1) => rpc(id, 'tools/call', { name: 'rtldraw_' + name, arguments: args });
+const request = (name, args, id = 1) => rpc(id, 'tools/call', { name: 'hwdiagram_' + name, arguments: args });
 const call = (name, args, deps) => handleRequest(request(name, args), deps);
 const data = (res) => JSON.parse(res.result.content[0].text);
 const line = (msg) => JSON.stringify(msg) + '\n';

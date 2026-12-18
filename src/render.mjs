@@ -101,7 +101,7 @@ export function renderSvg(g, model, info = {}, opts = {}) {
     const mStart = st?.bidir ? ` marker-start="url(#${marker(col, true, size)})"` : '';
     if (hops) for (const [a, b] of segs) wires.push({ a, b, col, wd: Number(wd), dash, src: e.net.from });
     const nn = `${e.net.from}${e.net.fromSlice ?? ''} -> ${e.net.to}${e.net.toSlice ?? ''}`;
-    if (d) body += `<path d="${d}" fill="none" ${style}${mStart} marker-end="url(#${marker(col, false, size)})" id="${idOf('net', e.id)}" class="rtldraw-net" data-name="${esc(nn)}"><title>${esc(nn)}</title></path>`;
+    if (d) body += `<path d="${d}" fill="none" ${style}${mStart} marker-end="url(#${marker(col, false, size)})" id="${idOf('net', e.id)}" class="hwdiagram-net" data-name="${esc(nn)}"><title>${esc(nn)}</title></path>`;
     for (const j of e.junctionPoints ?? []) if (!dots.has(pk(j))) { dots.add(pk(j)); body += S`<circle cx="${j.x}" cy="${j.y}" r="3.2" fill="${col}"/>`; }
     const reserveArrow = p => {
       if (p) arrowBoxes.push({ x0: p.x - size - 1, y0: p.y - size + 2, x1: p.x + size + 1, y1: p.y + size - 2 });
@@ -203,7 +203,7 @@ export function renderSvg(g, model, info = {}, opts = {}) {
       hopAt.add(key);
       body += S`<line x1="${x - r}" y1="${y}" x2="${x + r}" y2="${y}" stroke="${t.bg}" stroke-width="${h.wd + 2}"/>`
         + S`<line x1="${x}" y1="${y - r - 1}" x2="${x}" y2="${y + r + 1}" stroke="${v.col}" stroke-width="${v.wd}"${v.dash}/>`
-        + S`<path class="rtldraw-hop" d="M${x - r} ${y}A${r} ${r} 0 0 1 ${x + r} ${y}" fill="none" stroke="${h.col}" stroke-width="${h.wd}"${h.dash}/>`;
+        + S`<path class="hwdiagram-hop" d="M${x - r} ${y}A${r} ${r} 0 0 1 ${x + r} ${y}" fill="none" stroke="${h.col}" stroke-width="${h.wd}"${h.dash}/>`;
     }
   }
 
@@ -266,5 +266,5 @@ export function renderSvg(g, model, info = {}, opts = {}) {
   }
   body += slashes + labels + slices;
 
-  return cx.finish(body, g, opts, 'rtldraw diagram');
+  return cx.finish(body, g, opts, 'hwdiagram diagram');
 }

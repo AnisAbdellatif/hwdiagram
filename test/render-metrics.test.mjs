@@ -52,7 +52,7 @@ test('metrics on a 200-state ring stay fast', async () => {
 
 test('debug overlay draws dot curve geometry: control polygon, points, label anchor', async () => {
   const { svg } = await render('states: {A: {initial: true}, B: {}}\ntransitions: ["A -> B: go", B -> A]\n', { debug: true });
-  const dbg = svg.slice(svg.indexOf('class="rtldraw-debug"'));
+  const dbg = svg.slice(svg.indexOf('class="hwdiagram-debug"'));
   assert.equal((dbg.match(/<polyline /g) ?? []).length, 2);
   assert.ok((dbg.match(/<rect [^>]*width="4" height="4" fill="#16a34a"/g) ?? []).length >= 4);
   assert.equal((dbg.match(/<path d="M[^"]*h6M/g) ?? []).length, 1);

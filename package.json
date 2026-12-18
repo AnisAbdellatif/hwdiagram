@@ -1,5 +1,5 @@
 {
-  "name": "rtldraw",
+  "name": "hwdiagram",
   "version": "0.1.0",
   "description": "Textbook-style hardware block diagrams, state machines, and timing diagrams from YAML (ELK/Graphviz -> SVG/PNG/PDF). CLI, library, and MCP server.",
   "type": "module",
@@ -12,22 +12,22 @@
     }
   },
   "bin": {
-    "rtldraw": "bin/rtldraw.mjs"
+    "hwdiagram": "bin/hwdiagram.mjs"
   },
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "schema": "node bin/rtldraw.mjs schema > schema/rtldraw.schema.json",
-    "validate:examples": "node bin/rtldraw.mjs validate --strict examples/*.yaml",
+    "schema": "node bin/hwdiagram.mjs schema > schema/hwdiagram.schema.json",
+    "validate:examples": "node bin/hwdiagram.mjs validate --strict examples/*.yaml",
     "typecheck": "npx --yes -p typescript tsc --noEmit --strict types/index.d.ts",
     "prepublishOnly": "npm test && npm run validate:examples && npm run typecheck"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/AnisAbdellatif/rtldraw.git"
+    "url": "git+https://github.com/AnisAbdellatif/hwdiagram.git"
   },
-  "homepage": "https://github.com/AnisAbdellatif/rtldraw#readme",
+  "homepage": "https://github.com/AnisAbdellatif/hwdiagram#readme",
   "bugs": {
-    "url": "https://github.com/AnisAbdellatif/rtldraw/issues"
+    "url": "https://github.com/AnisAbdellatif/hwdiagram/issues"
   },
   "author": "Anis Abdellatif",
   "license": "MIT",

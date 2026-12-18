@@ -151,8 +151,8 @@ jobs:
       - name: Publish to npm
         run: |
           set -euo pipefail
-          if npm view "rtldraw@${VERSION}" version >/dev/null 2>&1; then
-            echo "rtldraw@${VERSION} is already on npm; skipping"
+          if npm view "hwdiagram@${VERSION}" version >/dev/null 2>&1; then
+            echo "hwdiagram@${VERSION} is already on npm; skipping"
             exit 0
           fi
           if [ "$PRERELEASE" = false ]; then
@@ -164,6 +164,6 @@ jobs:
           fi
           npm publish dist/*.tgz --tag "$dist_tag" --access public
           if [ "$PRERELEASE" = false ]; then
-            latest=$(npm view rtldraw dist-tags.latest || true)
+            latest=$(npm view hwdiagram dist-tags.latest || true)
             echo "npm dist-tags.latest=$latest"
           fi

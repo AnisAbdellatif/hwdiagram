@@ -1,4 +1,4 @@
-# rtldraw
+# hwdiagram
 
 Textbook-style hardware block diagrams, finite state machines, and multi-rate timing diagrams from a short YAML spec. Uses [ELK](https://github.com/kieler/elkjs) for orthogonal datapath routing, [Graphviz](https://graphviz.org/) (`dot`) or circular layout for state machines, and physical-time waveforms for timing diagrams. Outputs SVG natively, with optional PNG/PDF export via `rsvg-convert`.
 
@@ -7,15 +7,15 @@ Requires Node.js >= 20. PNG and PDF rasterization requires `rsvg-convert` (`libr
 ## Quick start
 
 ```sh
-npx rtldraw render examples/gain_control.yaml --png
+npx hwdiagram render examples/gain_control.yaml --png
 ```
 
 Or install globally:
 
 ```sh
-npm install -g rtldraw
-rtldraw init spec.yaml --template datapath
-rtldraw watch spec.yaml --png
+npm install -g hwdiagram
+hwdiagram init spec.yaml --template datapath
+hwdiagram watch spec.yaml --png
 ```
 
 ## Diagram modes
@@ -25,7 +25,7 @@ rtldraw watch spec.yaml --png
 Ports sit on fixed block faces (`W`, `E`, `N`, `S`), buses render as weighted wires with width labels, and widths propagate automatically across connected blocks and bit slices.
 
 ```yaml
-# yaml-language-server: $schema=schema/rtldraw.schema.json
+# yaml-language-server: $schema=schema/hwdiagram.schema.json
 title: acc
 clock: clk
 inputs:  {a: 16, en: 1}
@@ -91,22 +91,22 @@ Supports mixed clock domains, `clk.rise[k]` / `sig.change[-1]` expressions, bus 
 - **Storage & pipeline:** `reg`, `pipereg`, `dff`, `counter`, `ram`, `rom`, `fifo`, `dcfifo`
 - **Arithmetic & muxing:** `add`, `sub`, `mul`, `cmp`, `alu`, `adder`, `mux`, `demux`, `decoder`
 - **Logic & wiring:** `and`, `or`, `xor`, `nand`, `nor`, `xnor`, `not`, `buf`, `split`, `concat`, `const`, `op`, `box` (`rect`, `rounded`, `ellipse`, `diamond`, `hexagon`, `cylinder`)
-- **Themes:** `light` (default), `dark`, `mono`, `print`, `blueprint`, customizable per color/font/stroke width in the spec or `rtldraw.config.yaml` (alongside custom `types:` inheriting via `extends:`).
+- **Themes:** `light` (default), `dark`, `mono`, `print`, `blueprint`, customizable per color/font/stroke width in the spec or `hwdiagram.config.yaml` (alongside custom `types:` inheriting via `extends:`).
 
-Run `rtldraw types` to print the live registry table with ports and options.
+Run `hwdiagram types` to print the live registry table with ports and options.
 
 ## CLI
 
 ```text
-rtldraw init     [file|-] [-o file] [--template|-t name] [--list] [--force|-f] [--json]
-rtldraw validate <spec.yaml|-> [more.yaml ...] [--strict] [--fix] [--config file] [--theme name] [--json]
-rtldraw fmt      <spec.yaml|-> [--write|-w] [--check] [--fix] [--json]
-rtldraw render   <spec.yaml|-> [more.yaml ...] [-o out.svg|out.png|out.pdf|-] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug] [--scale n]
-rtldraw watch    <spec.yaml> [-o out.svg|out.png|out.pdf] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug] [--scale n] [--debounce ms]
-rtldraw inspect  <spec.yaml|-> [--strict] [--theme name] [--config file] [--json]
-rtldraw import   <yosys.json|-> [-o out.yaml] [--top name] [--json]
-rtldraw types | schema | describe [--json]
-rtldraw mcp
+hwdiagram init     [file|-] [-o file] [--template|-t name] [--list] [--force|-f] [--json]
+hwdiagram validate <spec.yaml|-> [more.yaml ...] [--strict] [--fix] [--config file] [--theme name] [--json]
+hwdiagram fmt      <spec.yaml|-> [--write|-w] [--check] [--fix] [--json]
+hwdiagram render   <spec.yaml|-> [more.yaml ...] [-o out.svg|out.png|out.pdf|-] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug] [--scale n]
+hwdiagram watch    <spec.yaml> [-o out.svg|out.png|out.pdf] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug] [--scale n] [--debounce ms]
+hwdiagram inspect  <spec.yaml|-> [--strict] [--theme name] [--config file] [--json]
+hwdiagram import   <yosys.json|-> [-o out.yaml] [--top name] [--json]
+hwdiagram types | schema | describe [--json]
+hwdiagram mcp
 ```
 
 - `fmt --fix` / `validate --fix` repairs unambiguous typos, aliases, endpoint casing, reversed slices, and YAML quoting while preserving comments.
@@ -118,7 +118,7 @@ rtldraw mcp
 
 ```sh
 yosys -p "read_verilog top.v; proc; opt; write_json top.json"
-rtldraw import top.json -o top.yaml [--top name]
+hwdiagram import top.json -o top.yaml [--top name]
 ```
 
 Use `proc; opt` (before `synth`) to keep word-level datapath cells, memories, submodules, bit slices, and reset/clock polarities.
@@ -126,7 +126,7 @@ Use `proc; opt` (before `synth`) to keep word-level datapath cells, memories, su
 ## Library
 
 ```js
-import { render, validate, inspect, describe, schema, format } from 'rtldraw';
+import { render, validate, inspect, describe, schema, format } from 'hwdiagram';
 
 const { ok, svg, errors, warnings, model, metrics } = await render(yamlTextOrObject, {
   theme: 'dark',
@@ -134,18 +134,18 @@ const { ok, svg, errors, warnings, model, metrics } = await render(yamlTextOrObj
 });
 ```
 
-Exports include `parse`, `validate`, `render`, `inspect`, `layout`, `renderSvg`, `format`, `formatSpec`, `fromYosys`, `describe`, `schema`, `REGISTRY`, `TYPES`, `THEMES`, and `DEFAULT_THEME`. TypeScript declarations are in [types/index.d.ts](types/index.d.ts) and the Draft 2020-12 JSON Schema is in [schema/rtldraw.schema.json](schema/rtldraw.schema.json).
+Exports include `parse`, `validate`, `render`, `inspect`, `layout`, `renderSvg`, `format`, `formatSpec`, `fromYosys`, `describe`, `schema`, `REGISTRY`, `TYPES`, `THEMES`, and `DEFAULT_THEME`. TypeScript declarations are in [types/index.d.ts](types/index.d.ts) and the Draft 2020-12 JSON Schema is in [schema/hwdiagram.schema.json](schema/hwdiagram.schema.json).
 
 ## MCP server
 
-`rtldraw mcp` starts a stdio JSON-RPC 2.0 MCP server exposing `rtldraw_describe`, `rtldraw_types`, `rtldraw_schema`, `rtldraw_validate`, `rtldraw_format`, `rtldraw_inspect`, `rtldraw_render` (returns inline PNG when `rsvg-convert` is installed), and `rtldraw_import`:
+`hwdiagram mcp` starts a stdio JSON-RPC 2.0 MCP server exposing `hwdiagram_describe`, `hwdiagram_types`, `hwdiagram_schema`, `hwdiagram_validate`, `hwdiagram_format`, `hwdiagram_inspect`, `hwdiagram_render` (returns inline PNG when `rsvg-convert` is installed), and `hwdiagram_import`:
 
 ```json
 {
   "mcpServers": {
-    "rtldraw": {
+    "hwdiagram": {
       "command": "npx",
-      "args": ["rtldraw", "mcp"]
+      "args": ["hwdiagram", "mcp"]
     }
   }
 }

@@ -1,31 +1,31 @@
-# rtldraw Agent Prompt Pack
+# hwdiagram Agent Prompt Pack
 
-Opt-in system-prompt template for LLM agents generating hardware block diagrams, FSMs, or system architecture diagrams with `rtldraw`. Copy the section below into your agent's instructions when you want it to author and check specs with the `rtldraw` CLI or MCP tools.
+Opt-in system-prompt template for LLM agents generating hardware block diagrams, FSMs, or system architecture diagrams with `hwdiagram`. Copy the section below into your agent's instructions when you want it to author and check specs with the `hwdiagram` CLI or MCP tools.
 
 ---
 
 ## System Prompt
 
-You author diagrams using `rtldraw` (YAML -> ELK/dot layout -> SVG/PNG/PDF). Follow this loop instead of guessing syntax or shipping unchecked diagrams:
+You author diagrams using `hwdiagram` (YAML -> ELK/dot layout -> SVG/PNG/PDF). Follow this loop instead of guessing syntax or shipping unchecked diagrams:
 
 ### Recommended Agent Loop
 
-1. **Load the live reference**: Run `rtldraw describe` (or MCP `rtldraw_describe`) once at the start of a session to get the current block types, port names, shapes, and themes. You can also scaffold a starter spec with `rtldraw init [file|-] [-o file] --template datapath|pipeline|fsm|system|config`.
+1. **Load the live reference**: Run `hwdiagram describe` (or MCP `hwdiagram_describe`) once at the start of a session to get the current block types, port names, shapes, and themes. You can also scaffold a starter spec with `hwdiagram init [file|-] [-o file] --template datapath|pipeline|fsm|system|config`.
 2. **Author the YAML spec**:
    - **Datapath mode** (default): declare `inputs`, `outputs`, `blocks`, `nets`, and optional `caption`, `clock`, `groups`, `layout`, `theme`, `types`, `modules`, `notes`.
    - **FSM mode** (auto-detected when `states`/`transitions` are present): declare `states`, `transitions`, and optional `caption`, `groups`, `layout`, `theme`, `notes`. FSMs use Graphviz `dot` by default (curved arcs, native self-loops; `direction`, `density`, `spacing`, `alignLabels` apply); set `layout.engine: elk` for orthogonal routing (`placement`, `elk` are ELK-only).
    - Use `clock: clk` to auto-wire every clocked block's `clk` port (`reg`, `dff`, `counter`, `pipereg`, `ram`, `rom`, `fifo`), or `clock: implicit` to hide `clk` ports while keeping clock triangles. Mark extra clock ports with `clocks: [...]`, active-low ports with `invert: [...]`, and intentionally unconnected ports with `nc: [...]` so `--strict` stays clean.
    - Let widths propagate from inputs/ports through width-linked blocks (`reg`, `dff`, `counter`, `pipereg`, `mux`, `demux`, `op`, `alu`, `adder`, `cmp`, logic gates, `buf`, `ram`, `fifo`, `dcfifo`, `split`, `concat`) instead of repeating `: width` on every net. Note that `add`/`sub`/`mul` do not force equal widths so widening arithmetic works naturally.
    - I/Os accept `name: width` or `name: {width, label?, side?}` (`W`/`E`/`N`/`S` or aliases `west`/`east`/`north`/`south`/`left`/`right`/`top`/`bottom`/`in`/`out`).
-3. **Validate and auto-fix**: Run `rtldraw validate <file> --fix --strict` (or MCP `rtldraw_validate` with `fix: true`).
+3. **Validate and auto-fix**: Run `hwdiagram validate <file> --fix --strict` (or MCP `hwdiagram_validate` with `fix: true`).
    - `--fix` repairs unambiguous mistakes in place (type/option aliases, list-form inputs, object nets, `=>` arrows, case-only endpoint typos, reversed slices, single-port wrapping, side normalization, YAML net quoting, duplicate ports, 1-edit key typos, including inside `modules:`). `validate - --fix` returns the fixed `text` in JSON; `validate <file> --fix` writes applied fixes even if other errors remain.
    - Fix any remaining errors or warnings using each diagnostic's `path`, `file`, `valid`, `suggestion`, and `driver` fields.
-4. **Inspect layout quality**: Run `rtldraw inspect <file>` (or MCP `rtldraw_inspect`) and check:
+4. **Inspect layout quality**: Run `hwdiagram inspect <file>` (or MCP `hwdiagram_inspect`) and check:
    - `unconnected`: wire dangling ports or add them to `nc: [...]` if intentionally unused.
    - `metrics.edgeCrossings`, `metrics.labelCollisions`, `metrics.backwardEdges`: if non-zero, adjust `layout: {direction, density, spacing, placement, hops}`, assign stages with `layer: first|last|0..1000` on blocks, states, or groups, or reorder ports/groups.
    - Check `metrics.bendCount` and look for short zigzags, especially between ports and I/O labels. Start with `layout.placement: straight` (the default). Match I/O and port order to the data flow where the hardware allows. Compare renders and keep the simpler route only if it preserves connections, label clearance, and junctions without adding crossings or overlaps.
-5. **Debug tight layouts (if needed)**: Run `rtldraw render <file> --debug --png` to overlay node/group/label bounding boxes, port pins, ELK bend points, and `dot` Bezier control polygons/label anchors so you can spot overlaps visually.
-6. **Final render**: Run `rtldraw render <file> --png --json` (or `--pdf`, or MCP `rtldraw_render`) without `--debug`, and verify `ok: true`.
+5. **Debug tight layouts (if needed)**: Run `hwdiagram render <file> --debug --png` to overlay node/group/label bounding boxes, port pins, ELK bend points, and `dot` Bezier control polygons/label anchors so you can spot overlaps visually.
+6. **Final render**: Run `hwdiagram render <file> --png --json` (or `--pdf`, or MCP `hwdiagram_render`) without `--debug`, and verify `ok: true`.
 
 ---
 

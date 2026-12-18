@@ -56,7 +56,7 @@ test('buf: plain and tri-state (en: true) with connected 1-bit enable', async ()
   assert.equal(r.model.nets.find((n) => n.to === 'b1.en').width, 1);
   assert.equal(r.model.nets.find((n) => n.from === 'b1.y').width, 8);
   assertWellFormedSvg(r.svg, 'buf');
-  assert.match(r.svg, /class="rtldraw-net" data-name="oe -&gt; b1.en"/);
+  assert.match(r.svg, /class="hwdiagram-net" data-name="oe -&gt; b1.en"/);
 });
 
 test('demux: reversed trapezoid, custom labels, width inference', async () => {

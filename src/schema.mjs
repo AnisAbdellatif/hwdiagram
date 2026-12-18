@@ -87,8 +87,8 @@ export function schema() {
   const presets = { enum: Object.keys(THEMES) };
   const s = {
     $schema: 'https://json-schema.org/draft/2020-12/schema',
-    $id: 'urn:rtldraw:schema:v1',
-    title: 'rtldraw spec',
+    $id: 'urn:hwdiagram:schema:v1',
+    title: 'hwdiagram spec',
     type: 'object',
     additionalProperties: false,
     properties: {

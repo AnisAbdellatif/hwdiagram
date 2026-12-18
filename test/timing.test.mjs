@@ -12,9 +12,9 @@ test('timing: multi-rate I2S-to-AIN example validates and renders clean SVG with
   const r = await render(yaml);
   assert.equal(r.ok, true, JSON.stringify(r.errors));
   assert.equal(r.model.mode, 'timing');
-  assert.ok(r.svg.includes('rtldraw-timing-bands'));
-  assert.ok(r.svg.includes('rtldraw-signal'));
-  assert.ok(r.svg.includes('rtldraw-marker'));
+  assert.ok(r.svg.includes('hwdiagram-timing-bands'));
+  assert.ok(r.svg.includes('hwdiagram-signal'));
+  assert.ok(r.svg.includes('hwdiagram-marker'));
   assert.ok(r.svg.includes('i2s_sclk'));
   assert.ok(r.svg.includes('(12 MHz)'));
   assert.ok(r.svg.includes('(50 MHz)'));
@@ -56,10 +56,10 @@ test('timing: supports bus segments, tri-state z, grid lines, ticks, spans, arro
   };
   const r = await render(spec);
   assert.equal(r.ok, true, JSON.stringify(r.errors));
-  assert.ok(r.svg.includes('rtldraw-timing-grid'));
-  assert.ok(r.svg.includes('rtldraw-timing-ticks'));
-  assert.ok(r.svg.includes('rtldraw-span'));
-  assert.ok(r.svg.includes('rtldraw-arrow'));
+  assert.ok(r.svg.includes('hwdiagram-timing-grid'));
+  assert.ok(r.svg.includes('hwdiagram-timing-ticks'));
+  assert.ok(r.svg.includes('hwdiagram-span'));
+  assert.ok(r.svg.includes('hwdiagram-arrow'));
   assert.ok(r.svg.includes('0xA5'));
   assert.ok(r.svg.includes('0x3C'));
   assert.ok(r.svg.includes('RESP'));
@@ -157,7 +157,7 @@ test('timing: active-low pulse, lane-stacked overlapping markers/spans, row span
   const r = await render(spec, { debug: true });
   assert.equal(r.ok, true, JSON.stringify(r.errors));
   assert.equal(r.metrics.labelCollisions, 0);
-  assert.ok(r.svg.includes('rtldraw-debug'));
+  assert.ok(r.svg.includes('hwdiagram-debug'));
   assert.ok(r.svg.includes('OUTER'));
   assert.ok(r.svg.includes('INNER'));
   assert.ok(r.svg.includes('DATA_WIN'));

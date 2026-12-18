@@ -635,8 +635,8 @@ export function renderTimingSvg(g, model, info, opts) {
         }
       }
     }
-    if (bandsSvg) body += `<g class="rtldraw-timing-bands">${bandsSvg}</g>`;
-    if (linesSvg) body += `<g class="rtldraw-timing-grid">${linesSvg}</g>`;
+    if (bandsSvg) body += `<g class="hwdiagram-timing-bands">${bandsSvg}</g>`;
+    if (linesSvg) body += `<g class="hwdiagram-timing-grid">${linesSvg}</g>`;
   }
 
   // Optional time ruler ticks (below botY)
@@ -656,7 +656,7 @@ export function renderTimingSvg(g, model, info, opts) {
       tickSvg += text(tx, ty, lbl, { a: 'middle', sz: subSz });
       info.labels.push({ x0: tx - lw / 2, x1: tx + lw / 2, y0: ty - subSz, y1: ty + subSz * 0.3 });
     }
-    body += `<g class="rtldraw-timing-ticks">${tickSvg}</g>`;
+    body += `<g class="hwdiagram-timing-ticks">${tickSvg}</g>`;
   }
 
   // 2. Signals: label + subtle baseline + waveform path/regions
@@ -763,7 +763,7 @@ export function renderTimingSvg(g, model, info, opts) {
       mSvg += text(mx, ly, m.label, { a: 'middle', sz: msz });
       info.labels.push({ x0: mx - mw / 2, x1: mx + mw / 2, y0: ly - msz - mh / 2, y1: ly + msz * 0.3 + mh / 2 });
     }
-    body += `<g id="${idOf('marker', `${i}-${m.label || 'm'}`)}" class="rtldraw-marker">${mSvg}</g>`;
+    body += `<g id="${idOf('marker', `${i}-${m.label || 'm'}`)}" class="hwdiagram-marker">${mSvg}</g>`;
   });
 
   // 4. Horizontal interval spans (<--- label --->, lane-stacked when overlapping)
@@ -789,7 +789,7 @@ export function renderTimingSvg(g, model, info, opts) {
       sSvg += text(tx, ty, sp.label, { a: 'middle', sz: ssz, halo: true });
       info.labels.push({ x0: tx - sw / 2, x1: tx + sw / 2, y0: ty - ssz - mh / 2, y1: ty + ssz * 0.3 + mh / 2 });
     }
-    body += `<g id="${idOf('span', `${i}-${sp.label || 's'}`)}" class="rtldraw-span">${sSvg}</g>`;
+    body += `<g id="${idOf('span', `${i}-${sp.label || 's'}`)}" class="hwdiagram-span">${sSvg}</g>`;
   });
 
   // 5. Causal transition arrows between signal edges
@@ -811,8 +811,8 @@ export function renderTimingSvg(g, model, info, opts) {
       aSvg += text(mx, my, ar.label, { a: 'middle', sz: asz, halo: true });
       info.labels.push({ x0: mx - aw / 2, x1: mx + aw / 2, y0: my - asz - mh / 2, y1: my + asz * 0.3 + mh / 2 });
     }
-    body += `<g id="${idOf('arrow', `${i}-${ar.label || 'a'}`)}" class="rtldraw-arrow">${aSvg}</g>`;
+    body += `<g id="${idOf('arrow', `${i}-${ar.label || 'a'}`)}" class="hwdiagram-arrow">${aSvg}</g>`;
   });
 
-  return cx.finish(body, g, opts, 'rtldraw timing diagram');
+  return cx.finish(body, g, opts, 'hwdiagram timing diagram');
 }

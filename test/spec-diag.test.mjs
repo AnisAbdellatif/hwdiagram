@@ -74,8 +74,8 @@ test('type ports are validated on the type, once (C-48)', () => {
 });
 
 test('config-origin diagnostics carry file and no spec location (C-83, PAR-12)', () => {
-  const r = parse(`${IO}nets: [a -> z, b -> w]`, { defaults: { theme: { box: 'bad<' }, types: { t: { extends: 'nosuch' } } }, defaultsFile: 'rtldraw.config.yaml' });
-  assert.deepEqual(r.errors.map((e) => [e.code, e.path, e.line, e.file]), [['bad-theme', 'theme.box', null, 'rtldraw.config.yaml'], ['bad-type-def', 'types.t.extends', null, 'rtldraw.config.yaml']]);
+  const r = parse(`${IO}nets: [a -> z, b -> w]`, { defaults: { theme: { box: 'bad<' }, types: { t: { extends: 'nosuch' } } }, defaultsFile: 'hwdiagram.config.yaml' });
+  assert.deepEqual(r.errors.map((e) => [e.code, e.path, e.line, e.file]), [['bad-theme', 'theme.box', null, 'hwdiagram.config.yaml'], ['bad-type-def', 'types.t.extends', null, 'hwdiagram.config.yaml']]);
   assert.equal(parse('theme: {box: 1}', { defaults: {} }).errors[0].file, undefined);
 });
 

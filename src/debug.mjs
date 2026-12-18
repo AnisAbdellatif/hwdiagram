@@ -3,7 +3,7 @@ import { overlap, blockBoxes } from './metrics.mjs';
 
 export function debugOverlay(g, info, opts, S, esc) {
   if (!opts?.debug) return '';
-  let out = '<g class="rtldraw-debug" font-family="monospace" font-size="8" pointer-events="none">';
+  let out = '<g class="hwdiagram-debug" font-family="monospace" font-size="8" pointer-events="none">';
 
   for (const gn of g.groups ?? []) {
     out += S`<rect x="${gn.x}" y="${gn.y}" width="${gn.width}" height="${gn.height}" fill="none" stroke="#6366f1" stroke-width="0.9" stroke-dasharray="3 2"/>`;

@@ -4,7 +4,7 @@ import { measure, extraH } from './measure.mjs';
 import { sampleCurve, edgeCrossings, labelCollisions, blockBoxes, overlap } from './metrics.mjs';
 
 const RANKDIR = { RIGHT: 'LR', DOWN: 'TB', LEFT: 'RL', UP: 'BT' };
-// layout.density -> [nodesep, ranksep] in inches; normal keeps dot's long-standing rtldraw defaults
+// layout.density -> [nodesep, ranksep] in inches; normal keeps dot's long-standing hwdiagram defaults
 const SEP = { compact: [0.25, 0.4], normal: [0.4, 0.6], wide: [0.6, 0.9] };
 // layout.density -> [mindist/K, sepPx, esepPx] for circular (circo/fdp) layout
 const CIRC_SEP = { compact: [1.0, 12, 8], normal: [1.5, 18, 12], wide: [2.2, 26, 16] };
@@ -14,13 +14,13 @@ let gvP;
 const load = () => (gvP ??= Graphviz.load().catch((e) => { gvP = undefined; throw e; }));
 // dot rejects exponent notation (1e+21) and non-finite numbers
 const dn = (v) => {
-  if (!Number.isFinite(v) || Math.abs(v) >= 1e6) throw new Error(`rtldraw layout: size ${v} is out of range for the dot engine`);
+  if (!Number.isFinite(v) || Math.abs(v) >= 1e6) throw new Error(`hwdiagram layout: size ${v} is out of range for the dot engine`);
   return String(Math.round(v * 1000) / 1000);
 };
-// an empty HTML table of exactly w x h points: dot reserves the label box rtldraw measured instead of measuring text in its own font.
+// an empty HTML table of exactly w x h points: dot reserves the label box hwdiagram measured instead of measuring text in its own font.
 // dot silently drops a table dimension above 65535
 const box = (w, h) => {
-  if (Math.max(Math.ceil(w), Math.ceil(h)) > 65535) throw new Error(`rtldraw layout: a ${Math.ceil(w)} x ${Math.ceil(h)} pt label is larger than the dot engine supports (65535 pt); shorten it, lower theme.fontSize or use layout.engine: elk`);
+  if (Math.max(Math.ceil(w), Math.ceil(h)) > 65535) throw new Error(`hwdiagram layout: a ${Math.ceil(w)} x ${Math.ceil(h)} pt label is larger than the dot engine supports (65535 pt); shorten it, lower theme.fontSize or use layout.engine: elk`);
   return `<<table border="0" cellborder="0" cellspacing="0" cellpadding="0" width="${dn(Math.ceil(w))}" height="${dn(Math.ceil(h))}"><tr><td></td></tr></table>>`;
 };
 
@@ -224,7 +224,7 @@ export async function layoutDot(model, size, f, dir) {
       ${top.map(emit).join('\n')}
       ${edges.join('\n')} }`;
     const out = JSON.parse(gv.layout(src, 'json', gvEng));
-    if (!routed(out)) throw new Error('rtldraw layout: circular could not route every transition; use layout.engine: dot or elk');
+    if (!routed(out)) throw new Error('hwdiagram layout: circular could not route every transition; use layout.engine: dot or elk');
     return nudgeEdgeLabels(parseGv(out, model, sid, gid, byId, 'circular'), f);
   };
 
@@ -303,7 +303,7 @@ export async function layoutDot(model, size, f, dir) {
       out = JSON.parse(gv.layout(src(false), 'json', 'dot'));
       warnings.push({ code: 'layout-relaxed', severity: 'warning', message: 'layer stages dropped: dot could not route every transition with them', path: 'layout', line: null, col: null });
     }
-    if (!routed(out)) throw new Error('rtldraw layout: dot could not route every transition; use layout.engine: elk');
+    if (!routed(out)) throw new Error('hwdiagram layout: dot could not route every transition; use layout.engine: elk');
     return parseGv(out, model, sid, gid, byId, 'dot', warnings);
   };
 

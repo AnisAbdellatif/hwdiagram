@@ -20,23 +20,23 @@ const specArgs = { spec: { type: 'string' }, theme: { type: 'string' }, defaults
 
 export const TOOLS = [
   {
-    name: 'rtldraw_describe',
-    description: 'Return compact rtldraw YAML specification language reference text.',
+    name: 'hwdiagram_describe',
+    description: 'Return compact hwdiagram YAML specification language reference text.',
     inputSchema: { type: 'object', properties: {} },
   },
   {
-    name: 'rtldraw_types',
+    name: 'hwdiagram_types',
     description: 'Return built-in block types, default ports, options, and examples as JSON.',
     inputSchema: { type: 'object', properties: {} },
   },
   {
-    name: 'rtldraw_schema',
-    description: 'Return the JSON Schema for rtldraw YAML specifications.',
+    name: 'hwdiagram_schema',
+    description: 'Return the JSON Schema for hwdiagram YAML specifications.',
     inputSchema: { type: 'object', properties: {} },
   },
   {
-    name: 'rtldraw_validate',
-    description: 'Validate a rtldraw YAML spec, optionally applying unambiguous auto-fixes first.',
+    name: 'hwdiagram_validate',
+    description: 'Validate a hwdiagram YAML spec, optionally applying unambiguous auto-fixes first.',
     inputSchema: {
       type: 'object',
       required: ['spec'],
@@ -47,8 +47,8 @@ export const TOOLS = [
     },
   },
   {
-    name: 'rtldraw_inspect',
-    description: 'Inspect a rtldraw YAML spec and return the resolved model, unconnected ports, and layout metrics as JSON. Prefer fewer bends (bendCount) when connections stay clear and crossings and label collisions do not increase.',
+    name: 'hwdiagram_inspect',
+    description: 'Inspect a hwdiagram YAML spec and return the resolved model, unconnected ports, and layout metrics as JSON. Prefer fewer bends (bendCount) when connections stay clear and crossings and label collisions do not increase.',
     inputSchema: {
       type: 'object',
       required: ['spec'],
@@ -59,8 +59,8 @@ export const TOOLS = [
     },
   },
   {
-    name: 'rtldraw_render',
-    description: 'Render a rtldraw YAML spec to SVG and return SVG, metrics, errors, and warnings as JSON.',
+    name: 'hwdiagram_render',
+    description: 'Render a hwdiagram YAML spec to SVG and return SVG, metrics, errors, and warnings as JSON.',
     inputSchema: {
       type: 'object',
       required: ['spec'],
@@ -74,12 +74,12 @@ export const TOOLS = [
     },
   },
   {
-    name: 'rtldraw_format',
+    name: 'hwdiagram_format',
     description: 'Format a YAML spec, optionally applying semantic fixes.',
     inputSchema: { type: 'object', required: ['spec'], properties: { spec: { type: 'string' }, fix: { type: 'boolean' } } },
   },
   {
-    name: 'rtldraw_import',
+    name: 'hwdiagram_import',
     description: 'Convert a Yosys write_json netlist to a validated spec object.',
     inputSchema: {
       type: 'object', required: ['netlist'],
@@ -113,19 +113,19 @@ const err = (id, code, message) => ({ jsonrpc: '2.0', id, error: { code, message
 async function callTool(name, args, conversion) {
   const opts = { defaults: args.defaults, theme: args.theme };
   switch (name) {
-    case 'rtldraw_describe':
+    case 'hwdiagram_describe':
       return { text: describe(), isError: false };
-    case 'rtldraw_types':
+    case 'hwdiagram_types':
       return { text: JSON.stringify(types()), isError: false };
-    case 'rtldraw_schema':
+    case 'hwdiagram_schema':
       return { text: JSON.stringify(schema()), isError: false };
-    case 'rtldraw_validate':
+    case 'hwdiagram_validate':
       return { text: JSON.stringify(validateWithFix(args.spec, { ...opts, fix: args.fix })) };
-    case 'rtldraw_format': {
+    case 'hwdiagram_format': {
       const r = formatSpec(args.spec, { fix: args.fix });
       return { text: JSON.stringify(r), isError: !r.ok };
     }
-    case 'rtldraw_import': {
+    case 'hwdiagram_import': {
       let imported;
       try {
         const json = typeof args.netlist === 'string' ? JSON.parse(args.netlist) : args.netlist;
@@ -136,11 +136,11 @@ async function callTool(name, args, conversion) {
       const { errors } = validate(imported.spec, opts);
       return { text: JSON.stringify({ ...imported, ok: !errors.length, errors }), isError: !!errors.length };
     }
-    case 'rtldraw_inspect': {
+    case 'hwdiagram_inspect': {
       const r = await inspect(args.spec, { ...opts, metrics: args.metrics });
       return { text: JSON.stringify(r), isError: !r.ok };
     }
-    case 'rtldraw_render': {
+    case 'hwdiagram_render': {
       const { svg, metrics, errors, warnings } = await render(args.spec, { ...opts, debug: args.debug, scale: args.scale });
       const isError = errors.length > 0;
       let image, imageError;
@@ -180,7 +180,7 @@ async function dispatch(msg, deps) {
     return ok(id, {
       protocolVersion: '2024-11-05',
       capabilities: { tools: {} },
-      serverInfo: { name: 'rtldraw', version },
+      serverInfo: { name: 'hwdiagram', version },
     });
   }
   if (method === 'ping') {
@@ -243,7 +243,7 @@ export async function runMcp({ stdin = process.stdin, stdout = process.stdout, .
     tail = task;
     queue.add(task);
     if (queue.size >= 16) await queue.values().next().value;
-    else if (queue.size === 1 && msg?.params?.name !== 'rtldraw_render') await task;
+    else if (queue.size === 1 && msg?.params?.name !== 'hwdiagram_render') await task;
     if (failure) break;
   }
   await tail;

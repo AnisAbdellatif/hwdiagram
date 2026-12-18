@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=../schema/rtldraw.schema.json
+# yaml-language-server: $schema=../schema/hwdiagram.schema.json
 # Dual-clock FIFO CDC bridge with a multi-lane pipeline register and wire hops.
 title: CDC Pipeline Bridge
 caption: "Dual-clock FIFO crossing with 2-lane pipeline register and wire-crossing hops"

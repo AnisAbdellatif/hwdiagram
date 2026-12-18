@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=../schema/rtldraw.schema.json
+# yaml-language-server: $schema=../schema/hwdiagram.schema.json
 title: MESI Cache Coherence FSM
 caption: "Figure 1: Circular layout with arrow-aligned labels and elliptical state group"
 mode: fsm

@@ -143,7 +143,7 @@ export function renderFsmSvg(g, model, info = {}, opts = {}) {
     const dash = st?.dashed ? ' stroke-dasharray="4 3"' : '';
     const mStart = st?.bidir ? ` marker-start="url(#${marker(col, true)})"` : '';
     return S`stroke="${col}" stroke-width="${Number(wd)}"${dash} stroke-linejoin="round"${mStart} marker-end="url(#${marker(col)})"`
-      + ` id="${idOf('transition', tr.index)}" class="rtldraw-transition" data-name="${esc(nm)}"><title>${esc(nm)}</title></path>`;
+      + ` id="${idOf('transition', tr.index)}" class="hwdiagram-transition" data-name="${esc(nm)}"><title>${esc(nm)}</title></path>`;
   };
   const len = ([a, b]) => Math.hypot(b.x - a.x, b.y - a.y);
   const longest = (l) => l.reduce((m, s) => (len(s) > len(m) ? s : m));
@@ -216,5 +216,5 @@ export function renderFsmSvg(g, model, info = {}, opts = {}) {
 
   body += labels;
 
-  return cx.finish(body, g, opts, 'rtldraw state machine');
+  return cx.finish(body, g, opts, 'hwdiagram state machine');
 }

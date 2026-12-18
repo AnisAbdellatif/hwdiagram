@@ -21,8 +21,8 @@ npm always assigns `latest` to the **first** publish of a new package regardless
    `git tag v0.1.0 && git push origin v0.1.0`. Watch the run to the end (`gh run watch`).
 7. Verify the published package in a clean temp directory:
    ```sh
-   cd "$(mktemp -d)" && npm install rtldraw@0.1.0 && node -e "console.log(require('rtldraw/package.json').version)"
-   npm view rtldraw dist-tags.latest
+   cd "$(mktemp -d)" && npm install hwdiagram@0.1.0 && node -e "console.log(require('hwdiagram/package.json').version)"
+   npm view hwdiagram dist-tags.latest
    ```
 
 ## Betas
@@ -49,7 +49,7 @@ A release runs the tag's own workflow, so a failed tag cannot be fixed in place.
 2. **GitHub environment `npm`:** create environment `npm` in repo settings, restrict deployment branches/tags to tag pattern `v*`.
 3. **npm Trusted Publishing (OIDC):**
    - Publish the very first version (`0.1.0`) or configure Trusted Publishing in npmjs.com package settings:
-     - **Repository owner/name:** `AnisAbdellatif/rtldraw`
+     - **Repository owner/name:** `AnisAbdellatif/hwdiagram`
      - **Workflow filename:** `release.yml`
      - **Environment name:** `npm`
    - Note: if npm doesn't let you configure Trusted Publishing before the package exists on npm, publish `0.1.0` once manually (or with a temporary `NPM_TOKEN` secret in the `npm` environment), configure Trusted Publishing on npmjs.com, then delete `NPM_TOKEN`.
@@ -59,10 +59,10 @@ A release runs the tag's own workflow, so a failed tag cannot be fixed in place.
 If distributing to RTL/hardware users without Node via a Homebrew tap (`AnisAbdellatif/homebrew-tap`), a formula after publishing `v<ver>` looks like:
 
 ```ruby
-class Rtldraw < Formula
+class Hwdiagram < Formula
   desc "Hardware block diagrams, FSMs, and timing diagrams from YAML"
-  homepage "https://github.com/AnisAbdellatif/rtldraw"
-  url "https://registry.npmjs.org/rtldraw/-/rtldraw-<ver>.tgz"
+  homepage "https://github.com/AnisAbdellatif/hwdiagram"
+  url "https://registry.npmjs.org/hwdiagram/-/hwdiagram-<ver>.tgz"
   sha256 "<sha256-of-npm-tgz>"
   license "MIT"
 
@@ -75,7 +75,7 @@ class Rtldraw < Formula
   end
 
   test do
-    assert_match version.to_s, shell_output("#{bin}/rtldraw --version")
+    assert_match version.to_s, shell_output("#{bin}/hwdiagram --version")
   end
 end
 ```

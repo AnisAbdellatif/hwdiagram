@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=../schema/rtldraw.schema.json
+# yaml-language-server: $schema=../schema/hwdiagram.schema.json
 title: Digital Components Datapath
 clock: clk
 inputs:

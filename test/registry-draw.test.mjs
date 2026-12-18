@@ -80,7 +80,7 @@ test('inverted ports touch the block and wires meet the outer circle edges', asy
   const { x, width } = graph.children.find(n => n.id === 'g');
   const svg = renderSvg(graph, model);
   const centers = [...svg.matchAll(/<circle cx="([^"]+)" cy="[^"]+" r="3.2"/g)].map(m => Number(m[1]));
-  const paths = [...svg.matchAll(/<path d="([^"]+)" [^>]*class="rtldraw-net" data-name="([^ ]+)/g)];
+  const paths = [...svg.matchAll(/<path d="([^"]+)" [^>]*class="hwdiagram-net" data-name="([^ ]+)/g)];
   const wires = Object.fromEntries(paths.map(([, d, source]) => [source, d.split(/[ML]/).slice(1).map(pt => parseFloat(pt))]));
   const near = (a, b) => assert.ok(Math.abs(a - b) < 0.06, `${a} vs ${b}`);
   near(Math.min(...centers), x - 3.2);
@@ -95,7 +95,7 @@ async function inputGeometry(block, port, width = 1) {
   assert.deepEqual(errors, []);
   const graph = await layout(model), svg = renderSvg(graph, model);
   const { x, y, width: w, height: h } = graph.children.find(n => n.id === 'g');
-  const [, path, stroke] = /<path d="([^"]+)" [^>]*stroke-width="([^"]+)"[^>]*class="rtldraw-net"/.exec(svg);
+  const [, path, stroke] = /<path d="([^"]+)" [^>]*stroke-width="([^"]+)"[^>]*class="hwdiagram-net"/.exec(svg);
   const [ex, ey] = path.split('L').at(-1).split(' ').map(Number);
   const circle = /<circle cx="([^"]+)" cy="([^"]+)" r="3\.2"/.exec(svg);
   return { w, h, ex: ex - x, ey: ey - y, stroke: Number(stroke), svg,

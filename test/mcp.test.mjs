@@ -42,7 +42,7 @@ test('initialize, ping, tools/list, unknown method, notification, invalid reques
     result: {
       protocolVersion: '2024-11-05',
       capabilities: { tools: {} },
-      serverInfo: { name: 'rtldraw', version },
+      serverInfo: { name: 'hwdiagram', version },
     },
   });
 
@@ -70,35 +70,35 @@ test('initialize, ping, tools/list, unknown method, notification, invalid reques
   assert.equal(invalid.error.code, -32600);
 });
 
-test('tools/call: rtldraw_describe, rtldraw_types, rtldraw_schema', async () => {
-  const desc = await handleRequest(rpc('tools/call', { name: 'rtldraw_describe', arguments: {} }, 1));
+test('tools/call: hwdiagram_describe, hwdiagram_types, hwdiagram_schema', async () => {
+  const desc = await handleRequest(rpc('tools/call', { name: 'hwdiagram_describe', arguments: {} }, 1));
   assert.equal(desc.result.isError, undefined);
   assert.equal(desc.result.content[0].type, 'text');
-  assert.match(desc.result.content[0].text, /rtldraw/i);
+  assert.match(desc.result.content[0].text, /hwdiagram/i);
 
-  const t = await handleRequest(rpc('tools/call', { name: 'rtldraw_types', arguments: {} }, 2));
+  const t = await handleRequest(rpc('tools/call', { name: 'hwdiagram_types', arguments: {} }, 2));
   const tData = JSON.parse(t.result.content[0].text);
   assert.ok(tData.types || Array.isArray(tData) || typeof tData === 'object');
 
-  const s = await handleRequest(rpc('tools/call', { name: 'rtldraw_schema', arguments: {} }, 3));
+  const s = await handleRequest(rpc('tools/call', { name: 'hwdiagram_schema', arguments: {} }, 3));
   const sData = JSON.parse(s.result.content[0].text);
   assert.equal(sData.type, 'object');
   assert.ok(sData.properties);
 });
 
-test('tools/call: rtldraw_validate (valid, invalid, fix: true)', async () => {
-  const okRes = await handleRequest(rpc('tools/call', { name: 'rtldraw_validate', arguments: { spec: GOOD } }, 1));
+test('tools/call: hwdiagram_validate (valid, invalid, fix: true)', async () => {
+  const okRes = await handleRequest(rpc('tools/call', { name: 'hwdiagram_validate', arguments: { spec: GOOD } }, 1));
   const okData = JSON.parse(okRes.result.content[0].text);
   assert.equal(okData.ok, true);
   assert.deepEqual(okData.errors, []);
   assert.equal('fixed' in okData, false);
 
-  const badRes = await handleRequest(rpc('tools/call', { name: 'rtldraw_validate', arguments: { spec: BAD } }, 2));
+  const badRes = await handleRequest(rpc('tools/call', { name: 'hwdiagram_validate', arguments: { spec: BAD } }, 2));
   const badData = JSON.parse(badRes.result.content[0].text);
   assert.equal(badData.ok, false);
   assert.ok(badData.errors.length > 0);
 
-  const fixRes = await handleRequest(rpc('tools/call', { name: 'rtldraw_validate', arguments: { spec: FIXABLE, fix: true } }, 3));
+  const fixRes = await handleRequest(rpc('tools/call', { name: 'hwdiagram_validate', arguments: { spec: FIXABLE, fix: true } }, 3));
   const fixData = JSON.parse(fixRes.result.content[0].text);
   assert.equal(fixData.ok, true);
   assert.equal(fixData.fixed, true);
@@ -107,16 +107,16 @@ test('tools/call: rtldraw_validate (valid, invalid, fix: true)', async () => {
   assert.match(fixData.text, /\bW:/);
 });
 
-test('tools/call: rtldraw_inspect', async () => {
-  const res = await handleRequest(rpc('tools/call', { name: 'rtldraw_inspect', arguments: { spec: GOOD, theme: 'dark' } }, 1));
+test('tools/call: hwdiagram_inspect', async () => {
+  const res = await handleRequest(rpc('tools/call', { name: 'hwdiagram_inspect', arguments: { spec: GOOD, theme: 'dark' } }, 1));
   const data = JSON.parse(res.result.content[0].text);
   assert.equal(data.ok, true);
   assert.equal(data.blocks.length, 1);
   assert.ok(data.metrics);
 });
 
-test('tools/call: rtldraw_render (valid, debug: true, invalid -> isError: true)', async () => {
-  const okRes = await handleRequest(rpc('tools/call', { name: 'rtldraw_render', arguments: { spec: GOOD } }, 1));
+test('tools/call: hwdiagram_render (valid, debug: true, invalid -> isError: true)', async () => {
+  const okRes = await handleRequest(rpc('tools/call', { name: 'hwdiagram_render', arguments: { spec: GOOD } }, 1));
   assert.equal(okRes.result.isError, undefined);
   const okData = JSON.parse(okRes.result.content[0].text);
   assert.equal(okData.ok, true);
@@ -124,12 +124,12 @@ test('tools/call: rtldraw_render (valid, debug: true, invalid -> isError: true)'
   assert.ok(okData.metrics);
   assert.deepEqual(okData.errors, []);
 
-  const dbgRes = await handleRequest(rpc('tools/call', { name: 'rtldraw_render', arguments: { spec: GOOD, debug: true, theme: 'light' } }, 2));
+  const dbgRes = await handleRequest(rpc('tools/call', { name: 'hwdiagram_render', arguments: { spec: GOOD, debug: true, theme: 'light' } }, 2));
   const dbgData = JSON.parse(dbgRes.result.content[0].text);
   assert.equal(dbgData.ok, true);
   assert.match(dbgData.svg, /debug/i);
 
-  const badRes = await handleRequest(rpc('tools/call', { name: 'rtldraw_render', arguments: { spec: BAD } }, 3));
+  const badRes = await handleRequest(rpc('tools/call', { name: 'hwdiagram_render', arguments: { spec: BAD } }, 3));
   assert.equal(badRes.result.isError, true);
   const badData = JSON.parse(badRes.result.content[0].text);
   assert.equal(badData.ok, false);
@@ -138,14 +138,14 @@ test('tools/call: rtldraw_render (valid, debug: true, invalid -> isError: true)'
 });
 
 test('tools/call: unknown tool and invalid arguments -> -32602', async () => {
-  const unk = await handleRequest(rpc('tools/call', { name: 'rtldraw_nope', arguments: {} }, 1));
+  const unk = await handleRequest(rpc('tools/call', { name: 'hwdiagram_nope', arguments: {} }, 1));
   assert.equal(unk.error.code, -32602);
-  assert.match(unk.error.message, /rtldraw_nope/);
+  assert.match(unk.error.message, /hwdiagram_nope/);
 
-  const missingSpec = await handleRequest(rpc('tools/call', { name: 'rtldraw_validate', arguments: {} }, 2));
+  const missingSpec = await handleRequest(rpc('tools/call', { name: 'hwdiagram_validate', arguments: {} }, 2));
   assert.equal(missingSpec.error.code, -32602);
 
-  const nonStringSpec = await handleRequest(rpc('tools/call', { name: 'rtldraw_render', arguments: { spec: 123 } }, 3));
+  const nonStringSpec = await handleRequest(rpc('tools/call', { name: 'hwdiagram_render', arguments: { spec: 123 } }, 3));
   assert.equal(nonStringSpec.error.code, -32602);
 });
 
@@ -161,7 +161,7 @@ test('runMcp over PassThrough streams: requests, notification, invalid JSON', as
   stdin.write('{not valid json\n');
   stdin.write('\n');
   stdin.write(JSON.stringify(rpc('ping', undefined, 2)) + '\n');
-  stdin.write(JSON.stringify(rpc('tools/call', { name: 'rtldraw_validate', arguments: { spec: GOOD } }, 3)) + '\n');
+  stdin.write(JSON.stringify(rpc('tools/call', { name: 'hwdiagram_validate', arguments: { spec: GOOD } }, 3)) + '\n');
   stdin.end();
 
   await done;
@@ -169,7 +169,7 @@ test('runMcp over PassThrough streams: requests, notification, invalid JSON', as
   const lines = out.trim().split('\n').map((l) => JSON.parse(l));
   assert.equal(lines.length, 4);
   assert.equal(lines[0].id, 1);
-  assert.equal(lines[0].result.serverInfo.name, 'rtldraw');
+  assert.equal(lines[0].result.serverInfo.name, 'hwdiagram');
   assert.equal(lines[1].id, null);
   assert.equal(lines[1].error.code, -32700);
   assert.equal(lines[2].id, 2);
@@ -188,21 +188,21 @@ test('cli mcp rejects extra positional args', async () => {
   assert.match(err, /takes no arguments/);
 });
 
-const call = (args, deps) => handleRequest(rpc('tools/call', { name: 'rtldraw_render', arguments: { spec: GOOD, ...args } }), deps);
+const call = (args, deps) => handleRequest(rpc('tools/call', { name: 'hwdiagram_render', arguments: { spec: GOOD, ...args } }), deps);
 const hasRsvg = spawnSync('rsvg-convert', ['--version']).status === 0;
 
-test('rtldraw_render: image content block (PNG), image: false, converter failure', { skip: !hasRsvg && 'rsvg-convert missing' }, async () => {
+test('hwdiagram_render: image content block (PNG), image: false, converter failure', { skip: !hasRsvg && 'rsvg-convert missing' }, async () => {
   const res = await call({});
   assert.equal(res.result.content.length, 2);
   assert.equal(res.result.content[1].mimeType, 'image/png');
   assert.deepEqual([...Buffer.from(res.result.content[1].data, 'base64').subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47]);
 });
 
-test('rtldraw_render: image: false returns text only', async () => {
+test('hwdiagram_render: image: false returns text only', async () => {
   assert.equal((await call({ image: false })).result.content.length, 1);
 });
 
-test('rtldraw_render: failing converter -> imageError, no image, not isError', async () => {
+test('hwdiagram_render: failing converter -> imageError, no image, not isError', async () => {
   const res = await call({}, { exec: async () => ({ error: { code: 'ENOENT' } }) });
   assert.equal(res.result.content.length, 1);
   assert.equal(res.result.isError, undefined);

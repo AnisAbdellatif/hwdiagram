@@ -1,6 +1,6 @@
 # Architecture
 
-`rtldraw` is a zero-build Node ESM package (Node >= 20) that turns a small YAML/object diagram spec into SVG (and optionally PNG/PDF via `rsvg-convert`).
+`hwdiagram` is a zero-build Node ESM package (Node >= 20) that turns a small YAML/object diagram spec into SVG (and optionally PNG/PDF via `rsvg-convert`).
 
 ## Data Flow
 
@@ -30,7 +30,7 @@ Independent passes:
 
 Entry points:
 - `index.mjs` -> public library barrel (`api.mjs`, `spec.mjs`, `render.mjs`, `reference.mjs`, `schema.mjs`, `registry.mjs`, `themes.mjs`, `yosys.mjs`).
-- `cli.mjs` (invoked by `bin/rtldraw.mjs`) -> CLI commands, batching, atomic file writes, `watch`, lazy-loads `mcp.mjs`.
+- `cli.mjs` (invoked by `bin/hwdiagram.mjs`) -> CLI commands, batching, atomic file writes, `watch`, lazy-loads `mcp.mjs`.
 - `mcp.mjs` -> stdio JSON-RPC 2.0 MCP server (8 tools, cancellation, backpressure-aware writes).
 
 ## Module Map
@@ -52,11 +52,11 @@ Entry points:
 | `render.mjs` | Datapath renderer: dispatches FSM to `fsm.mjs` and timing to `timing.mjs`, draws I/Os/blocks/wires/junctions/hop-overs, places slice and bus labels on a spatial grid. | `measure`, `registry`, `fsm`, `timing`, `svg` |
 | `timing.mjs` | Multi-rate timing diagram parser, clock/edge resolver, deterministic timeline layout, and waveform/marker/span/arrow SVG renderer. | `grammar`, `measure`, `svg` |
 | `format.mjs` | AST-preserving YAML canonicalizer and unambiguous `--fix` engine (aliases, list inputs, object nets, `=>`, case typos, reversed slices, modules). | `grammar`, `registry` |
-| `yosys.mjs` | Converts Yosys `write_json` netlists to validated rtldraw spec objects (submodules, polarities, reset init, `inout` bidir, memory clocks). | `grammar`, `registry`, `modules` |
+| `yosys.mjs` | Converts Yosys `write_json` netlists to validated hwdiagram spec objects (submodules, polarities, reset init, `inout` bidir, memory clocks). | `grammar`, `registry`, `modules` |
 | `convert.mjs` | Async `rsvg-convert` wrapper: pipes SVG on stdin with 60 s timeout and 256 MiB cap (`ConvertError`). Leaf module. | *(none)* |
 | `reference.mjs` | Generates `types()` JSON and prompt-sized `describe()` text from the live registry. | `registry`, `themes`, `measure` |
-| `schema.mjs` | Generates Draft 2020-12 JSON Schema (`schema/rtldraw.schema.json`). | `grammar`, `registry`, `themes`, `measure` |
-| `templates.mjs` | Starter YAML templates for `rtldraw init`. Leaf module. | *(none)* |
+| `schema.mjs` | Generates Draft 2020-12 JSON Schema (`schema/hwdiagram.schema.json`). | `grammar`, `registry`, `themes`, `measure` |
+| `templates.mjs` | Starter YAML templates for `hwdiagram init`. Leaf module. | *(none)* |
 | `api.mjs` | Public `render`, `validate`, `inspect`, `layout`, `format`/`formatSpec`, plus internal `renderModel`, `validateWithFix`, `writeTo`. | `spec`, `format`, `measure` *(lazy: `layout`, `render`, `metrics`)* |
 | `cli.mjs` | CLI argument validation, batching, atomic writes, `watch`, error/exit-code mapping. | `api`, `convert`, `grammar`, `themes`, `spec`, `reference`, `schema`, `format`, `templates`, `measure`, `yosys` *(lazy: `mcp`)* |
 | `mcp.mjs` | Stdio MCP server with schema-checked tool arguments, async render queue, `ping`/cancellation handling. | `api`, `convert`, `grammar`, `yosys`, `measure`, `format`, `reference`, `schema` |
@@ -68,7 +68,7 @@ Entry points:
 - **Cluster paint order**: `dot.mjs` sorts `groups` by descending area (`width * height`) so outer clusters render before inner ones; `layout.mjs` walks the ELK tree pre-order to achieve the same outer-first order. Empty groups (no descendant blocks/I/Os/states) are omitted before layout so they never paint floating labels.
 - **Label coordinates (ELK top-left vs `dot` centre)**: ELK edge labels carry `{ x, y, width, height }` from top-left; `dot.mjs` emits `{ x: lp.x, y: lp.y, width: 0, height: 0 }` at the label centre. `fsm.mjs` draws at `(lb.x + lb.width / 2, lb.y + lb.height / 2 + f.bus * 0.35)`, which handles both without branching.
 - **Bezier `curve` format (`3n + 1`)**: `dot.mjs` parses Graphviz's B-spline `pos` into `e.curve` with `3n + 1` points (`p0`, then triples `c1, c2, p_end`) plus optional `e.tip` for the final straight arrow segment. `fsm.mjs`, `debug.mjs`, and `metrics.mjs` (`sampleCurve()`) all assume this exact format.
-- **`dot` label sizing**: `dot.mjs` passes empty HTML `<table width=... height=...>` labels sized by `measure()` so Graphviz reserves rtldraw's measured box instead of its own font metrics. Dimensions above 65535 pt throw early (Graphviz silently drops larger tables), surfacing as `layout-failed`.
+- **`dot` label sizing**: `dot.mjs` passes empty HTML `<table width=... height=...>` labels sized by `measure()` so Graphviz reserves hwdiagram's measured box instead of its own font metrics. Dimensions above 65535 pt throw early (Graphviz silently drops larger tables), surfacing as `layout-failed`.
 
 ### 2. ELK port IDs, edge reversals, and layer constraints (`layout.mjs`)
 - **I/O port IDs (`name:io`)**: Every datapath I/O node uses port id `${name}:io` rather than `name`, because ELK ignores `elk.port.side` when a port shares its parent node's id.
@@ -92,7 +92,7 @@ Entry points:
 
 ### 7. Documented `shortcut:` deferrals
 Current intentional simplifications marked with `shortcut:` in `src/`:
-- `src/cli.mjs`: `import` emits a relative `$schema` header only for destinations inside the `rtldraw` package until a hosted schema URL exists.
+- `src/cli.mjs`: `import` emits a relative `$schema` header only for destinations inside the `hwdiagram` package until a hosted schema URL exists.
 - `src/layout.mjs`: Cross-flow I/O sides (`N`/`S` on left-to-right diagrams) only turn the port face; a group mixing `first` and `last` members pins `first`; intermediate integer stages inside a group rely on edge reversal rather than global pre-boxing ranks.
 - `src/dot.mjs`: Reachability for grouped `first`/`last` states ignores which forward edge Graphviz reverses to break an unlayered cycle.
 - `src/render.mjs`: Slice-tap pairing and hop-over intersection checks are pairwise (adequate for hand-sized diagrams; swap to `metrics.mjs`'s sweep if needed for huge specs).

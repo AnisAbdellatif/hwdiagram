@@ -17,7 +17,7 @@ export function labelText(value) {
 
 export const num = (v) => {
   const r = Math.round(v * 10) / 10;
-  if (!Number.isFinite(r)) throw new Error(`rtldraw render: non-finite coordinate (${v}); the layout produced invalid geometry`);
+  if (!Number.isFinite(r)) throw new Error(`hwdiagram render: non-finite coordinate (${v}); the layout produced invalid geometry`);
   return String(r);
 };
 // tagged template: every number is checked finite and rounded to 0.1 (diff-stable output); strings pass through
@@ -80,7 +80,7 @@ export function svgContext(model, info) {
     return S`<text x="${x}" y="${ly0}"` + attrs + '>' + lines.map((ln, i) => S`<tspan x="${x}" y="${ly0 + i * lh}">${labelText(ln)}</tspan>`).join('') + '</text>';
   };
   /** a named element: id/class/data-name for CSS and scripts, <title> as hover tooltip */
-  const el = (kind, name, inner, tip = name, attrs = '') => `<g id="${idOf(kind, name)}" class="rtldraw-${kind}" data-name="${esc(name)}"${attrs}><title>${esc(tip)}</title>${inner}</g>`;
+  const el = (kind, name, inner, tip = name, attrs = '') => `<g id="${idOf(kind, name)}" class="hwdiagram-${kind}" data-name="${esc(name)}"${attrs}><title>${esc(tip)}</title>${inner}</g>`;
 
   // arrowhead markers, emitted only when used: theme stroke 'arr', muted 'arrm', other colours 'arrcN'; '_s' = start marker
   const bases = new Map([[t.stroke, 'arr'], [t.muted, 'arrm']]), used = new Map();
@@ -130,15 +130,15 @@ export function svgContext(model, info) {
     if (model.caption) {
       // text() centres multi-line text on y: place the first line's top 10px below the diagram
       const csz = f.io;
-      caption = `<g class="rtldraw-caption">${text(midX, bb.y1 + 10 + csz + extraH(model.caption, csz) / 2, model.caption, { sz: csz })}</g>`;
+      caption = `<g class="hwdiagram-caption">${text(midX, bb.y1 + 10 + csz + extraH(model.caption, csz) / 2, model.caption, { sz: csz })}</g>`;
     }
     const minX = bb.x0 - 16, minY = bb.y0 - 16, W = bb.x1 - bb.x0 + 32, H = bb.y1 - bb.y0 + 32;
     const sc = scaleOf(opts);
     info.canvas = { width: W, height: H };
     const defs = [...used].map(([id, m]) => S`<marker id="${ID}${id}" markerUnits="userSpaceOnUse" markerWidth="${m.size}" markerHeight="${m.size}" viewBox="0 0 9 9" refX="8" refY="4.5" orient="${m.rev ? 'auto-start-reverse' : 'auto'}"><path d="M0,1 L8,4.5 L0,8" fill="${m.fill}"/></marker>`).join('');
     // tiny scales must not round the root size to 0 (an invisible image)
-    const svg = S`<svg xmlns="http://www.w3.org/2000/svg" width="${Math.max(W * sc, 0.1)}" height="${Math.max(H * sc, 0.1)}" viewBox="${minX} ${minY} ${W} ${H}" font-family="${t.font}" role="img" aria-labelledby="${ID}rtldraw-title">`
-      + `<title id="${ID}rtldraw-title">${esc(model.title || fallbackTitle)}</title>`
+    const svg = S`<svg xmlns="http://www.w3.org/2000/svg" width="${Math.max(W * sc, 0.1)}" height="${Math.max(H * sc, 0.1)}" viewBox="${minX} ${minY} ${W} ${H}" font-family="${t.font}" role="img" aria-labelledby="${ID}hwdiagram-title">`
+      + `<title id="${ID}hwdiagram-title">${esc(model.title || fallbackTitle)}</title>`
       + `<defs>${defs}</defs>`
       + S`<rect x="${minX}" y="${minY}" width="${W}" height="${H}" fill="${t.bg}"/>${title}${body}${caption}${debugOverlay(g, info, opts, S, esc)}</svg>`;
     const pre = opts?.idPrefix != null ? enc(opts.idPrefix) : `r${digest(svg)}-`;   // encoded like names: injective

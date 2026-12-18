@@ -55,7 +55,7 @@ const diag = (code, message, line = null, col = null) => ({ code, severity: 'err
  *  Never throws: an unexpected failure on odd input becomes an `internal` error diagnostic. */
 export function parse(input, opts) {
   try { return parseSpec(input, opts); }
-  catch (e) { return { model: null, errors: [diag('internal', `rtldraw could not process this spec: ${e?.message ?? e}`)], warnings: [] }; }
+  catch (e) { return { model: null, errors: [diag('internal', `hwdiagram could not process this spec: ${e?.message ?? e}`)], warnings: [] }; }
 }
 
 function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _skip, _nested } = {}) {

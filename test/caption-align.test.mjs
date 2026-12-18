@@ -12,14 +12,14 @@ test('caption renders underneath datapath and FSM diagrams with proper bounds, e
   assert.deepEqual(r1.errors, []);
   assert.deepEqual(r1.warnings, []);
   assert.equal(r1.model.caption, 'Figure 1: 8-bit adder <a + b>\nSecond line');
-  assert.ok(r1.svg.includes('<g class="rtldraw-caption">'));
+  assert.ok(r1.svg.includes('<g class="hwdiagram-caption">'));
   assert.ok(r1.svg.includes('Figure 1: 8-bit adder &lt;a + b&gt;'));
   assert.ok(r1.svg.includes('<tspan'));
   assert.ok(r1.svg.includes('Second line'));
   assert.ok(r1.metrics.canvas.height > r0.metrics.canvas.height, 'caption increases canvas height');
 
   // Caption y must sit below the diagram title and blocks
-  const capY = Number(/<g class="rtldraw-caption"><text[^>]*y="([^"]+)"/.exec(r1.svg)[1]);
+  const capY = Number(/<g class="hwdiagram-caption"><text[^>]*y="([^"]+)"/.exec(r1.svg)[1]);
   const maxNodeBottom = Math.max(...r1.metrics.nodes.map((n) => n.y + n.height));
   assert.ok(capY > maxNodeBottom, `caption y (${capY}) should be below diagram bottom (${maxNodeBottom})`);
 
@@ -27,7 +27,7 @@ test('caption renders underneath datapath and FSM diagrams with proper bounds, e
   const fsm = await render({ caption: 42, states: { A: { initial: true }, B: null }, transitions: ['A -> B : go'] });
   assert.deepEqual(fsm.errors, []);
   assert.equal(fsm.model.caption, '42');
-  assert.ok(fsm.svg.includes('<g class="rtldraw-caption"><text'));
+  assert.ok(fsm.svg.includes('<g class="hwdiagram-caption"><text'));
   assert.ok(fsm.svg.includes('>42</text></g>'));
 
   // Wide caption expands viewBox width so it never clips
