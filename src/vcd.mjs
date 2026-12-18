@@ -34,7 +34,8 @@ function parseTimeOptFs(v, defaultUnit = 'ns') {
     return BigInt(fs);
   }
   if (typeof v !== 'string') throw new Error(`invalid time value ${JSON.stringify(v)}`);
-  const m = /^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*(fs|ps|ns|us|ms|s)?\s*$/i.exec(v);
+  const s = v.trim();
+  const m = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(?:\s*(fs|ps|ns|us|ms|s))?$/i.exec(s);
   if (!m) throw new Error(`invalid time value ${JSON.stringify(v)} (use e.g. '100ns' or '2us')`);
   const numStr = m[1], u = (m[2] ?? defaultUnit).toLowerCase();
   // Exact decimal -> BigInt femtoseconds when non-scientific
@@ -282,7 +283,6 @@ export function fromVcd(vcdText, opts = {}) {
   // 1. Parse header declarations up to $enddefinitions $end (no body tokens allowed inside $enddefinitions)
   const endDef = /\$enddefinitions\s+\$end\b/.exec(vcdText);
   if (!endDef) throw new Error('invalid VCD: missing $enddefinitions $end');
-  const header = vcdText.slice(0, endDef.index);
   const bodyStart = endDef.index + endDef[0].length;
 
   let tickNs = 1;
@@ -293,13 +293,29 @@ export function fromVcd(vcdText, opts = {}) {
   let curScopeId = 0;
   const vars = []; // { id, width, leaf, scopeId, rawRef, extraBit }
 
-  // Tokenize header directives ($cmd ... $end)
-  const dirRe = /\$(timescale|scope|upscope|var|date|version|comment)\b([\s\S]*?)\$end\b/g;
-  let m;
-  while ((m = dirRe.exec(header)) !== null) {
-    const [, cmd, content] = m;
-    const trimmed = content.trim();
+  // Linear single-pass header directive scanner (immune to unterminated-directive regex backtracking)
+  const hdrEnd = endDef.index;
+  let hPos = 0;
+  const nextHdrTok = () => {
+    while (hPos < hdrEnd && vcdText.charCodeAt(hPos) <= 32) hPos++;
+    if (hPos >= hdrEnd) return null;
+    const start = hPos;
+    while (hPos < hdrEnd && vcdText.charCodeAt(hPos) > 32) hPos++;
+    return vcdText.slice(start, hPos);
+  };
+  let hTok;
+  while ((hTok = nextHdrTok()) !== null) {
+    if (!hTok.startsWith('$') || hTok === '$end') continue;
+    const cmd = hTok.slice(1);
+    const parts = [];
+    let closed = false;
+    while ((hTok = nextHdrTok()) !== null) {
+      if (hTok === '$end') { closed = true; break; }
+      parts.push(hTok);
+    }
+    if (!closed) break;
     if (cmd === 'timescale') {
+      const trimmed = parts.join(' ').trim();
       const tm = /^(\d+)\s*(fs|ps|ns|us|ms|s)$/i.exec(trimmed);
       if (tm) {
         const mult = Number(tm[1]), u = tm[2].toLowerCase();
@@ -310,7 +326,6 @@ export function fromVcd(vcdText, opts = {}) {
         warnings.push(`unrecognized $timescale '${trimmed}'; defaulting to 1ns`);
       }
     } else if (cmd === 'scope') {
-      const parts = trimmed.split(/\s+/);
       if (parts.length >= 2) {
         scopeNodes.push({ parent: curScopeId, name: parts[1] });
         curScopeId = scopeNodes.length - 1;
@@ -318,7 +333,6 @@ export function fromVcd(vcdText, opts = {}) {
     } else if (cmd === 'upscope') {
       if (curScopeId > 0) curScopeId = scopeNodes[curScopeId].parent;
     } else if (cmd === 'var') {
-      const parts = trimmed.split(/\s+/);
       if (parts.length >= 4) {
         const width = Number(parts[1]);
         const id = parts[2];
@@ -328,13 +342,16 @@ export function fromVcd(vcdText, opts = {}) {
         if (width > MAX_VECTOR_WIDTH) {
           throw new Error(`VCD signal '${rawRef}' width ${width} exceeds maximum ${MAX_VECTOR_WIDTH}`);
         }
-        // Preserve single-bit index on 1-bit unpacked elements (e.g. `bus[0]` or `bus [0]`); strip vector ranges like `[7:0]`
-        let leaf;
-        const singleInline = width === 1 ? /^(.*)\[(\d+)\]$/.exec(rawRef) : null;
-        const singleSeparate = width === 1 && !singleInline ? /^\[(\d+)\]$/.exec(extraBit) : null;
-        if (singleInline) leaf = `${singleInline[1]}_${singleInline[2]}`;
-        else if (singleSeparate) leaf = `${rawRef}_${singleSeparate[1]}`;
-        else leaf = rawRef.replace(/\[[^\]]*\]$/, '');
+        // Preserve single-bit index on 1-bit unpacked elements (`bus[0]` / `bus [0]`); strip trailing `[...]` without backtracking regex
+        let leaf = rawRef;
+        const rb = rawRef.endsWith(']') ? rawRef.lastIndexOf('[') : -1;
+        if (width === 1 && rb >= 0 && /^\d+$/.test(rawRef.slice(rb + 1, -1))) {
+          leaf = `${rawRef.slice(0, rb)}_${rawRef.slice(rb + 1, -1)}`;
+        } else if (width === 1 && extraBit.startsWith('[') && extraBit.endsWith(']') && /^\d+$/.test(extraBit.slice(1, -1))) {
+          leaf = `${rawRef}_${extraBit.slice(1, -1)}`;
+        } else if (rb >= 0) {
+          leaf = rawRef.slice(0, rb);
+        }
         vars.push({ id, width, leaf, scopeId: curScopeId, rawRef, extraBit });
       }
     }
@@ -367,12 +384,15 @@ export function fromVcd(vcdText, opts = {}) {
       ).filter(Boolean),
     )];
     const varsByLeaf = new Map();
-    const dottedLeafVars = [];
+    const varsByTail = new Map();
     for (const v of vars) {
       let list = varsByLeaf.get(v.leaf);
       if (!list) varsByLeaf.set(v.leaf, list = []);
       list.push(v);
-      if (v.leaf.includes('.')) dottedLeafVars.push(v);
+      const tail = v.leaf.slice(v.leaf.lastIndexOf('.') + 1);
+      let tlist = varsByTail.get(tail);
+      if (!tlist) varsByTail.set(tail, tlist = []);
+      tlist.push(v);
     }
     const seenKey = new Set();
     const globBudget = { rem: MAX_GLOB_STEPS };
@@ -417,17 +437,13 @@ export function fromVcd(vcdText, opts = {}) {
           for (const v of exactLeaf) { charge(); addMatch(v); }
         }
         if (dotIdx >= 0) {
-          const leafPart = req.slice(dotIdx + 1);
-          const scopedCands = varsByLeaf.get(leafPart);
+          const leafTail = req.slice(dotIdx + 1);
+          const scopedCands = varsByTail.get(leafTail);
           if (scopedCands) {
             for (const v of scopedCands) {
               charge();
               if (matchesExactScoped(req, v)) { foundAny = true; addMatch(v); }
             }
-          }
-          for (const v of dottedLeafVars) {
-            charge();
-            if (matchesExactScoped(req, v)) { foundAny = true; addMatch(v); }
           }
         }
       } else {

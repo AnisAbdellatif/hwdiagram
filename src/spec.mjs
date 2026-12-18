@@ -4,7 +4,7 @@ import { DEFAULT_THEME } from './measure.mjs';
 import { REGISTRY, TYPES, SHAPES } from './registry.mjs';
 import { THEMES } from './themes.mjs';
 import { expandModules, expandedOwner, EXPANSION } from './modules.mjs';
-import { COMMON_KEYS, TOP_KEYS, MODES, STATE_SHAPES, GROUP_SHAPES, STATE_KEYS, DATAPATH_KEYS, FSM_KEYS, TIMING_KEYS, BITFIELD_KEYS, LAYOUT, LAYOUT_KEYS, GROUP_KEYS, IO_KEYS, PORT_LIST_KEYS, MAX_LAYER, okLayer, NET_STYLES, SIDES, SIDE_ALIAS, sideOf, XML_BAD, isObj, okWidth, badName, BAD_NAME_HINT, closest, fmtPath as fmt } from './grammar.mjs';
+import { COMMON_KEYS, TOP_KEYS, MODES, STATE_SHAPES, GROUP_SHAPES, STATE_KEYS, DATAPATH_KEYS, FSM_KEYS, TIMING_KEYS, BITFIELD_KEYS, LAYOUT, LAYOUT_KEYS, GROUP_KEYS, IO_KEYS, PORT_LIST_KEYS, MAX_LAYER, okLayer, NET_STYLES, SIDES, SIDE_ALIAS, sideOf, XML_BAD, isObj, okWidth, badName, BAD_NAME_HINT, closest, fmtPath as fmt, splitTopLevelCommas } from './grammar.mjs';
 import { parseTiming } from './timing.mjs';
 import { parseBitfield } from './bitfield.mjs';
 
@@ -170,7 +170,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
   const parseStyle = (str, who, path) => {
     let style = null;
     const line = String(str).replace(/\s*\{([^{}]*)\}\s*$/, (all, body, off, whole) => {
-      const items = body.split(/,(?![^()]*\))/).map((x) => x.trim()).filter(Boolean);   // commas inside rgb(...) stay
+      const items = splitTopLevelCommas(body).map((x) => x.trim()).filter(Boolean);   // commas inside rgb(...) stay
       // after a ': label', braces without any style word are label text (a Verilog concatenation like {hdr, data})
       if (whole.slice(0, off).replace(/\[[^\]]*\]/g, '').includes(':') && !items.some((it) => STYLE_WORDS.includes(it) || /^colou?r\s*=/.test(it))) return all;
       style = {};

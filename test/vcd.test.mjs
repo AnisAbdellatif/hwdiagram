@@ -437,4 +437,32 @@ test('vcd: review regressions — bounds, initial interval, precision, late wind
   const escDot = `$timescale 1ns $end\n$scope module top $end\n$var wire 1 ! \\a.b $end\n$upscope $end\n$enddefinitions $end\n#0 0!\n#10 1!\n`;
   const rEscDot = fromVcd(escDot, { signals: 'top.\\a.b', detectClocks: false });
   assert.equal(Object.keys(rEscDot.spec.signals).length, 1);
+
+  // Round-9 #1: whitespace-padded malformed time option rejects in <50ms
+  const badWsTime = `1${' '.repeat(32000)}!`;
+  const tWs = Date.now();
+  assert.throws(() => fromVcd(SAMPLE_VCD, { from: badWsTime }), /invalid time value/i);
+  assert.ok(Date.now() - tWs < 50, 'whitespace-padded malformed time must not backtrack');
+
+  // Round-9 #2: unterminated header directives & 32,000 '[' in escaped name parse in linear time (<100ms)
+  const badDirs = `${'$comment x '.repeat(1000)}\n$var wire 1 ! ${'['.repeat(32000)} $end\n$enddefinitions $end\n#0 0!\n#10 1!\n`;
+  const tHdr = Date.now();
+  try { fromVcd(badDirs, { detectClocks: false }); } catch { /* may reject missing vars */ }
+  const manyBrackets = `$timescale 1ns $end\n$var wire 1 ! \\${'['.repeat(32000)} $end\n$enddefinitions $end\n#0 0!\n#10 1!\n`;
+  const rBr = fromVcd(manyBrackets, { detectClocks: false });
+  assert.equal(Object.keys(rBr.spec.signals).length, 1);
+  assert.ok(Date.now() - tHdr < 100, 'VCD header parsing must be linear');
+
+  // Round-9 #4: 2,300 distinct escaped dotted leaves resolve via O(1) tail index without exhausting budget
+  const dotLines = ['$timescale 1ns $end', '$scope module top $end'];
+  const dotSels = [];
+  for (let i = 0; i < 2300; i++) {
+    dotLines.push(`$var wire 1 d${i} \\a${i}.b${i} $end`);
+    dotSels.push(`top.\\a${i}.b${i}`);
+  }
+  dotLines.push('$upscope $end', '$enddefinitions $end', '#0 0d0', '#10 1d0');
+  const tDot = Date.now();
+  const rDot = fromVcd(dotLines.join('\n'), { signals: dotSels, detectClocks: false });
+  assert.equal(Object.keys(rDot.spec.signals).length, 32);
+  assert.ok(Date.now() - tDot < 200, '2300 dotted selectors must resolve via tail index (<200ms)');
 });

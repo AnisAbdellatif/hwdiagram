@@ -19,7 +19,8 @@ export function parseTimeVal(v, defaultUnit = 'ns') {
     return Number.isFinite(out) ? out : null;
   }
   if (typeof v !== 'string') return null;
-  const m = /^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*(ps|ns|us|ms|s)?\s*$/i.exec(v);
+  const s = v.trim();
+  const m = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(?:\s*(ps|ns|us|ms|s))?$/i.exec(s);
   if (!m) return null;
   const num = Number(m[1]), u = (m[2] ?? defaultUnit).toLowerCase();
   if (!Number.isFinite(num) || !Object.hasOwn(UNIT_NS, u)) return null;
@@ -29,7 +30,8 @@ export function parseTimeVal(v, defaultUnit = 'ns') {
 
 export function parseFreqVal(v) {
   if (typeof v !== 'string') return null;
-  const m = /^\s*(\d+(?:\.\d*)?|\.\d+)(?:e([+-]?\d+))?\s*(hz|khz|mhz|ghz)\s*$/i.exec(v);
+  const s = v.trim();
+  const m = /^(\d+(?:\.\d*)?|\.\d+)(?:e([+-]?\d+))?\s*(hz|khz|mhz|ghz)$/i.exec(s);
   if (!m) return null;
   const num = Number(m[1] + (m[2] ? `e${m[2]}` : '')), u = m[3].toLowerCase();
   const hz = num * FREQ_HZ[u];
@@ -561,39 +563,78 @@ export function layoutTiming(model) {
     if (w > maxLabelW) maxLabelW = w;
   }
 
-  const sigIndex = new Map(signals.map((s, i) => [s.name, i]));
   const rawGroups = Object.values(model.groups ?? {});
   const parentMap = model.parent ?? {};
-  const timingGroups = [];
-  for (const grp of rawGroups) {
-    const indices = [];
-    for (const s of signals) {
-      for (let p = parentMap[s.name]; p; p = parentMap[p]) {
-        if (p === grp.name) { indices.push(sigIndex.get(s.name)); break; }
+  // Build group forest once and compute maximal contiguous runs + nesting depth bottom-up in O(S + G)
+  const grpObjByName = new Map(rawGroups.map((g) => [g.name, g]));
+  const directSigs = new Map(rawGroups.map((g) => [g.name, []]));
+  const childGrps = new Map(rawGroups.map((g) => [g.name, []]));
+  for (let i = 0; i < signals.length; i++) {
+    const p = parentMap[signals[i].name];
+    if (p && directSigs.has(p)) directSigs.get(p).push(i);
+  }
+  const rootGroups = [];
+  for (const g of rawGroups) {
+    const p = parentMap[g.name];
+    if (p && childGrps.has(p)) childGrps.get(p).push(g.name);
+    else rootGroups.push(g.name);
+  }
+  // Iterative post-order traversal over the group forest (stack-safe and cycle-safe)
+  const postOrder = [];
+  const visitState = new Map();
+  for (const root of [...rootGroups, ...rawGroups.map((g) => g.name)]) {
+    if (visitState.has(root)) continue;
+    const stack = [[root, false]];
+    while (stack.length) {
+      const [name, expanded] = stack.pop();
+      if (expanded) {
+        visitState.set(name, 2);
+        postOrder.push(name);
+        continue;
+      }
+      if (visitState.has(name)) continue;
+      visitState.set(name, 1);
+      stack.push([name, true]);
+      for (const ch of childGrps.get(name) ?? []) {
+        if (!visitState.has(ch)) stack.push([ch, false]);
       }
     }
-    if (!indices.length) continue;
-    indices.sort((a, b) => a - b);
-    // Split non-contiguous memberships into separate maximal contiguous runs so unrelated rows are never bracketed
-    const runs = [];
-    for (const idx of indices) {
-      if (!runs.length || idx > runs.at(-1).maxIdx + 1) runs.push({ minIdx: idx, maxIdx: idx });
-      else runs.at(-1).maxIdx = idx;
-    }
-    timingGroups.push({ group: grp, runs, depth: 0 });
   }
-  // Nesting depth from bottom up: leaf groups = 0 (closest to signal names), enclosing parent groups = max(child) + 1
-  const grpByName = new Map(timingGroups.map((tg) => [tg.group.name, tg]));
-  for (let changed = true; changed;) {
-    changed = false;
-    for (const tg of timingGroups) {
-      const pName = parentMap[tg.group.name];
-      const pg = pName && grpByName.get(pName);
-      if (pg && pg.depth <= tg.depth) { pg.depth = tg.depth + 1; changed = true; }
+  const groupInfo = new Map(); // name -> { group, runs, depth }
+  const timingGroups = [];
+  for (const name of postOrder) {
+    const intervals = [];
+    // Collapse direct signal indices (already ascending) into runs first
+    const sigs = directSigs.get(name) ?? [];
+    for (const idx of sigs) {
+      if (!intervals.length || idx > intervals.at(-1).maxIdx + 1) intervals.push({ minIdx: idx, maxIdx: idx });
+      else intervals.at(-1).maxIdx = idx;
     }
+    let maxChildDepth = -1;
+    for (const ch of childGrps.get(name) ?? []) {
+      const ci = groupInfo.get(ch);
+      if (!ci) continue;
+      if (ci.depth > maxChildDepth) maxChildDepth = ci.depth;
+      for (const r of ci.runs) intervals.push({ minIdx: r.minIdx, maxIdx: r.maxIdx });
+    }
+    if (!intervals.length) continue;
+    intervals.sort((a, b) => a.minIdx - b.minIdx || a.maxIdx - b.maxIdx);
+    const runs = [];
+    for (const iv of intervals) {
+      if (!runs.length || iv.minIdx > runs.at(-1).maxIdx + 1) runs.push({ minIdx: iv.minIdx, maxIdx: iv.maxIdx });
+      else if (iv.maxIdx > runs.at(-1).maxIdx) runs.at(-1).maxIdx = iv.maxIdx;
+    }
+    const tg = { group: grpObjByName.get(name), runs, depth: maxChildDepth + 1 };
+    groupInfo.set(name, tg);
+    timingGroups.push(tg);
   }
   const baseRowH = 18, rowGap = 10;
   const rowHeights = signals.map((s) => Math.max(baseRowH, Math.ceil(labelSz + extraH(s.label, labelSz) + 6)));
+  // Prefix sums for O(1) group span height calculation
+  const rowPrefixH = new Array(signals.length + 1);
+  rowPrefixH[0] = 0;
+  for (let i = 0; i < signals.length; i++) rowPrefixH[i + 1] = rowPrefixH[i] + rowHeights[i] + rowGap;
+
   const gsz = Math.max(8.5, subSz);
   // Assign non-overlapping bracket lanes so interleaved or same-depth overlapping runs never share a bracket
   const groupRuns = [];
@@ -608,8 +649,7 @@ export function layoutTiming(model) {
   }
   const laneWidths = new Map();
   for (const gr of groupRuns) {
-    let estSpanH = 0;
-    for (let idx = gr.minIdx; idx <= gr.maxIdx; idx++) estSpanH += rowHeights[idx] + (idx > gr.minIdx ? rowGap : 0);
+    const estSpanH = rowPrefixH[gr.maxIdx + 1] - rowPrefixH[gr.minIdx] - rowGap;
     const lw = measure(gr.group.label, gsz);
     const laneW = estSpanH >= lw + 4 ? Math.max(22, gsz + 14) : lw + 16;
     laneWidths.set(gr.lane, Math.max(laneWidths.get(gr.lane) ?? 0, laneW));

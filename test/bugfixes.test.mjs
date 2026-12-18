@@ -559,4 +559,26 @@ test('review regressions: timing phase/groups/markers, grid 8 layers, schema con
   const badTicks = validate({ mode: 'timing', time: { ticks: 'bogus' }, signals: { a: { init: 0 } } });
   assert.equal(badTicks.ok, false);
   assert.deepEqual(badTicks.errors[0].valid, [true, false, 'cycles']);
+
+  // Round-9 #1, #3, #5: whitespace-padded bad time, 500 nested timing groups, and 32k-comma net label format all stay linear
+  const tR9 = Date.now();
+  assert.equal(validate({ mode: 'timing', time: { duration: `1${' '.repeat(32000)}!` }, signals: { a: { init: 0 } } }).ok, false);
+  assert.ok(Date.now() - tR9 < 50, 'timing parseTimeVal must not backtrack on whitespace');
+
+  const nNested = 500;
+  const nestSigs = {};
+  const nestGrps = {};
+  for (let i = 0; i < nNested; i++) nestSigs[`s${i}`] = { init: i % 2 };
+  for (let i = 0; i < nNested; i++) {
+    nestGrps[`g${i}`] = { label: `G${i}`, members: i === 0 ? ['s0'] : [`s${i}`, `g${i - 1}`] };
+  }
+  const tNestGrp = Date.now();
+  const rNestGrp = await render({ mode: 'timing', time: { duration: '20ns' }, signals: nestSigs, groups: nestGrps });
+  assert.equal(rNestGrp.ok, true, JSON.stringify(rNestGrp.errors));
+  assert.ok(Date.now() - tNestGrp < 1000, `nested timing groups layout must be linear (<1000ms), took ${Date.now() - tNestGrp}ms`);
+
+  const tFmt = Date.now();
+  const fmtCommas = format(`inputs: { a: 8 }\noutputs: { y: 8 }\nnets:\n  - "a -> y : {${','.repeat(32000)}}"\n`);
+  assert.equal(fmtCommas.ok, true);
+  assert.ok(Date.now() - tFmt < 150, `formatter on 32k commas must be linear (<150ms), took ${Date.now() - tFmt}ms`);
 });

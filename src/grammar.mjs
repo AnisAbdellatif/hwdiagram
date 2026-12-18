@@ -69,3 +69,20 @@ export const closest = (s, list) => {
   return best;
 };
 export const fmtPath = (p) => p.map((k, i) => (typeof k === 'number' ? `[${k}]` : i ? `.${k}` : k)).join('');
+
+/** Single-pass O(N) split on commas outside parentheses (e.g. keeps rgb(1, 2, 3) intact without regex lookahead). */
+export function splitTopLevelCommas(body) {
+  const out = [];
+  let depth = 0, start = 0;
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    if (ch === '(') depth++;
+    else if (ch === ')' && depth > 0) depth--;
+    else if (ch === ',' && depth === 0) {
+      out.push(body.slice(start, i));
+      start = i + 1;
+    }
+  }
+  out.push(body.slice(start));
+  return out;
+}

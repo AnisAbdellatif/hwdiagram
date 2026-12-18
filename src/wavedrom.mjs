@@ -91,7 +91,8 @@ function parsePeriodNs(raw) {
   if (raw === undefined || raw === null) return 10;
   if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return raw;
   if (typeof raw === 'string') {
-    const m = /^\s*(\d+(?:\.\d*)?|\.\d+)\s*(ps|ns|us|ms|s)?\s*$/i.exec(raw);
+    const s = raw.trim();
+    const m = /^(\d+(?:\.\d*)?|\.\d+)(?:\s*(ps|ns|us|ms|s))?$/i.exec(s);
     if (m) {
       const mul = { ps: 1e-3, ns: 1, us: 1e3, ms: 1e6, s: 1e9 }[(m[2] ?? 'ns').toLowerCase()];
       const v = Number(m[1]) * mul;

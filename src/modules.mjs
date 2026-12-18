@@ -4,7 +4,7 @@
 // with every instance as a box) owns the authored root, and parse()'s pass over the expanded spec reports only what maps
 // to neither, at the definition path (see expandedOwner). Expansion runs only when the pre-pass found no error.
 import { parse } from './spec.mjs';
-import { MODULE_KEYS, COMMON_KEYS, okLayer, isObj, okWidth, badName, BAD_NAME_HINT } from './grammar.mjs';
+import { MODULE_KEYS, COMMON_KEYS, okLayer, isObj, okWidth, badName, BAD_NAME_HINT, splitTopLevelCommas } from './grammar.mjs';
 import { REGISTRY } from './registry.mjs';
 
 export { MODULE_KEYS };
@@ -122,7 +122,7 @@ function parseNet(line) {
   if (typeof line !== 'string') return null;
   let style = '';
   const stripped = line.replace(/\s*(\{([^{}]*)\})\s*$/, (all, full, body, off, whole) => {
-    const items = body.split(/,(?![^()]*\))/).map((x) => x.trim()).filter(Boolean);
+    const items = splitTopLevelCommas(body).map((x) => x.trim()).filter(Boolean);
     // match spec.mjs: after ': label', braces without style words are label text (e.g. Verilog {hdr, data})
     if (whole.slice(0, off).replace(/\[[^\]]*\]/g, '').includes(':')
       && !items.some((it) => STYLE_WORDS.includes(it) || /^colou?r\s*=/.test(it))) return all;

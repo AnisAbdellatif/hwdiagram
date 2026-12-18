@@ -261,8 +261,9 @@ test('wavedrom: review regressions — extreme phases, mixed clock continuations
   assert.equal(Object.keys(rDupNames.spec.signals).length, 4000);
   assert.ok(dtLinear < 500, `unnamed/duplicate signal allocation must be linear (<500ms), took ${dtLinear}ms`);
 
-  // Round-8 #2: malformed 16,000-digit period option rejects in linear time (<50ms)
+  // Round-8 #2 & Round-9 #1: malformed 16,000-digit and 32,000-space period options reject in linear time (<50ms)
   const tBadPeriod = Date.now();
   assert.throws(() => fromWavedrom({ signal: [{ name: 's', wave: '01' }] }, { period: `${'1'.repeat(16000)}!` }), /invalid period/i);
+  assert.throws(() => fromWavedrom({ signal: [{ name: 's', wave: '01' }] }, { period: `1${' '.repeat(32000)}!` }), /invalid period/i);
   assert.ok(Date.now() - tBadPeriod < 50, 'malformed period option must not backtrack quadratically');
 });
