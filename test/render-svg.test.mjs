@@ -239,3 +239,35 @@ test('same-colour wires and buses scale arrowheads at both ends', async () => {
   assert.ok(widths.get(3) > widths.get(1.4));
   assert.ok(widths.get(3.5) > widths.get(3));
 });
+
+test('negated names render with overlines and keep their original wiring', async () => {
+  const { svg, model, errors } = await render({
+    inputs: { a: 8 },
+    blocks: { g: { type: 'box', ports: { W: ['/EN'] }, label: '/RESET\nI/O & /X' } },
+    nets: ['a -> g./EN : 8 /CS'],
+  });
+  assert.deepEqual(errors, []);
+  assert.equal(model.nets[0].to, 'g./EN');
+  assert.equal(model.nets[0].label, '/CS');
+  assert.match(svg, /data-name="a -&gt; g\.\/EN"/);
+  assert.match(svg, /I\/O &amp; <tspan text-decoration="overline">X<\/tspan>/);
+  assert.match(svg, /8 <tspan text-decoration="overline">CS<\/tspan>/);
+  for (const name of ['RESET', 'EN']) assert.ok(svg.includes(`<tspan text-decoration="overline">${name}</tspan>`));
+});
+
+test('timing signals support overlines with and without a subtitle', async () => {
+  const { svg, errors } = await render({ mode: 'timing', time: { duration: '20ns' },
+    signals: { a: { label: '/CS', init: 1 }, b: { label: '/RST_2', sub: 'async', init: 0 } } });
+  assert.deepEqual(errors, []);
+  assert.match(svg, /<tspan text-decoration="overline">CS<\/tspan>/);
+  assert.match(svg, /<tspan text-decoration="overline">RST_2<\/tspan><tspan dx="4"/);
+});
+
+test('measurement ignores only negation slashes and ordinary slashes remain literal', async () => {
+  const { measure } = await import('../src/measure.mjs');
+  const { labelText } = await import('../src/svg.mjs');
+  assert.equal(measure('8 /DATA[7:0] (/CS)', 12), measure('8 DATA[7:0] (CS)', 12));
+  const literal = 'I/O A/B /tmp/file /file.svg https://host/x 1/2 /';
+  assert.equal(labelText(literal), literal);
+  assert.equal(labelText('/A < /B'), '<tspan text-decoration="overline">A</tspan> &lt; <tspan text-decoration="overline">B</tspan>');
+});

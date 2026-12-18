@@ -1,7 +1,7 @@
 // Timing diagram parser, timeline resolver, layout, and SVG renderer.
 import { TIME_KEYS, SIGNAL_KEYS, MARKER_KEYS, SPAN_KEYS, ARROW_KEYS, TIME_UNITS, isObj, badName, BAD_NAME_HINT, closest } from './grammar.mjs';
 import { measure, extraH } from './measure.mjs';
-import { svgContext, idOf } from './svg.mjs';
+import { svgContext, idOf, labelText } from './svg.mjs';
 
 const UNIT_NS = { ps: 1e-3, ns: 1, us: 1e3, ms: 1e6, s: 1e9 };
 const FREQ_HZ = { hz: 1, khz: 1e3, mhz: 1e6, ghz: 1e9 };
@@ -674,8 +674,8 @@ export function renderTimingSvg(g, model, info, opts) {
       const subText = `(${sig.sub})`;
       const lw = measure(sig.label, labelSz) + 4 + measure(subText, subSz);
       ext(labelX - lw, labelY - labelSz);
-      lblSvg = S`<text x="${labelX}" y="${labelY}" font-size="${labelSz}" text-anchor="end" fill="${t.text}">${esc(sig.label)}`
-        + S`<tspan dx="4" font-size="${subSz}" fill="${t.muted}">${esc(subText)}</tspan></text>`;
+      lblSvg = S`<text x="${labelX}" y="${labelY}" font-size="${labelSz}" text-anchor="end" fill="${t.text}">${labelText(sig.label)}`
+        + S`<tspan dx="4" font-size="${subSz}" fill="${t.muted}">${labelText(subText)}</tspan></text>`;
     } else {
       lblSvg = text(labelX, labelY, sig.label, { a: 'end', sz: labelSz });
     }

@@ -1,11 +1,20 @@
 // SVG primitives shared by the datapath (render.mjs) and FSM (fsm.mjs) renderers.
-import { DEFAULT_THEME, measure, fonts, LINE, extraH, scaleOf } from './measure.mjs';
+import { DEFAULT_THEME, measure, NEGATED_SIGNAL, fonts, LINE, extraH, scaleOf } from './measure.mjs';
 import { debugOverlay } from './debug.mjs';
 
 const ENT = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' };
 // XML 1.0 forbids C0 controls other than tab/LF/CR, U+FFFE/U+FFFF and lone surrogates: drop them so the SVG always parses
 const ILLEGAL = /[\x00-\x08\x0B\x0C\x0E-\x1F￾￿]/g;
 export const esc = (s) => String(s).toWellFormed().replace(ILLEGAL, '').replace(/[&<>"']/g, (c) => ENT[c]);
+// Keep markup out of metadata and identifiers. Split before escaping so only
+// captured signal names receive an overline, even in mixed or multiline labels.
+export function labelText(value) {
+  const str = String(value);
+  if (!str.includes('/')) return esc(str);
+  return str.split(NEGATED_SIGNAL).map((part, i) => i % 2
+    ? `<tspan text-decoration="overline">${esc(part)}</tspan>` : esc(part)).join('');
+}
+
 export const num = (v) => {
   const r = Math.round(v * 10) / 10;
   if (!Number.isFinite(r)) throw new Error(`rtldraw render: non-finite coordinate (${v}); the layout produced invalid geometry`);
@@ -64,11 +73,11 @@ export function svgContext(model, info) {
     };
     if (!str.includes('\n')) {
       mark(y - sz, y + sz * 0.3);
-      return S`<text x="${x}" y="${y}"` + attrs + `>${esc(str)}</text>`;
+      return S`<text x="${x}" y="${y}"` + attrs + `>${labelText(str)}</text>`;
     }
     const lines = str.split('\n'), lh = sz * LINE, ly0 = y - ((lines.length - 1) * lh) / 2;
     mark(ly0 - sz, ly0 + (lines.length - 1) * lh + sz * 0.3);
-    return S`<text x="${x}" y="${ly0}"` + attrs + '>' + lines.map((ln, i) => S`<tspan x="${x}" y="${ly0 + i * lh}">${esc(ln)}</tspan>`).join('') + '</text>';
+    return S`<text x="${x}" y="${ly0}"` + attrs + '>' + lines.map((ln, i) => S`<tspan x="${x}" y="${ly0 + i * lh}">${labelText(ln)}</tspan>`).join('') + '</text>';
   };
   /** a named element: id/class/data-name for CSS and scripts, <title> as hover tooltip */
   const el = (kind, name, inner, tip = name, attrs = '') => `<g id="${idOf(kind, name)}" class="rtldraw-${kind}" data-name="${esc(name)}"${attrs}><title>${esc(tip)}</title>${inner}</g>`;

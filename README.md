@@ -42,6 +42,7 @@ nets:
 
 Key datapath features:
 
+- **Negated signals** display a bar over the name when written as `/X`, `/CS`, or `/RESET` in a label or port name. Keep the slash when referencing the port in nets. Use `invert` separately to draw a port bubble.
 - **Widths & bit slices:** Declare widths on I/Os, ports (`W: [a:8]`), or nets (`a -> b : 16 label`). Slices such as `a[7:0] -> lo` or `p.o[7:4] -> y[3:0]` infer widths and label branch points.
 - **Clocks & resets:** Top-level `clock: clk` wires every clocked block; `clock: implicit` hides `clk` ports while keeping clock triangles. Blocks accept `rst: async|sync`, `init:`, `invert: [...]`, `clocks: [...]`, and `nc: [...]`.
 - **Hierarchy (`modules:`):** Define reusable sub-blocks and instantiate them collapsed or inlined (`expand: true`) with boundary slice composition.
