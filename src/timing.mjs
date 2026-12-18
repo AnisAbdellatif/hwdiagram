@@ -131,7 +131,12 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
     err('bad-timing', `time.${k} must be true or false`, ['time', k]);
     return dflt;
   };
-  const bands = boolOpt('bands', true), lines = boolOpt('lines', false), ticks = boolOpt('ticks', false);
+  const bands = boolOpt('bands', true), lines = boolOpt('lines', false);
+  let ticks = false;
+  if (timeIn.ticks !== undefined) {
+    if (typeof timeIn.ticks === 'boolean' || timeIn.ticks === 'cycles') ticks = timeIn.ticks;
+    else err('bad-timing', "time.ticks must be true, false, or 'cycles'", ['time', 'ticks'], { valid: [true, false, 'cycles'] });
+  }
   let traceWidth = null;
   if (timeIn.width !== undefined) {
     if (typeof timeIn.width === 'number' && Number.isFinite(timeIn.width) && timeIn.width >= 100 && timeIn.width <= 4000) traceWidth = timeIn.width;
@@ -547,8 +552,15 @@ export function layoutTiming(model) {
     if (!indices.length) continue;
     timingGroups.push({ group: grp, minIdx: Math.min(...indices), maxIdx: Math.max(...indices) });
   }
+  const rowH = 18, rowGap = 10;
   const hasGroups = timingGroups.length > 0;
-  const groupGutterW = hasGroups ? Math.max(22, labelSz + 14) : 0;
+  const gsz = Math.max(8.5, subSz);
+  let groupGutterW = hasGroups ? Math.max(22, labelSz + 14) : 0;
+  for (const tg of timingGroups) {
+    const estSpanH = (tg.maxIdx - tg.minIdx) * (rowH + rowGap) + rowH;
+    const lw = measure(tg.group.label, gsz);
+    if (estSpanH < lw + 4) groupGutterW = Math.max(groupGutterW, lw + 16);
+  }
 
   let minPeriodNs = Infinity;
   for (const s of signals) if (s.kind === 'clock' && !s.dense && s.periodNs < minPeriodNs) minPeriodNs = s.periodNs;
@@ -589,7 +601,6 @@ export function layoutTiming(model) {
   const topSpans = packSpans('top'), botSpans = packSpans('bottom');
   const rowSpans = new Map(signals.map((s) => [s.name, packSpans(s.name)]));
 
-  const rowH = 18, rowGap = 10;
   const topY = 6 + (topMarkers.count ? 22 + (topMarkers.count - 1) * 16 : 0) + (topSpans.count ? topSpans.count * 18 + 4 : 0);
   let y = topY;
   const rows = signals.map((s, i) => {
@@ -720,15 +731,19 @@ export function renderTimingSvg(g, model, info, opts) {
     const step = time.gridNs;
     const kMin = Math.ceil((0 - time.gridPhaseNs / step) - 1e-9);
     const kMax = Math.floor((time.durationNs - time.gridPhaseNs) / step + 1e-9);
-    let tickSvg = '';
+    let tickSvg = '', lastTickRight = -Infinity;
     for (let k = kMin; k <= kMax; k++) {
       const tNs = time.startNs + time.gridPhaseNs + k * step;
       if (tNs < time.startNs - EPS || tNs > time.endNs + EPS) continue;
       const tx = xOf(tNs);
-      const lbl = formatTick(tNs, time.unit), lw = measure(lbl, subSz), ty = botY + 20;
       tickSvg += S`<line x1="${tx}" y1="${botY + 6}" x2="${tx}" y2="${botY + 10}" stroke="${t.muted}" stroke-width="1"/>`;
-      tickSvg += text(tx, ty, lbl, { a: 'middle', sz: subSz });
-      info.labels.push({ x0: tx - lw / 2, x1: tx + lw / 2, y0: ty - subSz, y1: ty + subSz * 0.3 });
+      const lbl = time.ticks === 'cycles' ? String(k - kMin) : formatTick(tNs, time.unit);
+      const lw = measure(lbl, subSz), ty = botY + 20;
+      if (tx - lw / 2 >= lastTickRight + 6) {
+        tickSvg += text(tx, ty, lbl, { a: 'middle', sz: subSz });
+        info.labels.push({ x0: tx - lw / 2, x1: tx + lw / 2, y0: ty - subSz, y1: ty + subSz * 0.3 });
+        lastTickRight = tx + lw / 2;
+      }
     }
     body += `<g class="hwdiagram-timing-ticks">${tickSvg}</g>`;
   }
@@ -756,7 +771,7 @@ export function renderTimingSvg(g, model, info, opts) {
 
     let waveSvg = S`<line x1="${traceX}" y1="${row.yBot}" x2="${traceX + traceW}" y2="${row.yBot}" stroke="${t.muted}" stroke-width="0.7" stroke-dasharray="1 2.5" opacity="0.55"/>`;
     const segs = sig.segments;
-    const stroke = sig.stroke ?? t.stroke;
+    const stroke = sig.stroke != null ? esc(sig.stroke) : t.stroke;
     let dLine = '';
     const flushLine = () => { if (dLine) { waveSvg += `<path d="${dLine}" fill="none" stroke="${stroke}" stroke-width="${strokeW}"/>`; dLine = ''; } };
     const levelY = (st) => (st === '1' ? row.yTop : st === 'z' ? row.yMid : row.yBot);

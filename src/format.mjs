@@ -185,7 +185,8 @@ function endpointIndex(root, resolve, modules, transition) {
       } else if (YAML.isMap(modules.get(type))) ios(modules.get(type), prefix);
       else if (resolved) {
         const entry = REGISTRY[resolved.base];
-        if (clock && clock !== 'implicit' && args.clk !== false && entry.options.clk) args.clk = true;
+        if (clock === 'implicit' && entry.options.clk) args.clk = false;
+        else if (clock && clock !== 'implicit' && args.clk !== false && entry.options.clk) args.clk = true;
         for (const name of Object.values(entry.ports(args)).flat()) add(prefix + name);
       }
     }

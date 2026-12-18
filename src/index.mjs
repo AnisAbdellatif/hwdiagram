@@ -8,3 +8,4 @@ export { REGISTRY } from './registry.mjs';
 export { THEMES } from './themes.mjs';
 export { fromYosys } from './yosys.mjs';
 export { fromVcd } from './vcd.mjs';
+export { fromWavedrom } from './wavedrom.mjs';

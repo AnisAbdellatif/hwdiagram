@@ -138,7 +138,7 @@ function boxDraw(c, n, b) {
 }
 
 function circleDraw(c, { x, y, w, h, ports }, b) {
-  const { S, text, f } = c, cx = x + w / 2, cy = y + h / 2, r = w / 2, off = (d) => Math.sqrt(Math.max(0, r * r - d * d));
+  const { S, text, f } = c, cx = x + w / 2, cy = y + h / 2, r = Math.min(w, h) / 2, off = (d) => Math.sqrt(Math.max(0, r * r - d * d));
   let s = S`<circle cx="${cx}" cy="${cy}" r="${r}" ${c.paint(b, c.t.op)}/>`;
   s += text(cx, cy + f.sym * 0.32, b.label, { sz: f.sym });
   for (const p of ports) {

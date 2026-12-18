@@ -476,10 +476,17 @@ export interface VcdOptions {
   title?: string;
 }
 
+export interface WavedromOptions {
+  period?: string | number;
+  title?: string;
+}
+
 /** Yosys write_json netlist -> hwdiagram spec object (throws if no top module can be picked) */
 export function fromYosys(json: unknown, opts?: { top?: string }): { spec: Record<string, unknown>; warnings: string[] };
 /** IEEE 1364 VCD waveform dump -> hwdiagram timing spec object */
 export function fromVcd(vcdText: string, opts?: VcdOptions): { spec: Record<string, unknown>; warnings: string[] };
+/** WaveDrom JSON (timing `signal:` or bitfield `reg:`) -> hwdiagram spec object */
+export function fromWavedrom(input: unknown, opts?: WavedromOptions): { spec: Record<string, unknown>; warnings: string[] };
 export const REGISTRY: Record<string, RegistryEntry>;
 export const TYPES: string[];
 export const THEMES: Record<ThemePreset, Theme>;

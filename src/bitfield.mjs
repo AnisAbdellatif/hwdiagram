@@ -352,7 +352,7 @@ function splitIntoLanes(reg) {
       const split = lo !== f.lo || hi !== f.hi;
       pieces.push({
         field: f, lo, hi, width: hi - lo + 1, split,
-        partTag: split ? `[${hi - f.lo}:${lo - f.lo}]` : null,
+        partTag: split ? (hi === lo ? `[${lo - f.lo}]` : `[${hi - f.lo}:${lo - f.lo}]`) : null,
       });
     }
     pieces.sort((a, b) => (reg.msbFirst ? b.lo - a.lo : a.lo - b.lo));
@@ -620,10 +620,11 @@ export function renderBitfieldSvg(g, model, info, opts) {
     tblSvg += S`<line x1="${gridX}" y1="${ly}" x2="${gridX + tableW}" y2="${ly}" stroke="${t.muted}" stroke-width="0.9"/>`;
     ly += 4;
     for (const row of legendRows) {
-      const rowH = colSz + extraH(row.desc, colSz) + 5;
+      const rowExtra = Math.max(0, ...cols.map((c) => (row[c.k] ? extraH(row[c.k], colSz) : 0)));
+      const rowH = colSz + rowExtra + 5;
       let rx = gridX;
       cols.forEach((c, ci) => {
-        if (row[c.k]) tblSvg += text(rx, ly + colSz, row[c.k], { a: 'start', sz: colSz });
+        if (row[c.k]) tblSvg += text(rx, ly + colSz + extraH(row[c.k], colSz) / 2, row[c.k], { a: 'start', sz: colSz });
         rx += widths[ci];
       });
       ly += rowH;

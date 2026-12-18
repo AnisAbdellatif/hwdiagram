@@ -5,6 +5,7 @@ import { convertSvg, ConvertError } from './convert.mjs';
 import { isObj } from './grammar.mjs';
 import { fromYosys } from './yosys.mjs';
 import { fromVcd } from './vcd.mjs';
+import { fromWavedrom } from './wavedrom.mjs';
 import { validateWithFix, validate, inspect, render, writeTo } from './api.mjs';
 import { validScale } from './measure.mjs';
 import { formatSpec } from './format.mjs';
@@ -81,7 +82,7 @@ export const TOOLS = [
   },
   {
     name: 'hwdiagram_import',
-    description: 'Convert a Yosys write_json netlist (netlist) or IEEE 1364 VCD waveform dump (vcd) to a validated hwdiagram spec object.',
+    description: 'Convert a Yosys write_json netlist (netlist), IEEE 1364 VCD waveform dump (vcd), or WaveDrom JSON timing/bitfield spec (wavedrom) to a validated hwdiagram spec object.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -92,7 +93,9 @@ export const TOOLS = [
         from: { type: ['string', 'number'], description: 'VCD only: window start time (e.g. 100ns)' },
         to: { type: ['string', 'number'], description: 'VCD only: window end time (e.g. 500ns)' },
         radix: { type: 'string', description: 'VCD only: bus radix (auto, hex, bin, dec)' },
-        title: { type: 'string', description: 'VCD only: optional diagram title' },
+        wavedrom: { type: ['object', 'string'], description: 'WaveDrom JSON (timing signal: or bitfield reg:) as object or JSON string' },
+        period: { type: ['string', 'number'], description: 'WaveDrom timing only: base cycle duration (default 10ns)' },
+        title: { type: 'string', description: 'Optional diagram title override (VCD/WaveDrom)' },
         defaults,
       },
     },
@@ -139,16 +142,19 @@ async function callTool(name, args, conversion) {
     case 'hwdiagram_import': {
       let imported;
       try {
-        if (args.vcd !== undefined && args.netlist !== undefined) {
-          throw new Error("pass either 'netlist' (Yosys) or 'vcd' (VCD), not both");
+        const provided = ['netlist', 'vcd', 'wavedrom'].filter((k) => args[k] !== undefined);
+        if (provided.length > 1) {
+          throw new Error(`pass only one of 'netlist', 'vcd', or 'wavedrom' (got ${provided.join(', ')})`);
         }
         if (args.vcd !== undefined) {
           imported = fromVcd(args.vcd, { signals: args.signals, from: args.from, to: args.to, radix: args.radix, title: args.title });
+        } else if (args.wavedrom !== undefined) {
+          imported = fromWavedrom(args.wavedrom, { period: args.period, title: args.title });
         } else if (args.netlist !== undefined) {
           const json = typeof args.netlist === 'string' ? JSON.parse(args.netlist) : args.netlist;
           imported = fromYosys(json, { top: args.top });
         } else {
-          throw new Error("missing 'netlist' or 'vcd'");
+          throw new Error("missing 'netlist', 'vcd', or 'wavedrom'");
         }
       } catch (e) {
         return { text: JSON.stringify({ ok: false, errors: [{ code: 'import-failed', message: e.message }] }), isError: true };

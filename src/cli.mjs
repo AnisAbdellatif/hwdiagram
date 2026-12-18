@@ -19,20 +19,21 @@ import { TEMPLATES, TEMPLATE_NAMES } from './templates.mjs';
 import { validScale } from './measure.mjs';
 import { fromYosys } from './yosys.mjs';
 import { fromVcd } from './vcd.mjs';
+import { fromWavedrom } from './wavedrom.mjs';
 
 const HELP = `usage: hwdiagram init     [file|-] [-o file] [--template|-t name] [--list] [--force|-f] [--json]
        hwdiagram validate <spec.yaml|-> [more.yaml ...] [--strict] [--fix] [--config file] [--theme name]
-       hwdiagram fmt      <spec.yaml|-> [--write|-w] [--check] [--fix] [--json]
+       hwdiagram fmt      <spec.yaml|-> [more.yaml ...] [--write|-w] [--check] [--fix] [--json]
        hwdiagram render   <spec.yaml|-> [more.yaml ...] [-o out.svg|out.png|out.pdf|-] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug] [--scale n]
        hwdiagram watch    <spec.yaml> [-o out.svg|out.png|out.pdf] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug] [--scale n] [--debounce ms]
        hwdiagram inspect  <spec.yaml|-> [--strict] [--theme name] [--config file]   resolved model + layout metrics (JSON)
-       hwdiagram import   <yosys.json|sim.vcd|-> [-o out.yaml] [--format yosys|vcd] [--top name] [--signals a,b] [--from t] [--to t] [--radix auto|hex|bin|dec] [--json]   Yosys netlist or VCD waveform -> spec
+       hwdiagram import   <yosys.json|sim.vcd|wave.json|-> [-o out.yaml] [--format yosys|vcd|wavedrom] [--top name] [--signals a,b] [--from t] [--to t] [--radix auto|hex|bin|dec] [--period t] [--json]
        hwdiagram types | schema | describe [--json]   language reference (types/schema: JSON; describe: prompt-sized text)
        hwdiagram mcp                                  run MCP server over stdio (JSON-RPC 2.0)
 
 --scale n multiplies the SVG width/height attrs (default 1.6, max 20); png/pdf are rasterised from them, so it also sets raster resolution
 
-batch: render and validate accept several files; -o requires one input
+batch: render, validate, and fmt (--write/--check) accept several files; -o requires one input
 
 config: hwdiagram.config.yaml in the cwd (or --config) may hold 'types:' and 'theme:' defaults; the spec wins
 
@@ -62,6 +63,7 @@ const OPTIONS = {
   from: { type: 'string' },
   to: { type: 'string' },
   radix: { type: 'string' },
+  period: { type: 'string' },
   help: { type: 'boolean', short: 'h' },
   version: { type: 'boolean' },
 };
@@ -70,7 +72,7 @@ const DEFAULT_CONFIG = 'hwdiagram.config.yaml';
 const renderFlags = ['output', 'png', 'pdf', 'json', 'strict', 'theme', 'config', 'debug', 'scale'];
 const allowed = {
   init: ['template', 'list', 'force', 'json', 'output'],
-  import: ['output', 'top', 'format', 'signals', 'from', 'to', 'radix', 'json'],
+  import: ['output', 'top', 'format', 'signals', 'from', 'to', 'radix', 'period', 'json'],
   fmt: ['write', 'check', 'fix', 'json'],
   validate: ['strict', 'fix', 'config', 'theme', 'json'],
   inspect: ['strict', 'theme', 'config', 'json'],
@@ -169,10 +171,14 @@ function checkArgs(cmd, files, v) {
     if (v.force && (v.output ?? files[0]) === '-') usage('--force requires an output file');
   } else {
     if (!files[0] || files.some((p) => !p)) usage('expected an input file (or -)');
-    if (files.length > 1 && (!['render', 'validate'].includes(cmd) || v.output || files.includes('-'))) {
-      usage('multiple inputs require render or validate without -o or stdin');
+    if (files.length > 1) {
+      if (cmd === 'fmt') {
+        if ((!v.write && !v.check) || files.includes('-')) usage('multiple files for fmt require --write or --check without stdin');
+      } else if (!['render', 'validate'].includes(cmd) || v.output || files.includes('-')) {
+        usage('multiple inputs require render or validate without -o or stdin');
+      }
     }
-    if (v.write && (files[0] === '-' || v.check)) usage('--write requires a file path and cannot be combined with --check');
+    if (v.write && (files.includes('-') || v.check)) usage('--write requires a file path and cannot be combined with --check');
   }
   if (v.scale !== undefined) {
     if (!validScale(Number(v.scale))) usage(`--scale must be a number > 0 and <= 20 (got '${v.scale}')`);
@@ -213,7 +219,7 @@ export async function run(argv, deps = {}) {
       }
       case 'init': return await init(file, v);
       case 'import': return await importNetlist(file, v);
-      case 'fmt': return await format(file, v);
+      case 'fmt': return await format(files, v);
       case 'watch': return await runWatch(file, v);
       default: return await processSpecs(cmd, files, v);
     }
@@ -272,20 +278,30 @@ export async function run(argv, deps = {}) {
     if (dest) checkOutputs([file], [dest]);
     const raw = await read(file);
     let fmtKind = v.format;
-    if (fmtKind !== undefined && fmtKind !== 'yosys' && fmtKind !== 'vcd') {
-      usage(`--format must be 'yosys' or 'vcd' (got '${fmtKind}')`);
+    if (fmtKind !== undefined && !['yosys', 'vcd', 'wavedrom'].includes(fmtKind)) {
+      usage(`--format must be 'yosys', 'vcd', or 'wavedrom' (got '${fmtKind}')`);
     }
+    let parsedJson;
     if (!fmtKind) {
       const ext = file !== '-' ? path.extname(file).toLowerCase() : '';
       if (ext === '.vcd' || /^\s*\$(?:date|version|timescale|scope|var|comment)\b/.test(raw)) fmtKind = 'vcd';
-      else fmtKind = 'yosys';
+      else {
+        try {
+          parsedJson = JSON.parse(raw);
+          fmtKind = isObj(parsedJson) && (Array.isArray(parsedJson.signal) || Array.isArray(parsedJson.reg)) ? 'wavedrom' : 'yosys';
+        } catch {
+          fmtKind = 'yosys';
+        }
+      }
     }
     let res;
     try {
       if (fmtKind === 'vcd') {
         res = fromVcd(raw, { signals: v.signals, from: v.from, to: v.to, radix: v.radix });
+      } else if (fmtKind === 'wavedrom') {
+        res = fromWavedrom(parsedJson ?? JSON.parse(raw), { period: v.period });
       } else {
-        res = fromYosys(JSON.parse(raw), { top: v.top });
+        res = fromYosys(parsedJson ?? JSON.parse(raw), { top: v.top });
       }
     } catch (e) { throw new CliError(2, 'io-error', `cannot import ${file}: ${e.message}`); }
     const { spec, warnings } = res;
@@ -314,19 +330,49 @@ export async function run(argv, deps = {}) {
     writeFile(deps.writeFile ? file : realpathSync(file), text);
   }
 
-  async function format(file, v) {
-    const r = formatSpec(await read(file), { fix: !!v.fix });
-    if (!r.ok) {
-      await (v.json ? json({ ok: false, errors: r.errors }) : diagnostics(stderr, r.errors));
-      return 1;
+  async function format(files, v) {
+    if (files.length === 1) {
+      const [file] = files;
+      const r = formatSpec(await read(file), { fix: !!v.fix });
+      if (!r.ok) {
+        await (v.json ? json({ ok: false, errors: r.errors }) : diagnostics(stderr, r.errors));
+        return 1;
+      }
+      const { changed, fixes, text } = r;
+      if (v.write && changed) replaceSpec(file, text);
+      const ok = !(v.check && changed);
+      if (v.json) await json({ ok, changed, fixes, ...(!v.write && !v.check && { text }) });
+      else if (!ok) await writeTo(stderr, `${file}: needs formatting\n`);
+      else if (!v.check) await out(v.write ? file + '\n' : text);
+      return ok ? 0 : 1;
     }
-    const { changed, fixes, text } = r;
-    if (v.write && changed) replaceSpec(file, text);
-    const ok = !(v.check && changed);
-    if (v.json) await json({ ok, changed, fixes, ...(!v.write && !v.check && { text }) });
-    else if (!ok) await writeTo(stderr, `${file}: needs formatting\n`);
-    else if (!v.check) await out(v.write ? file + '\n' : text);
-    return ok ? 0 : 1;
+    const results = [];
+    let exit = 0;
+    for (const file of files) {
+      try {
+        const r = formatSpec(await read(file), { fix: !!v.fix });
+        if (!r.ok) {
+          exit = Math.max(exit, 1);
+          if (v.json) results.push({ file, ok: false, errors: r.errors });
+          else await diagnostics(stderr, r.errors.map((d) => ({ ...d, file })));
+          continue;
+        }
+        const { changed, fixes, text } = r;
+        if (v.write && changed) replaceSpec(file, text);
+        const ok = !(v.check && changed);
+        if (!ok) exit = Math.max(exit, 1);
+        if (v.json) results.push({ file, ok, changed, fixes });
+        else if (!ok) await writeTo(stderr, `${file}: needs formatting\n`);
+        else if (v.write) await out(file + '\n');
+      } catch (e) {
+        exit = Math.max(exit, e.exit ?? 2);
+        const d = diagnostic(e);
+        if (v.json) results.push({ file, ok: false, errors: [d] });
+        else await writeTo(stderr, `${file}: ${d.message}\n`);
+      }
+    }
+    if (v.json) await json({ ok: !exit, results });
+    return exit;
   }
 
   async function processSpecs(cmd, files, v) {

@@ -199,7 +199,7 @@ export function schema() {
           grid: { type: ['string', 'number', 'boolean'] },
           bands: { type: 'boolean' },
           lines: { type: 'boolean' },
-          ticks: { type: 'boolean' },
+          ticks: { oneOf: [{ type: 'boolean' }, { const: 'cycles' }] },
           width: { type: 'number', minimum: 100, maximum: 4000 },
         },
       },

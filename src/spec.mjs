@@ -205,9 +205,12 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
       }
     }
     const fsmEng = lay.engine ?? 'auto';
-    if (mode === 'fsm' && fsmEng !== 'elk') {
-      for (const k of ['placement', 'elk']) if (lay[k] !== undefined) warn('ignored-option', `layout.${k} only applies to the elk engine; this state machine uses ${fsmEng} (set layout.engine: elk to use it)`, ['layout', k]);
-      if (fsmEng === 'circular' && lay.direction !== undefined) warn('ignored-option', 'layout.direction does not apply to the circular engine', ['layout', 'direction']);
+    if (mode === 'fsm') {
+      if (lay.hops !== undefined) warn('ignored-option', 'layout.hops only applies to datapath mode', ['layout', 'hops']);
+      if (fsmEng !== 'elk') {
+        for (const k of ['placement', 'elk']) if (lay[k] !== undefined) warn('ignored-option', `layout.${k} only applies to the elk engine; this state machine uses ${fsmEng} (set layout.engine: elk to use it)`, ['layout', k]);
+        if (fsmEng === 'circular' && lay.direction !== undefined) warn('ignored-option', 'layout.direction does not apply to the circular engine', ['layout', 'direction']);
+      }
     }
     if (out.placement === 'compact' && nodeCount > COMPACT_MAX_NODES) {
       warn('slow-layout', `layout.placement 'compact' is slow above ${COMPACT_MAX_NODES} nodes (this diagram has ${nodeCount}); using 'straight'`, ['layout', 'placement'], { suggestion: 'straight' });
