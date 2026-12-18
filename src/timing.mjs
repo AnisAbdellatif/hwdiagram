@@ -636,25 +636,52 @@ export function layoutTiming(model) {
   for (let i = 0; i < signals.length; i++) rowPrefixH[i + 1] = rowPrefixH[i] + rowHeights[i] + rowGap;
 
   const gsz = Math.max(8.5, subSz);
-  // Assign non-overlapping bracket lanes so interleaved or same-depth overlapping runs never share a bracket
+  // Assign non-overlapping bracket lanes using sorted per-lane interval lists (O(1) append fast path, O(log K) overlap check)
   const groupRuns = [];
-  const laneOccupied = new Map(); // lane -> [{minIdx, maxIdx}]
+  const laneOccupied = new Map(); // lane -> sorted disjoint [{minIdx, maxIdx}]
+  const laneConflicts = (arr, run) => {
+    const len = arr.length;
+    if (!len) return false;
+    if (arr[len - 1].maxIdx < run.minIdx) return false;
+    // Binary search for first interval with maxIdx >= run.minIdx
+    let lo = 0, hi = len;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (arr[mid].maxIdx < run.minIdx) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo < len && arr[lo].minIdx <= run.maxIdx;
+  };
+  const laneInsert = (arr, run) => {
+    const len = arr.length;
+    if (!len || arr[len - 1].maxIdx < run.minIdx) { arr.push(run); return; }
+    let lo = 0, hi = len;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (arr[mid].minIdx < run.minIdx) lo = mid + 1;
+      else hi = mid;
+    }
+    arr.splice(lo, 0, run);
+  };
   for (const tg of [...timingGroups].sort((a, b) => a.depth - b.depth)) {
     tg.runs.forEach((run, runIdx) => {
       let lane = tg.depth;
-      while ((laneOccupied.get(lane) ?? []).some((o) => o.minIdx <= run.maxIdx && run.minIdx <= o.maxIdx)) lane++;
-      (laneOccupied.get(lane) ?? laneOccupied.set(lane, []).get(lane)).push(run);
+      while (laneOccupied.has(lane) && laneConflicts(laneOccupied.get(lane), run)) lane++;
+      let arr = laneOccupied.get(lane);
+      if (!arr) laneOccupied.set(lane, arr = []);
+      laneInsert(arr, run);
       groupRuns.push({ group: tg.group, runIdx, minIdx: run.minIdx, maxIdx: run.maxIdx, depth: tg.depth, lane });
     });
   }
   const laneWidths = new Map();
+  let maxLane = -1;
   for (const gr of groupRuns) {
+    if (gr.lane > maxLane) maxLane = gr.lane;
     const estSpanH = rowPrefixH[gr.maxIdx + 1] - rowPrefixH[gr.minIdx] - rowGap;
     const lw = measure(gr.group.label, gsz);
     const laneW = estSpanH >= lw + 4 ? Math.max(22, gsz + 14) : lw + 16;
     laneWidths.set(gr.lane, Math.max(laneWidths.get(gr.lane) ?? 0, laneW));
   }
-  const maxLane = groupRuns.length ? Math.max(...groupRuns.map((gr) => gr.lane)) : -1;
   // Allocate gutter x right-to-left (lane 0 closest to labels, outer lanes further left)
   let groupGutterW = 0;
   const laneBracketX = new Map();

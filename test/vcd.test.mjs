@@ -465,4 +465,22 @@ test('vcd: review regressions — bounds, initial interval, precision, late wind
   const rDot = fromVcd(dotLines.join('\n'), { signals: dotSels, detectClocks: false });
   assert.equal(Object.keys(rDot.spec.signals).length, 32);
   assert.ok(Date.now() - tDot < 200, '2300 dotted selectors must resolve via tail index (<200ms)');
+
+  // Round-10 #4: UTF-8 BOM before $timescale preserves 1ps timescale (10ps trace, not 10ns)
+  const bomVcd = `\uFEFF$timescale 1ps $end\n$var wire 1 ! a $end\n$enddefinitions $end\n#0 0!\n#10 1!\n`;
+  const rBom = fromVcd(bomVcd, { detectClocks: false });
+  assert.equal(rBom.spec.time.duration, '10ps');
+
+  // Round-10 #5: 2,300 distinct escaped dotted leaves sharing the same tail (`\a0.data`..`\a2299.data`) resolve in O(N)
+  const sameTailLines = ['$timescale 1ns $end', '$scope module top $end'];
+  const sameTailSels = [];
+  for (let i = 0; i < 2300; i++) {
+    sameTailLines.push(`$var wire 1 s${i} \\a${i}.data $end`);
+    sameTailSels.push(`top.\\a${i}.data`);
+  }
+  sameTailLines.push('$upscope $end', '$enddefinitions $end', '#0 0s0', '#10 1s0');
+  const tSameTail = Date.now();
+  const rSameTail = fromVcd(sameTailLines.join('\n'), { signals: sameTailSels, detectClocks: false });
+  assert.equal(Object.keys(rSameTail.spec.signals).length, 32);
+  assert.ok(Date.now() - tSameTail < 200, '2300 same-tail dotted selectors must resolve in O(N) (<200ms)');
 });

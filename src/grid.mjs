@@ -52,6 +52,20 @@ function place(n, links, initial, groups, layer, { ux, uy, vert }, full) {
     return o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0 ? CROSS : 0;
   };
   const fwdT = ([a, b]) => { const d = X[b] - X[a]; return Q(d < 0 ? 0.25 : -0.3 * d / (1 + Math.min(depth[a], 9))); };   // early edges read forward
+  // Pre-bucket numeric layers once so glob() computes exact inter-layer violation cost in O(n + K*C) instead of O(n^2)
+  const numLayerBuckets = (() => {
+    const byVal = new Map();
+    for (let i = 0; i < n; i++) {
+      if (typeof layer[i] !== 'number') continue;
+      let list = byVal.get(layer[i]);
+      if (!list) byVal.set(layer[i], list = []);
+      list.push(i);
+    }
+    return [...byVal.entries()].sort((a, b) => a[0] - b[0]).map(([, list]) => list);
+  })();
+  const layerCnt = new Int32Array(C);
+  const layerGeCnt = new Int32Array(C);
+  const layerGeSum = new Int32Array(C);
   const glob = () => {   // O(n) terms: extent, aspect, area, initial at the reading start, layer hints, group contiguity
     let c0 = 1e9, c1 = -1e9, r0 = 1e9, r1 = -1e9;
     for (let i = 0; i < n; i++) { c0 = Math.min(c0, col[i]); c1 = Math.max(c1, col[i]); r0 = Math.min(r0, row[i]); r1 = Math.max(r1, row[i]); }
@@ -62,10 +76,27 @@ function place(n, links, initial, groups, layer, { ux, uy, vert }, full) {
       if (layer[i] === 'first') s += Q(6 * (col[i] - c0));
       else if (layer[i] === 'last') s += Q(6 * (c1 - col[i]));
     }
-    for (let i = 0; i < n; i++) if (typeof layer[i] === 'number') {
-      for (let j = 0; j < n; j++) if (typeof layer[j] === 'number' && layer[i] < layer[j] && col[i] >= col[j]) {
-        s += Q(6 * (col[i] - col[j] + 1));
+    if (numLayerBuckets.length >= 2) {
+      layerCnt.fill(0);
+      let violSum = 0;
+      for (let b = 0; b < numLayerBuckets.length; b++) {
+        const bucket = numLayerBuckets[b];
+        if (b > 0) {
+          let runCnt = 0, runSum = 0;
+          for (let c = C - 1; c >= 0; c--) {
+            runCnt += layerCnt[c];
+            runSum += layerCnt[c] * c;
+            layerGeCnt[c] = runCnt;
+            layerGeSum[c] = runSum;
+          }
+          for (let k = 0; k < bucket.length; k++) {
+            const cj = col[bucket[k]];
+            violSum += layerGeSum[cj] + (1 - cj) * layerGeCnt[cj];
+          }
+        }
+        for (let k = 0; k < bucket.length; k++) layerCnt[col[bucket[k]]]++;
       }
+      if (violSum > 0) s += Q(6 * violSum);
     }
     groups.forEach((g, k) => {   // contiguous groups: no outsider inside the members' bbox
       let gx0 = 1e9, gx1 = -1e9, gy0 = 1e9, gy1 = -1e9;

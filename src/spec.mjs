@@ -247,12 +247,25 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
       }
       groups[gn] = { name: gn, label: typeof g.label === 'string' ? nl(g.label) : gn, members, ...(GROUP_SHAPES.includes(g.shape) && { shape: g.shape }), ...Object.fromEntries(['fill', 'stroke', 'dash'].filter((k) => g[k] !== undefined).map((k) => [k, g[k]])), ...(okLayer(g.layer) && { layer: g.layer }) };
     }
-    for (const gn of Object.keys(groups)) {   // nesting cycles: a -> b -> a
-      const seen = [gn];
-      for (let p = parent.get(gn); p; p = parent.get(p)) {
-        if (seen.includes(p)) { if (p === gn) err('bad-group', `group nesting cycle ${[...seen, p].join(' -> ')}`, ['groups', gn]); break; }
-        seen.push(p);
+    // O(G) 3-color cycle detection over the group parent pointers (0/undefined = unvisited, 1 = active, 2 = done)
+    const visitState = new Map();
+    for (const gn of Object.keys(groups)) {
+      if (visitState.get(gn) === 2) continue;
+      const chain = [];
+      const chainIdx = new Map();
+      let cur = gn;
+      while (cur && visitState.get(cur) !== 2) {
+        if (chainIdx.has(cur)) {
+          const cycle = chain.slice(chainIdx.get(cur));
+          err('bad-group', `group nesting cycle ${[...cycle, cur].join(' -> ')}`, ['groups', cur]);
+          break;
+        }
+        chainIdx.set(cur, chain.length);
+        chain.push(cur);
+        visitState.set(cur, 1);
+        cur = parent.get(cur);
       }
+      for (const node of chain) visitState.set(node, 2);
     }
     for (const gn of Object.keys(groups)) if (!groups[gn].members.length) warn('empty-group', `group '${gn}' has no members`, ['groups', gn]);
     return { groups, parent };

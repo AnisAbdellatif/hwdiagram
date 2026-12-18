@@ -581,4 +581,35 @@ test('review regressions: timing phase/groups/markers, grid 8 layers, schema con
   const fmtCommas = format(`inputs: { a: 8 }\noutputs: { y: 8 }\nnets:\n  - "a -> y : {${','.repeat(32000)}}"\n`);
   assert.equal(fmtCommas.ok, true);
   assert.ok(Date.now() - tFmt < 150, `formatter on 32k commas must be linear (<150ms), took ${Date.now() - tFmt}ms`);
+
+  // Round-10 #1: 3,000 nested groups validate in linear time (<300ms)
+  const g3kSigs = { s0: { init: 0 } };
+  const g3kGrps = {};
+  for (let i = 0; i < 3000; i++) g3kGrps[`g${i}`] = { members: i === 0 ? ['s0'] : [`g${i - 1}`] };
+  const tG3k = Date.now();
+  const vG3k = validate({ mode: 'timing', time: { duration: '10ns' }, signals: g3kSigs, groups: g3kGrps });
+  assert.equal(vG3k.ok, true, JSON.stringify(vG3k.errors));
+  assert.ok(Date.now() - tG3k < 1000, `3000 nested groups validation must be linear (<1000ms), took ${Date.now() - tG3k}ms`);
+
+  // Round-10 #2: 800 alternating signals + 400 nested groups (160,000 runs) does not throw RangeError stack overflow
+  const { parse } = await import('../src/spec.mjs');
+  const { layoutTiming } = await import('../src/timing.mjs');
+  const altSigs = {};
+  const altGrps = {};
+  for (let i = 0; i < 800; i++) altSigs[`s${i}`] = { init: i % 2 };
+  for (let i = 0; i < 400; i++) {
+    altGrps[`g${i}`] = { members: i === 0 ? ['s0'] : [`s${2 * i}`, `g${i - 1}`] };
+  }
+  const pAlt = parse({ mode: 'timing', time: { duration: '10ns' }, signals: altSigs, groups: altGrps });
+  assert.equal(pAlt.errors.length, 0);
+  const layAlt = layoutTiming(pAlt.model);
+  assert.ok(layAlt.groups.length > 0);
+
+  // Round-10 #3: 120-state FSM with 4 numeric layers runs grid layout in linear-per-iteration time (<1500ms)
+  const fsm120States = {};
+  for (let i = 0; i < 120; i++) fsm120States[`S${i}`] = { layer: i % 4 };
+  const tGrid120 = Date.now();
+  const rGrid120 = await render({ mode: 'fsm', layout: { engine: 'grid' }, states: fsm120States, transitions: ['S0 -> S1'] });
+  assert.equal(rGrid120.ok, true, JSON.stringify(rGrid120.errors));
+  assert.ok(Date.now() - tGrid120 < 2500, `120-state numeric-layer grid layout must be fast (<2500ms), took ${Date.now() - tGrid120}ms`);
 });

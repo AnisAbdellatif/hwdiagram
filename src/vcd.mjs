@@ -271,6 +271,7 @@ function detectPeriodicClock(initVal, events, startNs, endNs, unitInfo, effDurat
  */
 export function fromVcd(vcdText, opts = {}) {
   if (typeof vcdText !== 'string' || !vcdText.trim()) throw new Error('VCD input must be a non-empty string');
+  if (vcdText.charCodeAt(0) === 0xfeff) vcdText = vcdText.slice(1);
   const warnings = [];
   const radix = opts.radix ?? 'auto';
   if (!['auto', 'hex', 'bin', 'dec'].includes(radix)) {
@@ -384,15 +385,10 @@ export function fromVcd(vcdText, opts = {}) {
       ).filter(Boolean),
     )];
     const varsByLeaf = new Map();
-    const varsByTail = new Map();
     for (const v of vars) {
       let list = varsByLeaf.get(v.leaf);
       if (!list) varsByLeaf.set(v.leaf, list = []);
       list.push(v);
-      const tail = v.leaf.slice(v.leaf.lastIndexOf('.') + 1);
-      let tlist = varsByTail.get(tail);
-      if (!tlist) varsByTail.set(tail, tlist = []);
-      tlist.push(v);
     }
     const seenKey = new Set();
     const globBudget = { rem: MAX_GLOB_STEPS };
@@ -437,9 +433,11 @@ export function fromVcd(vcdText, opts = {}) {
           for (const v of exactLeaf) { charge(); addMatch(v); }
         }
         if (dotIdx >= 0) {
-          const leafTail = req.slice(dotIdx + 1);
-          const scopedCands = varsByTail.get(leafTail);
-          if (scopedCands) {
+          // Check every dot-separated suffix against varsByLeaf so both plain (`top.a`) and escaped dotted (`top.\a.data`) leaves resolve in O(1)
+          for (let d = req.indexOf('.'); d >= 0; d = req.indexOf('.', d + 1)) {
+            charge();
+            const scopedCands = varsByLeaf.get(req.slice(d + 1));
+            if (!scopedCands) continue;
             for (const v of scopedCands) {
               charge();
               if (matchesExactScoped(req, v)) { foundAny = true; addMatch(v); }
