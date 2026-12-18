@@ -177,9 +177,15 @@ export function fromVcd(vcdText, opts = {}) {
         const width = Number(parts[1]);
         const id = parts[2];
         const rawRef = parts[3];
+        const extraBit = parts[4] ?? '';
         if (!Number.isInteger(width) || width < 1) continue;
-        // Strip trailing bit slice attached to reference name like data[7:0]
-        const leaf = rawRef.replace(/\[[^\]]*\]$/, '');
+        // Preserve single-bit index on 1-bit unpacked elements (e.g. `bus[0]` or `bus [0]`); strip vector ranges like `[7:0]`
+        let leaf;
+        const singleInline = width === 1 ? /^(.*)\[(\d+)\]$/.exec(rawRef) : null;
+        const singleSeparate = width === 1 && !singleInline ? /^\[(\d+)\]$/.exec(extraBit) : null;
+        if (singleInline) leaf = `${singleInline[1]}_${singleInline[2]}`;
+        else if (singleSeparate) leaf = `${rawRef}_${singleSeparate[1]}`;
+        else leaf = rawRef.replace(/\[[^\]]*\]$/, '');
         const fullPath = scopeStack.length ? `${scopeStack.join('.')}.${leaf}` : leaf;
         vars.push({ id, width, leaf, fullPath });
       }
@@ -253,32 +259,28 @@ export function fromVcd(vcdText, opts = {}) {
   let totalEvents = 0, truncatedEvents = false;
   const rawChanges = new Map(sigInfos.map((s) => [s.name, []]));
 
-  const cleanBody = body.replace(/\$comment\b[\s\S]*?\$end/g, '');
-  const lines = cleanBody.split(/\r?\n/);
-  for (let li = 0; li < lines.length; li++) {
-    const ln = lines[li].trim();
-    if (!ln || ln.startsWith('$')) continue;
-    if (ln[0] === '#') {
-      const sp = ln.search(/\s/);
-      const tsStr = sp < 0 ? ln.slice(1) : ln.slice(1, sp);
-      const ts = Number(tsStr);
+  // Strip comments and dump-section keywords so inline `$dumpvars 0! 1" $end` and multi-token lines parse cleanly
+  const cleanBody = body
+    .replace(/\$comment\b[\s\S]*?\$end/g, ' ')
+    .replace(/\$(?:dumpvars|dumpall|dumpoff|dumpon|end)\b/g, ' ');
+  const tokens = cleanBody.split(/\s+/).filter(Boolean);
+  for (let ti = 0; ti < tokens.length; ti++) {
+    const tok = tokens[ti];
+    if (tok.startsWith('$')) continue;
+    if (tok[0] === '#') {
+      const ts = Number(tok.slice(1));
       if (Number.isFinite(ts)) {
         curT = ts * tickNs;
         if (firstT === null) firstT = curT;
         if (curT > lastT) lastT = curT;
       }
-      if (sp < 0) continue;
-      // Handle inline value changes on the same line after #timestamp
-      const rest = ln.slice(sp + 1).trim();
-      if (!rest || rest.startsWith('$')) continue;
-      lines.splice(li + 1, 0, rest);
       continue;
     }
-    const ch = ln[0];
+    const ch = tok[0];
     if (ch === 'b' || ch === 'B') {
-      const sp = ln.search(/\s/);
-      if (sp < 0) continue;
-      const bits = ln.slice(1, sp), id = ln.slice(sp + 1).trim();
+      const id = tokens[++ti];
+      if (!id) break;
+      const bits = tok.slice(1);
       const targets = byId.get(id);
       if (!targets) continue;
       for (const s of targets) {
@@ -287,9 +289,9 @@ export function fromVcd(vcdText, opts = {}) {
         totalEvents++;
       }
     } else if (ch === 'r' || ch === 'R') {
-      const sp = ln.search(/\s/);
-      if (sp < 0) continue;
-      const val = ln.slice(1, sp), id = ln.slice(sp + 1).trim();
+      const id = tokens[++ti];
+      if (!id) break;
+      const val = tok.slice(1);
       const targets = byId.get(id);
       if (!targets) continue;
       for (const s of targets) {
@@ -298,7 +300,8 @@ export function fromVcd(vcdText, opts = {}) {
         totalEvents++;
       }
     } else if (ch === '0' || ch === '1' || ch === 'x' || ch === 'X' || ch === 'z' || ch === 'Z') {
-      const id = ln.slice(1).trim();
+      const id = tok.slice(1);
+      if (!id) continue;
       const targets = byId.get(id);
       if (!targets) continue;
       const val = ch.toLowerCase();

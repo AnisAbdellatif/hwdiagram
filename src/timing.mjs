@@ -483,6 +483,10 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
     durationNs = maxT > tStart + EPS ? Math.ceil((maxT - tStart) / step + 1) * step : 10 * step;
   }
   const tEnd = tStart + durationNs;
+  if (gridNs !== null && durationNs / gridNs > MAX_CLOCK_CYCLES) {
+    warn('dense-grid', `time.grid has ~${Math.round(durationNs / gridNs)} steps in window (omitted above ${MAX_CLOCK_CYCLES})`, ['time', 'grid']);
+    gridNs = null;
+  }
 
   const outOfRange = (t) => t < tStart - EPS || t > tEnd + EPS;
   for (const m of markers) if (outOfRange(m.t)) warn('timing-out-of-range', `marker '${m.label || 'unnamed'}' falls outside [${tStart}, ${tEnd}]ns`, m.path);
@@ -550,16 +554,37 @@ export function layoutTiming(model) {
       }
     }
     if (!indices.length) continue;
-    timingGroups.push({ group: grp, minIdx: Math.min(...indices), maxIdx: Math.max(...indices) });
+    timingGroups.push({ group: grp, minIdx: Math.min(...indices), maxIdx: Math.max(...indices), depth: 0 });
   }
-  const rowH = 18, rowGap = 10;
-  const hasGroups = timingGroups.length > 0;
+  // Nesting depth from bottom up: leaf groups = 0 (closest to signal names), enclosing parent groups = max(child) + 1
+  const grpByName = new Map(timingGroups.map((tg) => [tg.group.name, tg]));
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const tg of timingGroups) {
+      const pName = parentMap[tg.group.name];
+      const pg = pName && grpByName.get(pName);
+      if (pg && pg.depth <= tg.depth) { pg.depth = tg.depth + 1; changed = true; }
+    }
+  }
+  const baseRowH = 18, rowGap = 10;
+  const rowHeights = signals.map((s) => Math.max(baseRowH, Math.ceil(labelSz + extraH(s.label, labelSz) + 6)));
   const gsz = Math.max(8.5, subSz);
-  let groupGutterW = hasGroups ? Math.max(22, labelSz + 14) : 0;
+  const depthWidths = new Map();
   for (const tg of timingGroups) {
-    const estSpanH = (tg.maxIdx - tg.minIdx) * (rowH + rowGap) + rowH;
+    let estSpanH = 0;
+    for (let idx = tg.minIdx; idx <= tg.maxIdx; idx++) estSpanH += rowHeights[idx] + (idx > tg.minIdx ? rowGap : 0);
     const lw = measure(tg.group.label, gsz);
-    if (estSpanH < lw + 4) groupGutterW = Math.max(groupGutterW, lw + 16);
+    const laneW = estSpanH >= lw + 4 ? Math.max(22, gsz + 14) : lw + 16;
+    depthWidths.set(tg.depth, Math.max(depthWidths.get(tg.depth) ?? 0, laneW));
+  }
+  const maxDepth = timingGroups.length ? Math.max(...timingGroups.map((tg) => tg.depth)) : -1;
+  // Allocate gutter x right-to-left (depth 0 closest to labels, outer depths further left)
+  let groupGutterW = 0;
+  const depthBracketX = new Map();
+  for (let d = maxDepth; d >= 0; d--) {
+    const w = depthWidths.get(d) ?? 22;
+    groupGutterW += w;
+    depthBracketX.set(d, groupGutterW - 4);
   }
 
   let minPeriodNs = Infinity;
@@ -604,21 +629,24 @@ export function layoutTiming(model) {
   const topY = 6 + (topMarkers.count ? 22 + (topMarkers.count - 1) * 16 : 0) + (topSpans.count ? topSpans.count * 18 + 4 : 0);
   let y = topY;
   const rows = signals.map((s, i) => {
+    const rh = rowHeights[i];
     const spanTop = rowSpans.get(s.name)?.count ? 10 + rowSpans.get(s.name).count * 16 : 0;
     const mkTop = rowTopMarkers.get(s.name)?.count ? 6 + rowTopMarkers.get(s.name).count * 16 : 0;
     const prevMkBot = i > 0 && rowBotMarkers.get(signals[i - 1].name)?.count ? 6 + rowBotMarkers.get(signals[i - 1].name).count * 16 : 0;
     const extraTop = spanTop + mkTop + prevMkBot;
     if (i > 0) y += rowGap + extraTop;
     else y += extraTop;
-    const r = { id: s.name, signal: s, x: traceX, y, width: traceW, height: rowH, yTop: y, yMid: y + rowH / 2, yBot: y + rowH };
-    y += rowH;
+    const r = { id: s.name, signal: s, x: traceX, y, width: traceW, height: rh, yTop: y, yMid: y + rh / 2, yBot: y + rh };
+    y += rh;
     return r;
   });
-  const botY = rows.length ? rows.at(-1).yBot : topY + rowH;
-  const children = rows.map((r) => ({ id: r.id, x: groupGutterW, y: r.y, width: Math.max(0, traceX - groupGutterW - 6), height: rowH }));
-  const laidGroups = timingGroups.map((tg) => {
+  const botY = rows.length ? rows.at(-1).yBot : topY + baseRowH;
+  const children = rows.map((r) => ({ id: r.id, x: groupGutterW, y: r.y, width: Math.max(0, traceX - groupGutterW - 6), height: r.height }));
+  // Outer groups first so inner tints paint on top
+  const laidGroups = [...timingGroups].sort((a, b) => b.depth - a.depth).map((tg) => {
     const r0 = rows[tg.minIdx], r1 = rows[tg.maxIdx];
-    return { id: tg.group.name, group: tg.group, x: 0, y: r0.yTop - 3, width: traceX + traceW, height: (r1.yBot + 3) - (r0.yTop - 3), yTop: r0.yTop, yBot: r1.yBot };
+    const bx = depthBracketX.get(tg.depth) ?? (groupGutterW - 4);
+    return { id: tg.group.name, group: tg.group, x: 0, y: r0.yTop - 3, width: traceX + traceW, height: (r1.yBot + 3) - (r0.yTop - 3), yTop: r0.yTop, yBot: r1.yBot, bx };
   });
   return {
     id: 'root', mode: 'timing', children, groups: laidGroups, edges: [], rows, traceX, traceW, topY, botY, groupGutterW,
@@ -626,15 +654,25 @@ export function layoutTiming(model) {
   };
 }
 
+function isDarkBg(bg) {
+  const s = String(bg ?? '').trim().toLowerCase();
+  if (s === 'black') return true;
+  const m = /^#([\da-f]{3}|[\da-f]{6})$/.exec(s);
+  if (!m) return false;
+  const hex = m[1].length === 3 ? m[1].split('').map((c) => c + c).join('') : m[1];
+  const r = parseInt(hex.slice(0, 2), 16), g = parseInt(hex.slice(2, 4), 16), b = parseInt(hex.slice(4, 6), 16);
+  return 0.299 * r + 0.587 * g + 0.114 * b < 128;
+}
+
 function bandColour(t) {
-  if (t.bg === '#1e1e1e') return '#282828';
   if (t.bg === '#15407a') return '#1c4d8d';
+  if (isDarkBg(t.bg)) return '#282828';
   return '#f0f0f0';
 }
 
 function unknownFill(t) {
-  if (t.bg === '#1e1e1e') return '#444444';
   if (t.bg === '#15407a') return '#2a5fa3';
+  if (isDarkBg(t.bg)) return '#444444';
   return '#c4c4c4';
 }
 
@@ -692,7 +730,7 @@ export function renderTimingSvg(g, model, info, opts) {
       if (grp.fill != null) {
         gInner += S`<rect x="${traceX}" y="${gn.yTop - 3}" width="${traceW}" height="${gn.yBot - gn.yTop + 6}" fill="${esc(grp.fill)}" opacity="0.22"/>`;
       }
-      const bx = groupGutterW - 4;
+      const bx = gn.bx ?? (groupGutterW - 4);
       gInner += S`<path d="M${bx + 4} ${gn.yTop} H${bx} V${gn.yBot} H${bx + 4}" fill="none" stroke="${strokeCol}" stroke-width="1.3"${dashAttr}/>`;
       const gyMid = (gn.yTop + gn.yBot) / 2;
       const gsz = Math.max(8.5, subSz);

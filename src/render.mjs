@@ -116,6 +116,29 @@ export function renderSvg(g, model, info = {}, opts = {}) {
     }
   }
 
+  // Effective painted background at (x, y): innermost enclosing opaque group fill, else canvas background.
+  const gs = g.groups ?? [];
+  const bgAt = (x, y) => {
+    for (let i = gs.length - 1; i >= 0; i--) {
+      const gn = gs[i], sh = gn.group.shape ?? 'rect';
+      let hit = false;
+      if (sh === 'circle' || sh === 'ellipse') {
+        const gcx = gn.x + gn.width / 2, gcy = gn.y + gn.height / 2;
+        const rx = sh === 'circle' ? Math.hypot(gn.width, gn.height) / 2 + 6 : gn.width / Math.SQRT2;
+        const ry = sh === 'circle' ? rx : gn.height / Math.SQRT2;
+        hit = ((x - gcx) / rx) ** 2 + ((y - gcy) / ry) ** 2 <= 1;
+      } else {
+        hit = x >= gn.x && x <= gn.x + gn.width && y >= gn.y && y <= gn.y + gn.height;
+      }
+      if (hit) {
+        const gf = gn.group.fill;
+        if (gf == null) return t.groupFill;
+        if (gf !== 'none' && gf !== 'transparent') return esc(gf);
+      }
+    }
+    return t.bg;
+  };
+
   // slice labels: one per bus endpoint, slice and end (source/sink), at the net's tap, where it leaves the wires it
   // shares with the endpoint's other slices. A label that still collides moves away from its tap and keeps a leader to it.
   // shortcut: taps compare each slice with every distinct route of its endpoint, and each collision step scans all slice
@@ -188,7 +211,7 @@ export function renderSvg(g, model, info = {}, opts = {}) {
       while (sliceBoxes.some((o) => overlaps(o, box)) || nodeBoxes.some((o) => overlaps(o, box))) { y += step; box = { ...box, y0: box.y0 + step, y1: box.y1 + step }; }
       resume.set(at, y);
       if (y !== y0) slices += line(pt.x, pt.y, a === 'end' ? box.x1 + 1 : box.x0 - 1, (box.y0 + box.y1) / 2, 0.6);
-      sliceBoxes.push(box); info.labels.push(box); slices += text(x, y, sl, { a, sz: f.mux, halo: true });
+      sliceBoxes.push(box); info.labels.push(box); slices += text(x, y, sl, { a, sz: f.mux, halo: bgAt((box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2) });
     }
   }
 
@@ -199,27 +222,6 @@ export function renderSvg(g, model, info = {}, opts = {}) {
     const r = 4, hopAt = new Set(), hz = wires.filter((w) => Math.abs(w.a.y - w.b.y) < 0.5);
     const vt = wires.filter((w) => Math.abs(w.a.x - w.b.x) < 0.5 && Math.abs(w.a.y - w.b.y) >= 0.5);
     const inside = (v, p, q) => v > Math.min(p, q) + r + 1 && v < Math.max(p, q) - r - 1;
-    const gs = g.groups ?? [];
-    const bgAt = (x, y) => {
-      for (let i = gs.length - 1; i >= 0; i--) {
-        const gn = gs[i], sh = gn.group.shape ?? 'rect';
-        let hit = false;
-        if (sh === 'circle' || sh === 'ellipse') {
-          const gcx = gn.x + gn.width / 2, gcy = gn.y + gn.height / 2;
-          const rx = sh === 'circle' ? Math.hypot(gn.width, gn.height) / 2 + 6 : gn.width / Math.SQRT2;
-          const ry = sh === 'circle' ? rx : gn.height / Math.SQRT2;
-          hit = ((x - gcx) / rx) ** 2 + ((y - gcy) / ry) ** 2 <= 1;
-        } else {
-          hit = x >= gn.x && x <= gn.x + gn.width && y >= gn.y && y <= gn.y + gn.height;
-        }
-        if (hit) {
-          const gf = gn.group.fill;
-          if (gf == null) return t.groupFill;
-          if (gf !== 'none' && gf !== 'transparent') return esc(gf);
-        }
-      }
-      return t.bg;
-    };
     for (const h of hz) for (const v of vt) {
       const x = v.a.x, y = h.a.y, key = pk({ x, y });
       if (h.src === v.src || !inside(x, h.a.x, h.b.x) || !inside(y, v.a.y, v.b.y) || hopAt.has(key) || dots.has(key)) continue;
@@ -286,7 +288,7 @@ export function renderSvg(g, model, info = {}, opts = {}) {
     info.labels.push(best.box); labelGrid.add(best.box);
     const slashStyle = net.style?.color ? { stroke: net.style.color } : net.role ? { stroke: t.muted } : undefined;
     if (net.width > 1) slashes += best.horiz ? line(best.mx - 3, best.my + 6, best.mx + 3, best.my - 6, 1.2, slashStyle) : line(best.mx - 6, best.my + 3, best.mx + 6, best.my - 3, 1.2, slashStyle);
-    labels += text(best.tx, best.ty, str, { a: best.anchor, sz: f.bus, halo: true });
+    labels += text(best.tx, best.ty, str, { a: best.anchor, sz: f.bus, halo: bgAt((best.box.x0 + best.box.x1) / 2, (best.box.y0 + best.box.y1) / 2) });
   }
   body += slashes + labels + slices;
 

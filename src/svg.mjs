@@ -64,8 +64,9 @@ export function svgContext(model, info) {
     const str = String(s), w = measure(str, sz) * (bold ? 1.1 : 1), l = a === 'middle' ? x - w / 2 : a === 'end' ? x - w : x;
     const deg = Math.abs(rotate) >= 0.5 ? rotate : 0;
     const px = x, py = y - sz * 0.35;
+    const haloCol = typeof halo === 'string' ? halo : halo ? t.bg : null;
     const attrs = S` font-size="${sz}" text-anchor="${a}" fill="${t.text}"${bold ? ' font-weight="bold"' : ''}`
-      + (halo ? S` stroke="${t.bg}" stroke-width="4" stroke-linejoin="round" paint-order="stroke"` : '')
+      + (haloCol && haloCol !== 'none' && haloCol !== 'transparent' ? S` stroke="${haloCol}" stroke-width="4" stroke-linejoin="round" paint-order="stroke"` : '')
       + (deg ? S` transform="rotate(${deg} ${px} ${py})"` : '');
     const mark = (y0, y1) => {
       if (deg) { const b = rotBounds(l, y0, l + w, y1, deg, px, py); ext(b.x0, b.y0); ext(b.x1, b.y1); }
@@ -145,10 +146,11 @@ export function svgContext(model, info) {
     const defs = [...used].map(([id, m]) => S`<marker id="${ID}${id}" markerUnits="userSpaceOnUse" markerWidth="${m.size}" markerHeight="${m.size}" viewBox="0 0 9 9" refX="8" refY="4.5" orient="${m.rev ? 'auto-start-reverse' : 'auto'}"><path d="M0,1 L8,4.5 L0,8" fill="${m.fill}"/></marker>`).join('')
       + [...extraDefs.values()].join('');
     // tiny scales must not round the root size to 0 (an invisible image)
+    const bgRect = t.bg === 'none' || t.bg === 'transparent' ? '' : S`<rect x="${minX}" y="${minY}" width="${W}" height="${H}" fill="${t.bg}"/>`;
     const svg = S`<svg xmlns="http://www.w3.org/2000/svg" width="${Math.max(W * sc, 0.1)}" height="${Math.max(H * sc, 0.1)}" viewBox="${minX} ${minY} ${W} ${H}" font-family="${t.font}" role="img" aria-labelledby="${ID}hwdiagram-title">`
       + `<title id="${ID}hwdiagram-title">${esc(model.title || fallbackTitle)}</title>`
       + `<defs>${defs}</defs>`
-      + S`<rect x="${minX}" y="${minY}" width="${W}" height="${H}" fill="${t.bg}"/>${title}${body}${caption}${debugOverlay(g, info, opts, S, esc)}</svg>`;
+      + `${bgRect}${title}${body}${caption}${debugOverlay(g, info, opts, S, esc)}</svg>`;
     const pre = opts?.idPrefix != null ? enc(opts.idPrefix) : `r${digest(svg)}-`;   // encoded like names: injective
     return svg.replaceAll(ID, pre);
   };

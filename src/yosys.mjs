@@ -3,7 +3,7 @@ import { REGISTRY } from './registry.mjs';
 import { badName, isObj } from './grammar.mjs';
 import { MAX_DEPTH } from './modules.mjs';
 
-const CMP = { $eq: '==', $ne: '!=', $lt: '<', $le: '<=', $gt: '>', $ge: '>=' };
+const CMP = { $eq: '==', $ne: '!=', $eqx: '===', $nex: '!==', $lt: '<', $le: '<=', $gt: '>', $ge: '>=' };
 const AB = { A: 'a', B: 'b', Y: 'y' };
 const GATE = { A: 'in0', B: 'in1', Y: 'y' };
 const FF = { D: 'd', Q: 'q', CLK: 'clk', EN: 'en', ARST: 'rst', SRST: 'rst' };
@@ -149,7 +149,7 @@ function convertModule(name, mods, ctx) {
 
     if (['$add', '$sub', '$mul'].includes(t)) [block, pm] = [{ type: clean(t) }, AB];
     else if (has(CMP, t)) [block, pm] = [{ type: 'cmp', label: CMP[t] }, AB];
-    else if (['$and', '$or', '$xor', '$xnor'].includes(t)) [block, pm] = [{ type: clean(t) }, GATE];
+    else if (['$and', '$or', '$xor', '$nand', '$nor', '$xnor'].includes(t)) [block, pm] = [{ type: clean(t) }, GATE];
     else if (t === '$not') [block, pm] = [{ type: 'not' }, AB];
     else if (t === '$tribuf' && conn.A?.length > 0 && conn.EN?.length === 1 && conn.Y?.length === conn.A.length && Object.keys(conn).every((p) => p === 'A' || p === 'EN' || p === 'Y')) {
       block = { type: 'buf', en: true };

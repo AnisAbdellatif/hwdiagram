@@ -290,7 +290,7 @@ export function layoutGrid(model, size, f, dir, test = {}) {
     let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
     const add = (b) => { x0 = Math.min(x0, b.x0); x1 = Math.max(x1, b.x1); y0 = Math.min(y0, b.y0); y1 = Math.max(y1, b.y1); };
     for (const m of G.mem) add(box(nodes[m]));
-    for (const l of loops) if (G.mem.includes(idx.get(l.nd.name))) { add(l.lab); for (const p of l.pts) add({ x0: p.x, x1: p.x, y0: p.y, y1: p.y }); }
+    for (const l of loops) if (G.mem.includes(idx.get(l.nd.name))) { if (l.tr.label) add(l.lab); for (const p of l.pts) add({ x0: p.x, x1: p.x, y0: p.y, y1: p.y }); }
     for (const [h, b] of boxes) if (up(h).includes(G.g)) add({ x0: b.x, x1: b.x + b.width, y0: b.y, y1: b.y + b.height });
     const top = padTop(G.g);
     boxes.set(G.g, { id: G.g, x: x0 - 18, y: y0 - top, width: x1 - x0 + 36, height: y1 - y0 + 18 + top, group: model.groups[G.g] });

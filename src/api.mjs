@@ -112,7 +112,8 @@ export async function inspect(spec, opts) {
     (groups.get(k) ?? groups.set(k, { from, to: [], width: n.width, label: n.label, ...(n.role && { role: n.role }), ...(n.style && { style: n.style }) }).get(k)).to.push(n.to + (n.toSlice ?? ''));
   }
   const nets = [...groups.values()].map((n) => ({ ...n, fanout: n.to.length }));
-  const unconnected = Object.values(model.blocks).flatMap((b) => Object.values(b.ports).flat().map((p) => `${b.name}.${p}`))
+  const unconnected = Object.values(model.blocks)
+    .flatMap((b) => Object.values(b.ports).flat().filter((p) => !b.nc?.includes(p)).map((p) => `${b.name}.${p}`))
     .concat(Object.keys(model.ios)).filter((r) => !from.has(r) && !to.has(r));
   const ios = Object.entries(model.ios).map(([name, io]) => ({ name, ...io }));
   return { ok: true, errors, warnings: allWarnings, title: model.title, ...(model.caption != null && { caption: model.caption }), ios, blocks, nets, ...(groupList.length && { groups: groupList }), unconnected, metrics };

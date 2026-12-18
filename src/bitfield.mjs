@@ -459,15 +459,25 @@ export function layoutBitfield(model) {
   };
 }
 
+function isDarkBg(bg) {
+  const s = String(bg ?? '').trim().toLowerCase();
+  if (s === 'black') return true;
+  const m = /^#([\da-f]{3}|[\da-f]{6})$/.exec(s);
+  if (!m) return false;
+  const hex = m[1].length === 3 ? m[1].split('').map((c) => c + c).join('') : m[1];
+  const r = parseInt(hex.slice(0, 2), 16), g = parseInt(hex.slice(2, 4), 16), b = parseInt(hex.slice(4, 6), 16);
+  return 0.299 * r + 0.587 * g + 0.114 * b < 128;
+}
+
 function hatchColour(t) {
-  if (t.bg === '#1e1e1e') return '#3d3d3d';
   if (t.bg === '#15407a') return '#2e65ad';
+  if (isDarkBg(t.bg)) return '#3d3d3d';
   return '#cccccc';
 }
 
 function reservedBg(t) {
-  if (t.bg === '#1e1e1e') return '#252525';
   if (t.bg === '#15407a') return '#18488a';
+  if (isDarkBg(t.bg)) return '#252525';
   return '#f5f5f5';
 }
 
@@ -527,10 +537,19 @@ export function renderBitfieldSvg(g, model, info, opts) {
         const leftBit = reg.msbFirst ? c.hi : c.lo;
         const rightBit = reg.msbFirst ? c.lo : c.hi;
         if (c.width === 1) {
-          regSvg += S`<text x="${c.x + c.w / 2}" y="${rulerY}" font-size="${bitSz}" text-anchor="middle" fill="${t.muted}">${leftBit}</text>`;
+          const bLbl = String(leftBit), bw = measure(bLbl, bitSz);
+          const bSz = bw > c.w - 2 ? Math.max(6.5, Math.floor(bitSz * ((c.w - 2) / bw) * 10) / 10) : bitSz;
+          regSvg += S`<text x="${c.x + c.w / 2}" y="${rulerY}" font-size="${bSz}" text-anchor="middle" fill="${t.muted}">${leftBit}</text>`;
         } else {
-          regSvg += S`<text x="${c.x + 3}" y="${rulerY}" font-size="${bitSz}" text-anchor="start" fill="${t.muted}">${leftBit}</text>`;
-          regSvg += S`<text x="${c.x + c.w - 3}" y="${rulerY}" font-size="${bitSz}" text-anchor="end" fill="${t.muted}">${rightBit}</text>`;
+          const lStr = String(leftBit), rStr = String(rightBit);
+          if (measure(lStr, bitSz) + measure(rStr, bitSz) + 8 <= c.w) {
+            regSvg += S`<text x="${c.x + 3}" y="${rulerY}" font-size="${bitSz}" text-anchor="start" fill="${t.muted}">${leftBit}</text>`;
+            regSvg += S`<text x="${c.x + c.w - 3}" y="${rulerY}" font-size="${bitSz}" text-anchor="end" fill="${t.muted}">${rightBit}</text>`;
+          } else {
+            const rng = `${leftBit}:${rightBit}`, rw = measure(rng, bitSz);
+            const rSz = rw > c.w - 2 ? Math.max(6.5, Math.floor(bitSz * ((c.w - 2) / rw) * 10) / 10) : bitSz;
+            regSvg += S`<text x="${c.x + c.w / 2}" y="${rulerY}" font-size="${rSz}" text-anchor="middle" fill="${t.muted}">${rng}</text>`;
+          }
         }
 
         let cellSvg = S`<rect x="${c.x}" y="${boxY}" width="${c.w}" height="${cellH}" fill="${fillAttr}" ${sw(1.4, strokeSpec)}/>`;

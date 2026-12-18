@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { render, validate, inspect, format, formatSpec, parse } from '../src/index.mjs';
+import { render, validate, inspect, format, formatSpec, parse, fromYosys } from '../src/index.mjs';
 import { run } from '../src/cli.mjs';
 
 test('fix(svg): bidir marker-start before marker-end across mixed bus widths never collides or emits float noise', async () => {
@@ -294,4 +294,116 @@ test('feat(cli): batch fmt supports multiple files with --check and --write', as
   assert.ok(written['b.yaml']);
   assert.ok(!written['a.yaml']);
   assert.equal(await run(['fmt', 'a.yaml', 'b.yaml', '--check'], deps), 0);
+});
+
+test('fix(api): inspect() excludes intentionally unconnected nc ports from unconnected list', async () => {
+  const ins = await inspect({
+    inputs: { a: 8, b: 8 },
+    outputs: { s: 8 },
+    blocks: { fa: { type: 'adder', cin: false, nc: ['cout'] } },
+    nets: ['a -> fa.a', 'b -> fa.b', 'fa.sum -> s'],
+  });
+  assert.equal(ins.ok, true);
+  assert.deepEqual(ins.unconnected, []);
+});
+
+test('fix(timing): dense grid warning avoids OOM/hang, nested groups use separate bracket lanes, multiline labels fit, custom dark theme', async () => {
+  // 1. Dense grid guard (1s window with 1ps grid = 1e12 steps -> must return instantly with dense-grid warning!)
+  const t0 = performance.now();
+  const dense = await render({
+    mode: 'timing',
+    time: { unit: 'ns', duration: '1s', grid: '1ps', bands: true, ticks: true },
+    signals: { sig: { init: 0, at: ['500ms: 1'] } },
+  });
+  assert.equal(dense.ok, true, JSON.stringify(dense.errors));
+  assert.ok(dense.warnings.some((w) => w.code === 'dense-grid'), 'expected dense-grid warning');
+  assert.ok(performance.now() - t0 < 500, 'dense grid must not hang');
+
+  // 2. Nested groups get distinct bracket x-positions + multiline signal labels + custom dark background (#0d1117)
+  const nested = await render({
+    mode: 'timing',
+    theme: { preset: 'dark', bg: '#0d1117' },
+    time: { unit: 'ns', duration: '100ns', grid: '20ns', bands: true },
+    signals: {
+      clk: { period: '20ns' },
+      mosi: { label: 'SPI\nMOSI', init: 'x', at: ['20ns: =0x55', '80ns: x'] },
+      miso: { init: 0, at: ['40ns: 1'] },
+    },
+    groups: {
+      spi: { label: 'SPI', groups: ['data'], members: ['clk'] },
+      data: { label: 'DATA', members: ['mosi', 'miso'] },
+    },
+  });
+  assert.equal(nested.ok, true, JSON.stringify(nested.errors));
+  // Custom dark theme gets dark bands (#282828) and dark X fill (#444444), not light #f0f0f0/#c4c4c4
+  assert.ok(nested.svg.includes('fill="#282828"'));
+  assert.ok(nested.svg.includes('fill="#444444"'));
+  assert.ok(!nested.svg.includes('fill="#f0f0f0"'));
+  // Nested group brackets must sit at two distinct X coordinates
+  const brXs = [...nested.svg.matchAll(/class="hwdiagram-group"[\s\S]*?<path d="M([\d.]+) [\d.]+ H([\d.]+)/g)].map((m) => Number(m[2]));
+  assert.equal(brXs.length, 2);
+  assert.notEqual(brXs[0], brXs[1], 'nested timing groups must use distinct bracket lanes');
+});
+
+test('fix(bitfield+svg+render): narrow bitfield ruler avoids overlap, custom dark hatch, transparent bg, seamless group halos', async () => {
+  // 1. Narrow 2-bit field at bitWidth: 10 collapses bit ruler to centered "31:30" and custom dark bg uses dark hatch
+  const bf = await render({
+    mode: 'bitfield',
+    theme: { preset: 'dark', bg: '#0d1117' },
+    bits: 32,
+    bitWidth: 10,
+    fields: [
+      { bits: '31:30', name: 'MD' },
+      { bits: '29:0', reserved: true },
+    ],
+  });
+  assert.equal(bf.ok, true, JSON.stringify(bf.errors));
+  assert.ok(bf.svg.includes('>31:30</text>'), 'narrow 2-bit field should collapse ruler to compact 31:30');
+  assert.ok(bf.svg.includes('fill="#252525"'), 'custom dark bg should use dark reserved hatch bg');
+
+  // 2. Transparent background omits background <rect> and labels inside colored groups use group fill halo
+  const dp = await render({
+    theme: { bg: 'transparent' },
+    inputs: { a: 8 },
+    outputs: { y: 8 },
+    blocks: { r1: { type: 'reg' }, r2: { type: 'reg' } },
+    groups: { dom: { label: 'Domain', fill: '#e6f4ea', members: ['r1', 'r2'] } },
+    nets: ['a -> r1.d : 8', 'r1.q -> r2.d : 8', 'r2.q -> y : 8'],
+  });
+  assert.equal(dp.ok, true, JSON.stringify(dp.errors));
+  assert.ok(!dp.svg.includes('fill="transparent"'), 'transparent bg must omit background rect and transparent halo');
+  assert.ok(dp.svg.includes('stroke="#e6f4ea"'), 'bus width label inside colored group must use group fill halo');
+});
+
+test('feat(yosys): maps $nand, $nor, $eqx, and $nex to built-in gates and comparators', async () => {
+  const json = {
+    modules: {
+      top: {
+        ports: {
+          a: { direction: 'input', bits: [2, 3] },
+          b: { direction: 'input', bits: [4, 5] },
+          yn: { direction: 'output', bits: [6, 7] },
+          yo: { direction: 'output', bits: [8, 9] },
+          ye: { direction: 'output', bits: [10] },
+          yx: { direction: 'output', bits: [11] },
+        },
+        cells: {
+          u_nand: { type: '$nand', port_directions: { A: 'input', B: 'input', Y: 'output' }, connections: { A: [2, 3], B: [4, 5], Y: [6, 7] } },
+          u_nor: { type: '$nor', port_directions: { A: 'input', B: 'input', Y: 'output' }, connections: { A: [2, 3], B: [4, 5], Y: [8, 9] } },
+          u_eqx: { type: '$eqx', port_directions: { A: 'input', B: 'input', Y: 'output' }, connections: { A: [2, 3], B: [4, 5], Y: [10] } },
+          u_nex: { type: '$nex', port_directions: { A: 'input', B: 'input', Y: 'output' }, connections: { A: [2, 3], B: [4, 5], Y: [11] } },
+        },
+      },
+    },
+  };
+  const { spec, warnings } = fromYosys(json);
+  assert.deepEqual(warnings, []);
+  assert.equal(spec.blocks.u_nand.type, 'nand');
+  assert.equal(spec.blocks.u_nor.type, 'nor');
+  assert.equal(spec.blocks.u_eqx.type, 'cmp');
+  assert.equal(spec.blocks.u_eqx.label, '===');
+  assert.equal(spec.blocks.u_nex.type, 'cmp');
+  assert.equal(spec.blocks.u_nex.label, '!==');
+  const r = await render(spec);
+  assert.equal(r.ok, true, JSON.stringify(r.errors));
 });

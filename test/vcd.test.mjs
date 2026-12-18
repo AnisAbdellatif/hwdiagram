@@ -126,3 +126,27 @@ test('vcd: MCP hwdiagram_import accepts vcd payload and returns validated timing
   assert.equal(body.spec.mode, 'timing');
   assert.deepEqual(Object.keys(body.spec.signals), ['clk', 'rst_n', 'data']);
 });
+
+test('vcd: handles inline $dumpvars, multi-token lines, tabs, and 1-bit unpacked array elements', async () => {
+  const realVcd = `
+$timescale 1ns $end
+$scope module top $end
+$var wire 1 ! bus [0] $end
+$var wire 1 " bus [1] $end
+$var wire 8 # val [7:0] $end
+$upscope $end
+$enddefinitions $end
+#0 $dumpvars 0! 1" b00001111\t# $end
+$comment ignore 1! inside comment $end
+#25 1! 0" b10100101 #
+#50 0!
+`;
+  const { spec } = fromVcd(realVcd, { detectClocks: false });
+  assert.deepEqual(Object.keys(spec.signals), ['bus_0', 'bus_1', 'val']);
+  assert.equal(spec.signals.bus_0.init, 0);
+  assert.equal(spec.signals.bus_1.init, 1);
+  assert.equal(spec.signals.val.init, '=0x0F');
+  assert.ok(spec.signals.val.at.includes('25ns: =0xA5'));
+  const r = await render(spec);
+  assert.equal(r.ok, true, JSON.stringify(r.errors));
+});
