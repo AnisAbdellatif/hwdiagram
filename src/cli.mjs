@@ -18,6 +18,7 @@ import { formatSpec } from './format.mjs';
 import { TEMPLATES, TEMPLATE_NAMES } from './templates.mjs';
 import { validScale } from './measure.mjs';
 import { fromYosys } from './yosys.mjs';
+import { fromVcd } from './vcd.mjs';
 
 const HELP = `usage: hwdiagram init     [file|-] [-o file] [--template|-t name] [--list] [--force|-f] [--json]
        hwdiagram validate <spec.yaml|-> [more.yaml ...] [--strict] [--fix] [--config file] [--theme name]
@@ -25,7 +26,7 @@ const HELP = `usage: hwdiagram init     [file|-] [-o file] [--template|-t name] 
        hwdiagram render   <spec.yaml|-> [more.yaml ...] [-o out.svg|out.png|out.pdf|-] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug] [--scale n]
        hwdiagram watch    <spec.yaml> [-o out.svg|out.png|out.pdf] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug] [--scale n] [--debounce ms]
        hwdiagram inspect  <spec.yaml|-> [--strict] [--theme name] [--config file]   resolved model + layout metrics (JSON)
-       hwdiagram import   <yosys.json|-> [-o out.yaml] [--top name] [--json]   Yosys write_json netlist -> spec
+       hwdiagram import   <yosys.json|sim.vcd|-> [-o out.yaml] [--format yosys|vcd] [--top name] [--signals a,b] [--from t] [--to t] [--radix auto|hex|bin|dec] [--json]   Yosys netlist or VCD waveform -> spec
        hwdiagram types | schema | describe [--json]   language reference (types/schema: JSON; describe: prompt-sized text)
        hwdiagram mcp                                  run MCP server over stdio (JSON-RPC 2.0)
 
@@ -56,6 +57,11 @@ const OPTIONS = {
   list: { type: 'boolean' },
   force: { type: 'boolean', short: 'f' },
   top: { type: 'string' },
+  format: { type: 'string' },
+  signals: { type: 'string' },
+  from: { type: 'string' },
+  to: { type: 'string' },
+  radix: { type: 'string' },
   help: { type: 'boolean', short: 'h' },
   version: { type: 'boolean' },
 };
@@ -64,7 +70,7 @@ const DEFAULT_CONFIG = 'hwdiagram.config.yaml';
 const renderFlags = ['output', 'png', 'pdf', 'json', 'strict', 'theme', 'config', 'debug', 'scale'];
 const allowed = {
   init: ['template', 'list', 'force', 'json', 'output'],
-  import: ['output', 'top', 'json'],
+  import: ['output', 'top', 'format', 'signals', 'from', 'to', 'radix', 'json'],
   fmt: ['write', 'check', 'fix', 'json'],
   validate: ['strict', 'fix', 'config', 'theme', 'json'],
   inspect: ['strict', 'theme', 'config', 'json'],
@@ -264,9 +270,24 @@ export async function run(argv, deps = {}) {
   async function importNetlist(file, v) {
     const dest = v.output && v.output !== '-' ? v.output : null;
     if (dest) checkOutputs([file], [dest]);
+    const raw = await read(file);
+    let fmtKind = v.format;
+    if (fmtKind !== undefined && fmtKind !== 'yosys' && fmtKind !== 'vcd') {
+      usage(`--format must be 'yosys' or 'vcd' (got '${fmtKind}')`);
+    }
+    if (!fmtKind) {
+      const ext = file !== '-' ? path.extname(file).toLowerCase() : '';
+      if (ext === '.vcd' || /^\s*\$(?:date|version|timescale|scope|var|comment)\b/.test(raw)) fmtKind = 'vcd';
+      else fmtKind = 'yosys';
+    }
     let res;
-    try { res = fromYosys(JSON.parse(await read(file)), { top: v.top }); }
-    catch (e) { throw new CliError(2, 'io-error', `cannot import ${file}: ${e.message}`); }
+    try {
+      if (fmtKind === 'vcd') {
+        res = fromVcd(raw, { signals: v.signals, from: v.from, to: v.to, radix: v.radix });
+      } else {
+        res = fromYosys(JSON.parse(raw), { top: v.top });
+      }
+    } catch (e) { throw new CliError(2, 'io-error', `cannot import ${file}: ${e.message}`); }
     const { spec, warnings } = res;
     let text;
     if (dest || !v.json) {
@@ -355,6 +376,7 @@ export async function run(argv, deps = {}) {
     signal?.throwIfAborted();
     if (rendered.errors.length) return { ...result, errors: rendered.errors };
     result.warnings = [...warnings, ...(rendered.warnings ?? [])];   // layout relaxations (dropped pins, stage order)
+    if (v.strict && result.warnings.length) return result;
     const { svg, metrics } = rendered;
     if (plan.stdout) return { ...result, ok: true, svg, metrics };
 

@@ -7,3 +7,4 @@ export { schema } from './schema.mjs';
 export { REGISTRY } from './registry.mjs';
 export { THEMES } from './themes.mjs';
 export { fromYosys } from './yosys.mjs';
+export { fromVcd } from './vcd.mjs';

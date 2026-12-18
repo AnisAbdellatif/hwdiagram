@@ -4,6 +4,7 @@ import readline from 'node:readline';
 import { convertSvg, ConvertError } from './convert.mjs';
 import { isObj } from './grammar.mjs';
 import { fromYosys } from './yosys.mjs';
+import { fromVcd } from './vcd.mjs';
 import { validateWithFix, validate, inspect, render, writeTo } from './api.mjs';
 import { validScale } from './measure.mjs';
 import { formatSpec } from './format.mjs';
@@ -80,10 +81,20 @@ export const TOOLS = [
   },
   {
     name: 'hwdiagram_import',
-    description: 'Convert a Yosys write_json netlist to a validated spec object.',
+    description: 'Convert a Yosys write_json netlist (netlist) or IEEE 1364 VCD waveform dump (vcd) to a validated hwdiagram spec object.',
     inputSchema: {
-      type: 'object', required: ['netlist'],
-      properties: { netlist: { type: ['object', 'string'] }, top: { type: 'string' }, defaults },
+      type: 'object',
+      properties: {
+        netlist: { type: ['object', 'string'], description: 'Yosys write_json netlist (object or JSON string)' },
+        top: { type: 'string', description: 'Yosys top module name' },
+        vcd: { type: 'string', description: 'IEEE 1364 VCD waveform text' },
+        signals: { type: 'string', description: 'VCD only: comma-separated signal names or globs' },
+        from: { type: ['string', 'number'], description: 'VCD only: window start time (e.g. 100ns)' },
+        to: { type: ['string', 'number'], description: 'VCD only: window end time (e.g. 500ns)' },
+        radix: { type: 'string', description: 'VCD only: bus radix (auto, hex, bin, dec)' },
+        title: { type: 'string', description: 'VCD only: optional diagram title' },
+        defaults,
+      },
     },
   },
 ];
@@ -128,8 +139,17 @@ async function callTool(name, args, conversion) {
     case 'hwdiagram_import': {
       let imported;
       try {
-        const json = typeof args.netlist === 'string' ? JSON.parse(args.netlist) : args.netlist;
-        imported = fromYosys(json, { top: args.top });
+        if (args.vcd !== undefined && args.netlist !== undefined) {
+          throw new Error("pass either 'netlist' (Yosys) or 'vcd' (VCD), not both");
+        }
+        if (args.vcd !== undefined) {
+          imported = fromVcd(args.vcd, { signals: args.signals, from: args.from, to: args.to, radix: args.radix, title: args.title });
+        } else if (args.netlist !== undefined) {
+          const json = typeof args.netlist === 'string' ? JSON.parse(args.netlist) : args.netlist;
+          imported = fromYosys(json, { top: args.top });
+        } else {
+          throw new Error("missing 'netlist' or 'vcd'");
+        }
       } catch (e) {
         return { text: JSON.stringify({ ok: false, errors: [{ code: 'import-failed', message: e.message }] }), isError: true };
       }

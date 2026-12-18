@@ -131,6 +131,22 @@ markers:
 `,
   },
 
+  bitfield: {
+    description: 'Hardware register / CSR bitfield layout with bit ranges, access modes, and reset values',
+    defaultFile: 'bitfield.yaml',
+    content: `title: Control & Status Register (CSR)
+bits: 32
+legend: true
+fields:
+  - {bits: "31:24", name: VERSION, access: RO, reset: "0x01", type: op, desc: "Hardware IP revision"}
+  - {bits: "15:8", name: CLKDIV, access: RW, reset: "0x04", type: box, desc: "Clock prescaler divisor"}
+  - {bits: "3", name: IRQ_EN, access: RW, reset: 0, type: reg, desc: "Interrupt enable"}
+  - {bits: "2", name: BUSY, access: RO, reset: 0, type: op, desc: "Transaction in progress"}
+  - {bits: "1", name: /RESET, access: RW, reset: 1, type: reg, desc: "Active-low soft reset"}
+  - {bits: "0", name: EN, access: RW, reset: 0, type: reg, desc: "Peripheral enable"}
+`,
+  },
+
   config: {
     description: 'Starter hwdiagram.config.yaml with theme and reusable custom types',
     defaultFile: 'hwdiagram.config.yaml',

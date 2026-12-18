@@ -1,6 +1,6 @@
 # hwdiagram
 
-Textbook-style hardware block diagrams, finite state machines, and multi-rate timing diagrams from a short YAML spec. Uses [ELK](https://github.com/kieler/elkjs) for orthogonal datapath routing, [Graphviz](https://graphviz.org/) (`dot`) or circular layout for state machines, and physical-time waveforms for timing diagrams. Outputs SVG natively, with optional PNG/PDF export via `rsvg-convert`.
+Textbook-style hardware block diagrams, finite state machines, multi-rate timing diagrams, and register/bitfield maps from a short YAML spec. Uses [ELK](https://github.com/kieler/elkjs) for orthogonal datapath routing, [Graphviz](https://graphviz.org/) (`dot`) or circular/grid layout for state machines, physical-time waveforms for timing diagrams, and datasheet-style bit rulers for register maps. Outputs SVG natively, with optional PNG/PDF export via `rsvg-convert`.
 
 Requires Node.js >= 20. PNG and PDF rasterization requires `rsvg-convert` (`librsvg2-bin` on Debian/Ubuntu, `librsvg` via Homebrew).
 
@@ -84,7 +84,24 @@ markers:
   - {at: "i2s_sclk.rise[1]", label: MSB, pos: top, to: i2s_adc_sdat}
 ```
 
-Supports mixed clock domains, `clk.rise[k]` / `sig.change[-1]` expressions, bus values, tri-state `z`, `markers:`, `spans:`, and causal `arrows:`. See [examples/i2s_ain_timing.yaml](examples/i2s_ain_timing.yaml).
+Supports mixed clock domains, `clk.rise[k]` / `sig.change[-1]` expressions (including `/NEGATED` and hyphenated signal names), bus values, tri-state `z`, `markers:`, `spans:` (with optional translucent vertical `fill:` highlights), causal `arrows:`, and left-bracket signal `groups:`. See [examples/i2s_ain_timing.yaml](examples/i2s_ain_timing.yaml).
+
+### Bitfield & register maps
+
+Specs with `fields:` or `registers:` (or `mode: bitfield`) render datasheet-style register layouts, CSR banks, packet headers, and ISA instruction formats with bit rulers, hatched reserved gaps, auto-rotated narrow flag labels, access/reset annotations, and optional legends.
+
+```yaml
+title: Control Register (CTRL)
+bits: 32
+legend: true
+fields:
+  - {bits: "31:24", name: VERSION, access: RO, reset: "0x01", type: op}
+  - {bits: "15:8",  name: CLKDIV,  access: RW, reset: "0x04", type: box}
+  - {bits: "1",     name: /RESET,  access: RW, reset: 1,      type: reg}
+  - {bits: "0",     name: EN,      access: RW, reset: 0,      type: reg}
+```
+
+Supports explicit bit ranges (`"31:24"`, `"0"`) with overlap validation and automatic reserved gap filling, sequential widths (`width: 8`, `order: msb|lsb`), multi-lane wrapping (`lanes: 2`), multi-register tables (`registers:`), and `msbFirst: true|false`. See [examples/csr_bitfield.yaml](examples/csr_bitfield.yaml).
 
 ## Built-in blocks and themes
 
@@ -104,7 +121,7 @@ hwdiagram fmt      <spec.yaml|-> [--write|-w] [--check] [--fix] [--json]
 hwdiagram render   <spec.yaml|-> [more.yaml ...] [-o out.svg|out.png|out.pdf|-] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug] [--scale n]
 hwdiagram watch    <spec.yaml> [-o out.svg|out.png|out.pdf] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug] [--scale n] [--debounce ms]
 hwdiagram inspect  <spec.yaml|-> [--strict] [--theme name] [--config file] [--json]
-hwdiagram import   <yosys.json|-> [-o out.yaml] [--top name] [--json]
+hwdiagram import   <yosys.json|sim.vcd|-> [-o out.yaml] [--format yosys|vcd] [--top name] [--signals a,b] [--from t] [--to t] [--radix auto|hex|bin|dec] [--json]
 hwdiagram types | schema | describe [--json]
 hwdiagram mcp
 ```
@@ -114,14 +131,18 @@ hwdiagram mcp
 - `render --scale n` scales output SVG dimensions (default `1.6`, max `20`), which also controls raster DPI for `--png` and `--pdf`.
 - Exit codes: `0` ok, `1` invalid spec, `2` usage or I/O error, `3` `rsvg-convert` failure.
 
-### Import from Yosys
+### Import from Yosys or VCD
 
 ```sh
+# RTL netlist (Yosys JSON) -> datapath spec
 yosys -p "read_verilog top.v; proc; opt; write_json top.json"
 hwdiagram import top.json -o top.yaml [--top name]
+
+# Simulation waveform (IEEE 1364 VCD) -> timing spec
+hwdiagram import sim.vcd -o wave.yaml --signals clk,rst_n,data --from 100ns --to 500ns
 ```
 
-Use `proc; opt` (before `synth`) to keep word-level datapath cells, memories, submodules, bit slices, and reset/clock polarities.
+For Yosys, use `proc; opt` (before `synth`) to keep word-level datapath cells, memories, submodules, bit slices, and reset/clock polarities. For VCD, `hwdiagram import` auto-detects `.vcd` files, converts periodic 1-bit clocks to `freq:`/`period:`, formats multi-bit buses (`--radix auto|hex|bin|dec`), and slices any time window (`--from`/`--to`).
 
 ## Library
 
@@ -134,7 +155,7 @@ const { ok, svg, errors, warnings, model, metrics } = await render(yamlTextOrObj
 });
 ```
 
-Exports include `parse`, `validate`, `render`, `inspect`, `layout`, `renderSvg`, `format`, `formatSpec`, `fromYosys`, `describe`, `schema`, `REGISTRY`, `TYPES`, `THEMES`, and `DEFAULT_THEME`. TypeScript declarations are in [types/index.d.ts](types/index.d.ts) and the Draft 2020-12 JSON Schema is in [schema/hwdiagram.schema.json](schema/hwdiagram.schema.json).
+Exports include `parse`, `validate`, `render`, `inspect`, `layout`, `renderSvg`, `format`, `formatSpec`, `fromYosys`, `fromVcd`, `describe`, `schema`, `REGISTRY`, `TYPES`, `THEMES`, and `DEFAULT_THEME`. TypeScript declarations are in [types/index.d.ts](types/index.d.ts) and the Draft 2020-12 JSON Schema is in [schema/hwdiagram.schema.json](schema/hwdiagram.schema.json).
 
 ## MCP server
 

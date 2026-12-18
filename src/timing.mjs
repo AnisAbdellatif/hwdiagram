@@ -173,6 +173,7 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
         const p = parseTimeVal(s0.period, defUnit);
         if (!(p > 0)) err('bad-timing', `signal '${name}': period must be a positive time`, [...sp, 'period']);
         else if (periodNs === null) periodNs = p;
+        else warn('ignored-option', `signal '${name}': both freq and period specified; using freq`, [...sp, 'period']);
       }
       let duty = 0.5;
       if (s0.duty !== undefined) {
@@ -220,20 +221,18 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
 
   function parseOffset(term, path) {
     const s = term.trim();
-    const mul = /^([+-]?(?:\d+\.?\d*|\.\d+))\s*\*\s*([A-Za-z_][\w-]*)$/.exec(s)
-      || /^([+-]?(?:\d+\.?\d*|\.\d+))\s+([A-Za-z_][\w-]*)$/.exec(s)
-      || /^()(?:([A-Za-z_][\w-]*))$/.exec(s);
+    const tvFirst = parseTimeVal(s, defUnit);
+    if (tvFirst !== null) return tvFirst;
+    const mul = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*\*\s*([^\s.,:[\]\\]+)$/i.exec(s)
+      || /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s+([^\s.,:[\]\\]+)$/i.exec(s)
+      || /^()([^\s.,:[\]\\]+)$/.exec(s);
     if (mul) {
       const factor = mul[1] === '' ? 1 : Number(mul[1]), clkName = mul[2];
       if (Object.hasOwn(clocks, clkName)) return factor * clocks[clkName].periodNs;
       if (Object.hasOwn(signals, clkName)) { err('bad-timing', `'${clkName}' is not a clock signal (has no freq/period)`, path); return null; }
-      const tv = parseTimeVal(s, defUnit);
-      if (tv !== null) return tv;
       err('unknown-signal', `unknown clock '${clkName}' in offset '${s}'`, path, hint(clkName, Object.keys(clocks)));
       return null;
     }
-    const tv = parseTimeVal(s, defUnit);
-    if (tv !== null) return tv;
     err('bad-timing', `invalid time offset '${s}'`, path);
     return null;
   }
@@ -242,26 +241,13 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
     const ret = (t, sigName = null) => (returnRef ? (t === null ? null : { t, sigName }) : t);
     if (typeof expr === 'number' && Number.isFinite(expr)) return ret(tStart + expr * UNIT_NS[defUnit]);
     if (typeof expr !== 'string') { err('bad-timing', `expected a time expression, got ${JSON.stringify(expr)}`, path); return null; }
-    // Split trailing + / - offset outside [...] (keep e+ / e- scientific notation intact)
-    const split = /^\s*((?:[^[\]+-]|\[[^\]]*\])+?)\s*([+-])\s*([^+-]+?)\s*$/.exec(expr);
-    let baseStr = expr.trim(), offSign = 0, offStr = null;
-    if (split && !/[0-9.]e$/i.test(split[1])) {
-      baseStr = split[1];
-      offSign = split[2] === '+' ? 1 : -1;
-      offStr = split[3];
-    }
+    const trimmed = expr.trim();
+    let refSig = null, baseNs = null, offSign = 0, offStr = null;
 
-    let refSig = null;
-    let baseNs = parseTimeVal(baseStr, defUnit);
-    if (baseNs !== null) {
-      baseNs += tStart;
-    } else {
-      const em = /^([A-Za-z_][\w-]*)\.(rise|fall|change)(?:\[(-?\d+)\])?$/i.exec(baseStr);
-      if (!em) {
-        err('bad-timing', `invalid time expression '${expr}' (use e.g. '100ns', 'clk.rise[2]', or 'clk.fall[0] + 20ns')`, path);
-        return null;
-      }
-      const [, sigName, edgeKindRaw, idxStr] = em;
+    // Match signal-edge base first so hyphenated ('cs-n') and negated ('/CS') names stay intact.
+    const em = /^([^\s.,:[\]\\]+)\.(rise|fall|change)(?:\[(-?\d+)\])?(?:\s*([+-])\s*(.+))?$/i.exec(trimmed);
+    if (em) {
+      const [, sigName, edgeKindRaw, idxStr, sign, rest] = em;
       const edgeKind = edgeKindRaw.toLowerCase();
       let idx = idxStr !== undefined ? Number(idxStr) : 0;
       if (!Object.hasOwn(signals, sigName)) {
@@ -295,6 +281,20 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
           return null;
         }
         baseNs = matching[idx].t;
+      }
+      if (sign) { offSign = sign === '+' ? 1 : -1; offStr = rest; }
+    } else {
+      const tm = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?\s*(?:ps|ns|us|ms|s)?)(?:\s*([+-])\s*(.+))?$/i.exec(trimmed);
+      if (tm) {
+        const tv = parseTimeVal(tm[1], defUnit);
+        if (tv !== null) {
+          baseNs = tStart + tv;
+          if (tm[2]) { offSign = tm[2] === '+' ? 1 : -1; offStr = tm[3]; }
+        }
+      }
+      if (baseNs === null) {
+        err('bad-timing', `invalid time expression '${expr}' (use e.g. '100ns', 'clk.rise[2]', or 'clk.fall[0] + 20ns')`, path);
+        return null;
       }
     }
 
@@ -443,10 +443,11 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
       err('bad-option', `span #${i + 1}: pos must be 'top', 'bottom', or a signal name`, [...mp, 'pos'], hint(String(pos), [...MARKER_POS, ...sigNames]));
     }
     const color = optColour(s0.color, '#2563eb', `span #${i + 1}`, [...mp, 'color']);
+    const fill = optColour(s0.fill, null, `span #${i + 1}`, [...mp, 'fill']);
     if (t0 !== null && t1 !== null) {
       const a = Math.min(t0, t1), b = Math.max(t0, t1);
       if (b - a <= EPS) warn('bad-timing', `span #${i + 1}: zero-width interval`, mp);
-      spans.push({ t0: a, t1: b, label, pos, color, path: mp });
+      spans.push({ t0: a, t1: b, label, pos, color, ...(fill && { fill }), path: mp });
     }
   });
 
@@ -498,10 +499,11 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
     for (const e of allEvs) {
       if (e.explicit && outOfRange(e.t)) warn('timing-out-of-range', `signal '${name}': event at ${Math.round(e.t * 100) / 100}ns falls outside [${tStart}, ${tEnd}]ns`, e.path);
     }
-    const evs = allEvs.filter((e) => e.t >= tStart - EPS && e.t <= tEnd + EPS);
     const segments = [];
     let cur = sig.init, curT = tStart;
-    for (const ev of evs) {
+    for (const ev of allEvs) {
+      if (ev.t < tStart - EPS) { cur = ev.val; continue; }
+      if (ev.t > tEnd + EPS) break;
       const t = Math.max(tStart, Math.min(tEnd, ev.t));
       if (t - curT > EPS) segments.push({ t0: curT, t1: t, ...cur });
       cur = ev.val;
@@ -531,23 +533,46 @@ export function layoutTiming(model) {
     if (w > maxLabelW) maxLabelW = w;
   }
 
+  const sigIndex = new Map(signals.map((s, i) => [s.name, i]));
+  const rawGroups = Object.values(model.groups ?? {});
+  const parentMap = model.parent ?? {};
+  const timingGroups = [];
+  for (const grp of rawGroups) {
+    const indices = [];
+    for (const s of signals) {
+      for (let p = parentMap[s.name]; p; p = parentMap[p]) {
+        if (p === grp.name) { indices.push(sigIndex.get(s.name)); break; }
+      }
+    }
+    if (!indices.length) continue;
+    timingGroups.push({ group: grp, minIdx: Math.min(...indices), maxIdx: Math.max(...indices) });
+  }
+  const hasGroups = timingGroups.length > 0;
+  const groupGutterW = hasGroups ? Math.max(22, labelSz + 14) : 0;
+
   let minPeriodNs = Infinity;
   for (const s of signals) if (s.kind === 'clock' && !s.dense && s.periodNs < minPeriodNs) minPeriodNs = s.periodNs;
   const minTraceW = Number.isFinite(minPeriodNs) ? Math.min(1800, Math.max(680, (time.durationNs / minPeriodNs) * 10)) : 680;
   const traceW = time.width ?? minTraceW;
-  const traceX = maxLabelW + 18;
+  const traceX = groupGutterW + maxLabelW + 18;
   const xOf = (tNs) => traceX + ((tNs - time.startNs) / time.durationNs) * traceW;
   const msz = Math.max(9, labelSz - 0.5), ssz = Math.max(9, subSz);
 
   // Compute non-overlapping lane assignments for markers and spans ahead of row Y placement
-  const packMarkers = (pos) => {
-    const items = markers.filter((m) => m.pos === pos && m.label && m.t >= time.startNs - EPS && m.t <= time.endNs + EPS)
-      .map((m) => { const mx = xOf(m.t), w = measure(m.label, msz); return { m, x0: mx - w / 2, x1: mx + w / 2 }; });
+  const firstSig = signals[0]?.name, lastSig = signals.at(-1)?.name;
+  const packMarkerList = (list) => {
+    const items = list.map((m) => { const mx = xOf(m.t), w = measure(m.label, msz); return { m, x0: mx - w / 2, x1: mx + w / 2 }; });
     const { lanes, count } = packLanes(items, 6);
     const map = new Map();
     items.forEach((it, idx) => map.set(it.m, lanes[idx]));
     return { map, count };
   };
+  const visibleMarkers = markers.filter((m) => m.label && m.t >= time.startNs - EPS && m.t <= time.endNs + EPS);
+  const topMarkers = packMarkerList(visibleMarkers.filter((m) => m.pos === 'top' && (!m.from || m.from === firstSig)));
+  const botMarkers = packMarkerList(visibleMarkers.filter((m) => m.pos === 'bottom' && (!m.to || m.to === lastSig)));
+  const rowTopMarkers = new Map(signals.map((s) => [s.name, packMarkerList(visibleMarkers.filter((m) => m.pos === 'top' && m.from === s.name && s.name !== firstSig))]));
+  const rowBotMarkers = new Map(signals.map((s) => [s.name, packMarkerList(visibleMarkers.filter((m) => m.pos === 'bottom' && m.to === s.name && s.name !== lastSig))]));
+
   const packSpans = (pos) => {
     const items = spans.filter((sp) => sp.pos === pos && sp.t1 >= time.startNs - EPS && sp.t0 <= time.endNs + EPS)
       .map((sp) => {
@@ -561,7 +586,6 @@ export function layoutTiming(model) {
     return { map, count };
   };
 
-  const topMarkers = packMarkers('top'), botMarkers = packMarkers('bottom');
   const topSpans = packSpans('top'), botSpans = packSpans('bottom');
   const rowSpans = new Map(signals.map((s) => [s.name, packSpans(s.name)]));
 
@@ -569,7 +593,10 @@ export function layoutTiming(model) {
   const topY = 6 + (topMarkers.count ? 22 + (topMarkers.count - 1) * 16 : 0) + (topSpans.count ? topSpans.count * 18 + 4 : 0);
   let y = topY;
   const rows = signals.map((s, i) => {
-    const extraTop = rowSpans.get(s.name)?.count ? 10 + rowSpans.get(s.name).count * 16 : 0;
+    const spanTop = rowSpans.get(s.name)?.count ? 10 + rowSpans.get(s.name).count * 16 : 0;
+    const mkTop = rowTopMarkers.get(s.name)?.count ? 6 + rowTopMarkers.get(s.name).count * 16 : 0;
+    const prevMkBot = i > 0 && rowBotMarkers.get(signals[i - 1].name)?.count ? 6 + rowBotMarkers.get(signals[i - 1].name).count * 16 : 0;
+    const extraTop = spanTop + mkTop + prevMkBot;
     if (i > 0) y += rowGap + extraTop;
     else y += extraTop;
     const r = { id: s.name, signal: s, x: traceX, y, width: traceW, height: rowH, yTop: y, yMid: y + rowH / 2, yBot: y + rowH };
@@ -577,10 +604,14 @@ export function layoutTiming(model) {
     return r;
   });
   const botY = rows.length ? rows.at(-1).yBot : topY + rowH;
-  const children = rows.map((r) => ({ id: r.id, x: 0, y: r.y, width: Math.max(0, traceX - 6), height: rowH }));
+  const children = rows.map((r) => ({ id: r.id, x: groupGutterW, y: r.y, width: Math.max(0, traceX - groupGutterW - 6), height: rowH }));
+  const laidGroups = timingGroups.map((tg) => {
+    const r0 = rows[tg.minIdx], r1 = rows[tg.maxIdx];
+    return { id: tg.group.name, group: tg.group, x: 0, y: r0.yTop - 3, width: traceX + traceW, height: (r1.yBot + 3) - (r0.yTop - 3), yTop: r0.yTop, yBot: r1.yBot };
+  });
   return {
-    id: 'root', mode: 'timing', children, groups: [], edges: [], rows, traceX, traceW, topY, botY,
-    topMarkers, botMarkers, topSpans, botSpans, rowSpans, labelSz, subSz, warnings: [],
+    id: 'root', mode: 'timing', children, groups: laidGroups, edges: [], rows, traceX, traceW, topY, botY, groupGutterW,
+    topMarkers, botMarkers, rowTopMarkers, rowBotMarkers, topSpans, botSpans, rowSpans, labelSz, subSz, warnings: [],
   };
 }
 
@@ -606,7 +637,7 @@ export function renderTimingSvg(g, model, info, opts) {
   const cx = svgContext(model, info);
   const { S, esc, t, ext, text, el, marker: arrowMarker } = cx;
   const { time, markers, spans, arrows } = model.timing;
-  const { rows, traceX, traceW, topY, botY, topMarkers, botMarkers, topSpans, botSpans, rowSpans, labelSz, subSz } = g;
+  const { rows, traceX, traceW, topY, botY, groupGutterW = 0, topMarkers, botMarkers, rowTopMarkers, rowBotMarkers, topSpans, botSpans, rowSpans, labelSz, subSz } = g;
   const xOf = (tNs) => traceX + ((tNs - time.startNs) / time.durationNs) * traceW;
   const rowByName = new Map(rows.map((r) => [r.id, r]));
   if (!rows.length) ext(0, topY);
@@ -637,6 +668,49 @@ export function renderTimingSvg(g, model, info, opts) {
     }
     if (bandsSvg) body += `<g class="hwdiagram-timing-bands">${bandsSvg}</g>`;
     if (linesSvg) body += `<g class="hwdiagram-timing-grid">${linesSvg}</g>`;
+  }
+
+  // 1b. Optional signal groups (subtle row tint + left bracket & label)
+  if (g.groups?.length && rows.length) {
+    let grpSvg = '';
+    for (const gn of g.groups) {
+      const grp = gn.group;
+      const strokeCol = grp.stroke != null ? esc(grp.stroke) : t.groupStroke;
+      const dashAttr = grp.dash != null ? ` stroke-dasharray="${esc(grp.dash)}"` : '';
+      let gInner = '';
+      if (grp.fill != null) {
+        gInner += S`<rect x="${traceX}" y="${gn.yTop - 3}" width="${traceW}" height="${gn.yBot - gn.yTop + 6}" fill="${esc(grp.fill)}" opacity="0.22"/>`;
+      }
+      const bx = groupGutterW - 4;
+      gInner += S`<path d="M${bx + 4} ${gn.yTop} H${bx} V${gn.yBot} H${bx + 4}" fill="none" stroke="${strokeCol}" stroke-width="1.3"${dashAttr}/>`;
+      const gyMid = (gn.yTop + gn.yBot) / 2;
+      const gsz = Math.max(8.5, subSz);
+      const spanH = gn.yBot - gn.yTop;
+      const lw = measure(grp.label, gsz);
+      if (spanH >= lw + 4) {
+        gInner += text(bx - 5, gyMid + gsz * 0.35, grp.label, { a: 'middle', sz: gsz, bold: true, rotate: -90 });
+      } else {
+        gInner += text(bx - 5, gyMid + gsz * 0.35, grp.label, { a: 'end', sz: gsz, bold: true });
+      }
+      ext(0, gn.yTop - 3); ext(traceX + traceW, gn.yBot + 3);
+      grpSvg += el('group', grp.name, gInner, grp.label);
+    }
+    body += grpSvg;
+  }
+
+  // 1c. Optional shaded vertical highlight bands for spans with `fill:`
+  {
+    let hlSvg = '';
+    for (const sp of spans) {
+      if (!sp.fill || sp.t1 < time.startNs - EPS || sp.t0 > time.endNs + EPS) continue;
+      const x0 = xOf(Math.max(time.startNs, sp.t0)), x1 = xOf(Math.min(time.endNs, sp.t1));
+      if (x1 - x0 <= 1) continue;
+      const r = rowByName.get(sp.pos);
+      const y0 = r ? r.yTop - 3 : topY - 6;
+      const y1 = r ? r.yBot + 3 : botY + 6;
+      hlSvg += S`<rect x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}" fill="${esc(sp.fill)}" opacity="0.18"/>`;
+    }
+    if (hlSvg) body += `<g class="hwdiagram-timing-highlights">${hlSvg}</g>`;
   }
 
   // Optional time ruler ticks (below botY)
@@ -751,9 +825,13 @@ export function renderTimingSvg(g, model, info, opts) {
     const fromRow = m.from ? rowByName.get(m.from) : null;
     const toRow = m.to ? rowByName.get(m.to) : null;
     const isTop = m.pos === 'top';
-    const lane = (isTop ? topMarkers.map.get(m) : botMarkers.map.get(m)) ?? 0;
-    const y0 = fromRow ? fromRow.yTop - 4 : (isTop ? topY - 12 - lane * 16 : topY - 4);
-    const y1 = toRow ? toRow.yBot + 6 : (isTop ? botY + 6 : botMarkerY + lane * 16);
+    const isRowTop = isTop && fromRow && m.from !== rows[0]?.id;
+    const isRowBot = !isTop && toRow && m.to !== rows.at(-1)?.id;
+    const lane = (isRowTop ? rowTopMarkers?.get(m.from)?.map.get(m)
+      : isRowBot ? rowBotMarkers?.get(m.to)?.map.get(m)
+        : isTop ? topMarkers.map.get(m) : botMarkers.map.get(m)) ?? 0;
+    const y0 = isRowTop ? fromRow.yTop - 4 - lane * 16 : fromRow ? fromRow.yTop - 4 : (isTop ? topY - 12 - lane * 16 : topY - 4);
+    const y1 = isRowBot ? toRow.yBot + 6 + lane * 16 : toRow ? toRow.yBot + 6 : (isTop ? botY + 6 : botMarkerY + lane * 16);
     ext(mx, y0); ext(mx, y1);
     let mSvg = S`<line x1="${mx}" y1="${y0}" x2="${mx}" y2="${y1}" stroke="${esc(m.color)}" stroke-width="1.2" stroke-dasharray="${esc(m.dash)}"/>`;
     if (m.label) {

@@ -2,7 +2,7 @@
 import { REGISTRY, SHAPES } from './registry.mjs';
 import { THEMES } from './themes.mjs';
 import { DEFAULT_THEME } from './measure.mjs';
-import { DATAPATH_KEYS, FSM_KEYS, TIMING_KEYS, TIME_UNITS, GROUP_SHAPES, LAYOUT, MAX_LAYER, MODES, MODULE_KEYS, SIDES, STATE_SHAPES } from './grammar.mjs';
+import { DATAPATH_KEYS, FSM_KEYS, TIMING_KEYS, BITFIELD_KEYS, TIME_UNITS, GROUP_SHAPES, LAYOUT, MAX_LAYER, MODES, MODULE_KEYS, SIDES, STATE_SHAPES } from './grammar.mjs';
 
 const width = { type: 'integer', minimum: 1 };
 const optSchema = (kind) => ({
@@ -95,7 +95,7 @@ export function schema() {
       title: { type: ['string', 'number'] },
       caption: { type: ['string', 'number'], description: 'label or text rendered underneath the diagram' },
       notes: { type: 'string', description: 'free text kept in the model (not drawn)' },
-      mode: { enum: MODES, description: 'diagram mode (auto-detected as fsm when states/transitions are present, or timing when time/signals/markers are present)' },
+      mode: { enum: MODES, description: 'diagram mode (auto-detected as fsm when states/transitions are present, timing when time/signals/markers are present, or bitfield when fields/registers are present)' },
       inputs: { type: 'object', additionalProperties: ioEntry, description: 'name: bit width or {width, label?, side?}' },
       outputs: { type: 'object', additionalProperties: ioEntry, description: 'name: bit width or {width, label?, side?}' },
       blocks: {
@@ -263,6 +263,7 @@ export function schema() {
             label: { type: ['string', 'number'] },
             pos: { type: 'string' },
             color: { type: 'string' },
+            fill: { type: 'string', description: 'optional translucent vertical highlight fill across the span window' },
           },
         },
       },
@@ -281,19 +282,95 @@ export function schema() {
           },
         },
       },
+      bits: { type: 'integer', minimum: 1, maximum: 256, description: 'bitfield mode: register width in bits (1..256)' },
+      lanes: { type: 'integer', minimum: 1, maximum: 16, description: 'bitfield mode: number of stacked rows per register (1..16)' },
+      msbFirst: { type: 'boolean', description: 'bitfield mode: MSB on the left (default true) or LSB on the left (false)' },
+      order: { enum: ['msb', 'lsb'], description: 'bitfield mode: packing order for sequential width fields (default msb)' },
+      bitWidth: { type: 'number', minimum: 10, maximum: 80, description: 'bitfield mode: column width per bit in px (10..80)' },
+      legend: { type: 'boolean', description: 'bitfield mode: render a field description table below the diagram' },
+      fields: {
+        type: 'array',
+        description: 'bitfield mode: field list for a single register',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            name: { type: ['string', 'number', 'null'] },
+            label: { type: ['string', 'number', 'null'] },
+            bits: { type: ['integer', 'string'], description: "bit range like '31:24' or '0', or sequential integer width" },
+            width: { type: 'integer', minimum: 1, maximum: 256 },
+            range: { type: ['integer', 'string'], description: "explicit bit range like '31:24' or bit index 0" },
+            access: { type: 'string', description: 'access mode badge (e.g. RW, RO, WO, W1C)' },
+            reset: { type: ['string', 'number'], description: 'reset value annotation' },
+            attr: { oneOf: [{ type: 'string' }, { type: 'number' }, { type: 'array', items: { type: ['string', 'number'] } }] },
+            desc: { type: 'string', description: 'field description (shown in hover tooltip and optional legend)' },
+            reserved: { type: 'boolean' },
+            type: { enum: ['box', 'reg', 'op', 'gate', 'muted'] },
+            fill: { type: 'string' },
+            stroke: { type: 'string' },
+            dash: dashSchema,
+            rotate: { type: 'boolean', description: 'rotate narrow field label vertically by -90 deg' },
+          },
+        },
+      },
+      registers: {
+        description: 'bitfield mode: list or mapping of stacked registers',
+        oneOf: [
+          {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['fields'],
+              properties: {
+                name: { type: 'string' },
+                label: { type: ['string', 'number'] },
+                offset: { type: ['string', 'number'] },
+                bits: { type: 'integer', minimum: 1, maximum: 256 },
+                lanes: { type: 'integer', minimum: 1, maximum: 16 },
+                msbFirst: { type: 'boolean' },
+                order: { enum: ['msb', 'lsb'] },
+                fields: { $ref: '#/properties/fields' },
+              },
+            },
+          },
+          {
+            type: 'object',
+            additionalProperties: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['fields'],
+              properties: {
+                name: { type: 'string' },
+                label: { type: ['string', 'number'] },
+                offset: { type: ['string', 'number'] },
+                bits: { type: 'integer', minimum: 1, maximum: 256 },
+                lanes: { type: 'integer', minimum: 1, maximum: 16 },
+                msbFirst: { type: 'boolean' },
+                order: { enum: ['msb', 'lsb'] },
+                fields: { $ref: '#/properties/fields' },
+              },
+            },
+          },
+        ],
+      },
     },
     allOf: [
       {
         if: { anyOf: [{ properties: { mode: { const: 'fsm' } }, required: ['mode'] }, { required: ['states'] }, { required: ['transitions'] }] },
-        then: { not: { anyOf: [...DATAPATH_KEYS, ...TIMING_KEYS].map((k) => ({ required: [k] })) } },
+        then: { not: { anyOf: [...DATAPATH_KEYS, ...TIMING_KEYS, ...BITFIELD_KEYS].map((k) => ({ required: [k] })) } },
       },
       {
         if: { anyOf: [{ properties: { mode: { const: 'datapath' } }, required: ['mode'] }, ...DATAPATH_KEYS.map((k) => ({ required: [k] }))] },
-        then: { not: { anyOf: [...FSM_KEYS, ...TIMING_KEYS].map((k) => ({ required: [k] })) } },
+        then: { not: { anyOf: [...FSM_KEYS, ...TIMING_KEYS, ...BITFIELD_KEYS].map((k) => ({ required: [k] })) } },
       },
       {
         if: { anyOf: [{ properties: { mode: { const: 'timing' } }, required: ['mode'] }, ...TIMING_KEYS.map((k) => ({ required: [k] }))] },
-        then: { not: { anyOf: [...DATAPATH_KEYS, ...FSM_KEYS].map((k) => ({ required: [k] })) } },
+        then: { not: { anyOf: [...DATAPATH_KEYS, ...FSM_KEYS, ...BITFIELD_KEYS].map((k) => ({ required: [k] })) } },
+      },
+      {
+        if: { anyOf: [{ properties: { mode: { const: 'bitfield' } }, required: ['mode'] }, ...BITFIELD_KEYS.map((k) => ({ required: [k] }))] },
+        then: { not: { anyOf: [...DATAPATH_KEYS, ...FSM_KEYS, ...TIMING_KEYS].map((k) => ({ required: [k] })) } },
       },
     ],
   };

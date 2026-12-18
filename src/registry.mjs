@@ -274,14 +274,15 @@ export const REGISTRY = {
   },
   pipereg: {
     options: { lanes: 'int', clk: 'clock' }, clocks: ['clk'], label: () => '',
-    ports: (b) => ({ W: idx('in', b.lanes, 1), E: idx('out', b.lanes, 1), S: ['clk'] }), dirs: sideDirs,
+    ports: (b) => ({ W: idx('in', b.lanes, 1), E: idx('out', b.lanes, 1), S: b.clk === false ? [] : ['clk'] }), dirs: sideDirs,
     widths: () => ({ clk: 1 }),
     widthGroups: (b) => idx('in', b.lanes, 1).map((name, i) => [name, `out${i}`]),
     size: (b, { f }) => [Math.max(28, measure(b.label, f.op) + 18),
       Math.max(64, 24 * Math.max(b.ports.W.length, b.ports.E.length) + 28) + (b.label ? f.op + extraH(b.label, f.op) + 6 : 0)],
     margins: (b, fs) => ({ top: b.label ? fonts(fs).op + extraH(b.label, fonts(fs).op) + 8 : 6, bottom: 14 }),
-    draw: marked((c, { x, y, w, h }, b) => c.S`<rect x="${x}" y="${y}" width="${w}" height="${h}" ${c.paint(b, c.t.reg)}/>`
-      + (b.label ? c.text(x + w / 2, y + c.f.op + 4 + extraH(b.label, c.f.op) / 2, b.label, { sz: c.f.op }) : '')),
+    draw: marked((c, { x, y, w, h, ports }, b) => c.S`<rect x="${x}" y="${y}" width="${w}" height="${h}" ${c.paint(b, c.t.reg)}/>`
+      + (b.label ? c.text(x + w / 2, y + c.f.op + 4 + extraH(b.label, c.f.op) / 2, b.label, { sz: c.f.op }) : '')
+      + (!ports.some((p) => isClock(b, p)) ? triangle(c, b, 'S', x + w / 2, y + h) : '')),
     example: 'blocks: {stage: {type: pipereg, lanes: 2}}',
     doc: 'pipeline register, inN -> outN per lane (1..16, default 1), shared clk',
   },

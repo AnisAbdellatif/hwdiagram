@@ -1,0 +1,151 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { render, validate, inspect, format } from '../src/index.mjs';
+import { run } from '../src/cli.mjs';
+
+test('bitfield: examples/csr_bitfield.yaml validates cleanly and renders crisp SVG with legend and overlines', async () => {
+  const yaml = readFileSync(new URL('../examples/csr_bitfield.yaml', import.meta.url), 'utf8');
+  const v = validate(yaml);
+  assert.equal(v.ok, true, JSON.stringify(v.errors));
+  assert.deepEqual(v.warnings, []);
+
+  const r = await render(yaml);
+  assert.equal(r.ok, true, JSON.stringify(r.errors));
+  assert.equal(r.model.mode, 'bitfield');
+  assert.ok(r.svg.includes('hwdiagram-register'));
+  assert.ok(r.svg.includes('hwdiagram-field'));
+  assert.ok(r.svg.includes('hwdiagram-bitfield-legend'));
+  assert.ok(r.svg.includes('<pattern id='));
+  assert.ok(r.svg.includes('text-decoration="overline">RESET</tspan>'));
+  assert.ok(r.svg.includes('BAUD_DIV'));
+  assert.ok(r.svg.includes('0x00'));
+  assert.ok(r.svg.includes('0x04'));
+  assert.equal(r.metrics.labelCollisions, 0);
+  assert.equal(r.metrics.droppedLabels, 0);
+});
+
+test('bitfield: sequential width mode (msb and lsb order), msbFirst: false, and multi-lane splitting', async () => {
+  // RISC-V R-type sequential widths (MSB-first packing)
+  const rv = await render({
+    title: 'RV32I R-Type',
+    bits: 32,
+    fields: [
+      { width: 7, name: 'funct7', type: 'op' },
+      { width: 5, name: 'rs2', type: 'box' },
+      { width: 5, name: 'rs1', type: 'box' },
+      { width: 3, name: 'funct3', type: 'op' },
+      { width: 5, name: 'rd', type: 'reg' },
+      { width: 7, name: 'opcode', type: 'gate' },
+    ],
+  });
+  assert.equal(rv.ok, true, JSON.stringify(rv.errors));
+  const rf = rv.model.bitfield.registers[0].fields;
+  assert.deepEqual(rf.map((f) => [f.name, f.hi, f.lo]), [
+    ['funct7', 31, 25], ['rs2', 24, 20], ['rs1', 19, 15], ['funct3', 14, 12], ['rd', 11, 7], ['opcode', 6, 0],
+  ]);
+
+  // WaveDrom-style LSB-first packing with integer `bits:` and 64-bit 2-lane wrapping crossing lane boundary
+  const multi = await render({
+    title: '64-bit Packet Header',
+    theme: 'dark',
+    bits: 64,
+    lanes: 2,
+    order: 'lsb',
+    msbFirst: false,
+    fields: [
+      { bits: 8, name: 'FLAGS', access: 'RW', reset: 0 },
+      { bits: 32, name: 'PAYLOAD_ADDR', type: 'box' }, // spans lane 0 (bits 8..31) and lane 1 (bits 32..39)
+      { bits: 24, name: 'TAG', type: 'op' },
+    ],
+  });
+  assert.equal(multi.ok, true, JSON.stringify(multi.errors));
+  assert.ok(multi.svg.includes('PAYLOAD_ADDR[23:0]'));
+  assert.ok(multi.svg.includes('PAYLOAD_ADDR[31:24]'));
+  assert.equal(multi.metrics.labelCollisions, 0);
+});
+
+test('bitfield: mapping-form registers, inspect(), formatSpec --fix, --debug, and init template', async () => {
+  const spec = {
+    title: 'Timer',
+    bits: 16,
+    registers: {
+      CFG: {
+        offset: '0x00',
+        fields: [
+          { range: '15:8', name: 'PRESCALE', access: 'RW', reset: 1 },
+          { range: 0, name: 'EN', access: 'RW', reset: 0, attr: ['Active high'] },
+        ],
+      },
+    },
+  };
+  const ins = await inspect(spec);
+  assert.equal(ins.ok, true);
+  assert.equal(ins.mode, 'bitfield');
+  assert.equal(ins.registers.length, 1);
+  assert.equal(ins.registers[0].name, 'CFG');
+  assert.equal(ins.registers[0].bits, 16);
+  // Gap [7:1] auto-filled as reserved
+  assert.ok(ins.registers[0].fields.some((f) => f.reserved && f.hi === 7 && f.lo === 1));
+
+  const dbg = await render(spec, { debug: true });
+  assert.equal(dbg.ok, true);
+  assert.ok(dbg.svg.includes('hwdiagram-debug'));
+
+  const fixRes = format('mode: bitfield\nbts: 8\nfield:\n  - {range: "7:0", nam: DATA, acces: RW}\n', { fix: true });
+  assert.equal(fixRes.ok, true);
+  assert.equal(fixRes.changed, true);
+  assert.equal(validate(fixRes.text).ok, true, JSON.stringify(validate(fixRes.text).errors));
+
+  let out = '';
+  const code = await run(['init', '-', '-t', 'bitfield'], { stdout: { write: (s) => { out += s; return true; } } });
+  assert.equal(code, 0);
+  assert.equal(validate(out).ok, true, JSON.stringify(validate(out).errors));
+});
+
+test('bitfield: diagnostics catch overlaps, out-of-range bits, mixed range/width, mixed-mode, and ignored options', () => {
+  const ov = validate({
+    bits: 16,
+    fields: [
+      { bits: '7:0', name: 'A' },
+      { bits: '11:4', name: 'B' },
+    ],
+  });
+  assert.equal(ov.ok, false);
+  assert.ok(ov.errors.some((e) => e.code === 'bit-overlap'));
+
+  const oor = validate({
+    bits: 8,
+    fields: [{ bits: '15:8', name: 'HIGH' }],
+  });
+  assert.equal(oor.ok, false);
+  assert.ok(oor.errors.some((e) => e.code === 'bad-bitfield'));
+
+  const mixKind = validate({
+    bits: 16,
+    fields: [
+      { bits: '15:8', name: 'HI' },
+      { width: 8, name: 'LO' },
+    ],
+  });
+  assert.equal(mixKind.ok, false);
+  assert.ok(mixKind.errors.some((e) => e.code === 'bad-bitfield'));
+
+  const mixMode = validate({
+    mode: 'bitfield',
+    inputs: { a: 8 },
+    fields: [{ width: 8, name: 'X' }],
+  });
+  assert.equal(mixMode.ok, false);
+  assert.ok(mixMode.errors.some((e) => e.code === 'mixed-mode'));
+
+  const warns = validate({
+    bits: 8,
+    layout: { direction: 'right' },
+    groups: { g: { members: [] } },
+    fields: [{ width: 8, name: 'DATA' }],
+  });
+  assert.equal(warns.ok, true);
+  assert.ok(warns.warnings.some((w) => w.code === 'ignored-option' && w.path === 'layout'));
+  assert.ok(warns.warnings.some((w) => w.code === 'ignored-option' && w.path === 'groups'));
+});

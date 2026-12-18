@@ -37,7 +37,10 @@ test('schema() covers new spec constructs, limits, mode exclusivity, and $id', (
   assert.ok(s.properties.layout.properties.alignLabels);
   assert.ok(s.properties.modules.additionalProperties.properties.groups);
   assert.ok(s.properties.modules.additionalProperties.properties.types);
-  assert.equal(s.allOf.length, 3);
+  assert.ok(s.properties.fields);
+  assert.ok(s.properties.registers);
+  assert.ok(s.properties.spans.items.properties.fill);
+  assert.equal(s.allOf.length, 4);
 });
 
 test('describe() covers core datapath, FSM, layout, module, and block features', () => {

@@ -1,6 +1,7 @@
 // FSM layout (layout.engine: grid): states on grid cells placed by seeded simulated annealing, transitions as
 // straight lines or arcs, self-loops on the freest side, labels placed greedily. Returns layoutDot's graph shape.
 import { measure, extraH } from './measure.mjs';
+import { stateLayer } from './dot.mjs';
 
 const rng = (seed) => () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 const cross = (a, b, c, d) => {   // proper segment intersection
@@ -54,7 +55,15 @@ function place(n, links, initial, groups, layer, { ux, uy, vert }, full) {
     const W = (c1 - c0) * ux + ux, H = (r1 - r0) * uy + uy, ar = vert ? H / W : W / H;
     let s = Q(0.15 * W * H + 4 * Math.max(0, Math.log(ar / 1.9), Math.log(1.2 / ar)));
     if (initial >= 0) s += Q(3 * ((col[initial] - c0) + 0.3 * (row[initial] - r0)));
-    for (let i = 0; i < n; i++) if (layer[i]) s += Q(6 * (layer[i] === 'first' ? col[i] - c0 : c1 - col[i]));
+    for (let i = 0; i < n; i++) {
+      if (layer[i] === 'first') s += Q(6 * (col[i] - c0));
+      else if (layer[i] === 'last') s += Q(6 * (c1 - col[i]));
+    }
+    for (let i = 0; i < n; i++) if (typeof layer[i] === 'number') {
+      for (let j = 0; j < n; j++) if (typeof layer[j] === 'number' && layer[i] < layer[j] && col[i] >= col[j]) {
+        s += Q(6 * (col[i] - col[j] + 1));
+      }
+    }
     groups.forEach((g, k) => {   // contiguous groups: no outsider inside the members' bbox
       let gx0 = 1e9, gx1 = -1e9, gy0 = 1e9, gy1 = -1e9;
       for (const m of g) { gx0 = Math.min(gx0, col[m]); gx1 = Math.max(gx1, col[m]); gy0 = Math.min(gy0, row[m]); gy1 = Math.max(gy1, row[m]); }
@@ -159,9 +168,13 @@ export function layoutGrid(model, size, f, dir, test = {}) {
 
   // ---------- 1. placement (canonical frame), then map cells to the drawing direction ----------
   const vert = dir === 'DOWN' || dir === 'UP', flip = dir === 'LEFT' || dir === 'UP';
-  const HG = 90, VG = 80;   // minimum gaps between cells (room for labels / loops)
+  const lay = model.layout ?? {};
+  const DENS = { compact: [64, 58], normal: [90, 80], wide: [124, 108] };
+  const [dHG, dVG] = DENS[lay.density] ?? DENS.normal;
+  const HG = lay.spacing != null ? Math.max(40, Math.round(lay.spacing * 1.5)) : dHG;
+  const VG = lay.spacing != null ? Math.max(36, Math.round(lay.spacing * 1.35)) : dVG;   // minimum gaps between cells (room for labels / loops)
   const avg = (k) => sizes.reduce((s, z) => s + z[k], 0) / n, ratio = (avg(0) + HG) / (avg(1) + VG);
-  const layer = names.map((nm) => model.states[nm].layer);
+  const layer = names.map((nm) => stateLayer(model, model.states[nm]));
   const cells = place(n, links, names.findIndex((nm) => model.states[nm].initial), groupList.map((G) => G.mem), layer,
     vert ? { ux: 1, uy: ratio, vert } : { ux: ratio, uy: 1, vert }, test.fullCost);
   const maxC = Math.max(...cells.map((p) => p[0]));
@@ -311,7 +324,7 @@ export function layoutGrid(model, size, f, dir, test = {}) {
 
   const center = (b) => ({ x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2, width: 0, height: 0 });
   return {
-    id: 'root', mode: 'fsm',
+    id: 'root', mode: 'fsm', engine: 'grid', warnings: [],
     children: nodes.map((nd) => ({ id: nd.name, x: nd.cx - nd.w / 2, y: nd.cy - nd.h / 2, width: nd.w, height: nd.h, state: nd.s })),
     groups,
     edges: [...routed.map((e) => ({ id: `t${e.i}`, transition: e.tr, curve: e.P, ...(labOf.get(e) && { labels: [center(labOf.get(e))] }) })),

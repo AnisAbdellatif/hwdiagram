@@ -122,7 +122,7 @@ function parseNet(line) {
   if (typeof line !== 'string') return null;
   let style = '';
   const stripped = line.replace(/\s*(\{([^{}]*)\})\s*$/, (all, full, body, off, whole) => {
-    const items = body.split(',').map((x) => x.trim()).filter(Boolean);
+    const items = body.split(/,(?![^()]*\))/).map((x) => x.trim()).filter(Boolean);
     // match spec.mjs: after ': label', braces without style words are label text (e.g. Verilog {hdr, data})
     if (whole.slice(0, off).replace(/\[[^\]]*\]/g, '').includes(':')
       && !items.some((it) => STYLE_WORDS.includes(it) || /^colou?r\s*=/.test(it))) return all;

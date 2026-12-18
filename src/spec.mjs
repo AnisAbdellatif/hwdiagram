@@ -4,8 +4,9 @@ import { DEFAULT_THEME } from './measure.mjs';
 import { REGISTRY, TYPES, SHAPES } from './registry.mjs';
 import { THEMES } from './themes.mjs';
 import { expandModules, expandedOwner, EXPANSION } from './modules.mjs';
-import { COMMON_KEYS, TOP_KEYS, MODES, STATE_SHAPES, GROUP_SHAPES, STATE_KEYS, DATAPATH_KEYS, FSM_KEYS, TIMING_KEYS, LAYOUT, LAYOUT_KEYS, GROUP_KEYS, IO_KEYS, PORT_LIST_KEYS, MAX_LAYER, okLayer, NET_STYLES, SIDES, SIDE_ALIAS, sideOf, XML_BAD, isObj, okWidth, badName, BAD_NAME_HINT, closest, fmtPath as fmt } from './grammar.mjs';
+import { COMMON_KEYS, TOP_KEYS, MODES, STATE_SHAPES, GROUP_SHAPES, STATE_KEYS, DATAPATH_KEYS, FSM_KEYS, TIMING_KEYS, BITFIELD_KEYS, LAYOUT, LAYOUT_KEYS, GROUP_KEYS, IO_KEYS, PORT_LIST_KEYS, MAX_LAYER, okLayer, NET_STYLES, SIDES, SIDE_ALIAS, sideOf, XML_BAD, isObj, okWidth, badName, BAD_NAME_HINT, closest, fmtPath as fmt } from './grammar.mjs';
 import { parseTiming } from './timing.mjs';
+import { parseBitfield } from './bitfield.mjs';
 
 export { TYPES };
 export { MODES, STATE_SHAPES, GROUP_SHAPES, LAYOUT } from './grammar.mjs';
@@ -119,17 +120,20 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
     return v;
   };
   let mode = root.states !== undefined || root.transitions !== undefined ? 'fsm'
-    : TIMING_KEYS.some((k) => root[k] !== undefined) ? 'timing' : 'datapath';
+    : TIMING_KEYS.some((k) => root[k] !== undefined) ? 'timing'
+      : BITFIELD_KEYS.some((k) => root[k] !== undefined) ? 'bitfield' : 'datapath';
   if (root.mode !== undefined) {
     if (MODES.includes(root.mode)) mode = root.mode;
     else err('bad-option', `mode must be one of ${MODES.join(', ')}, got ${JSON.stringify(root.mode)}`, ['mode'], { valid: MODES, suggestion: closest(root.mode, MODES) });
   }
   if (mode === 'fsm') {
-    for (const k of [...DATAPATH_KEYS, ...TIMING_KEYS]) if (root[k] !== undefined) err('mixed-mode', `'${k}' is not valid in fsm mode`, [k]);
+    for (const k of [...DATAPATH_KEYS, ...TIMING_KEYS, ...BITFIELD_KEYS]) if (root[k] !== undefined) err('mixed-mode', `'${k}' is not valid in fsm mode`, [k]);
   } else if (mode === 'timing') {
-    for (const k of [...DATAPATH_KEYS, ...FSM_KEYS]) if (root[k] !== undefined) err('mixed-mode', `'${k}' is not valid in timing mode`, [k]);
+    for (const k of [...DATAPATH_KEYS, ...FSM_KEYS, ...BITFIELD_KEYS]) if (root[k] !== undefined) err('mixed-mode', `'${k}' is not valid in timing mode`, [k]);
+  } else if (mode === 'bitfield') {
+    for (const k of [...DATAPATH_KEYS, ...FSM_KEYS, ...TIMING_KEYS]) if (root[k] !== undefined) err('mixed-mode', `'${k}' is not valid in bitfield mode`, [k]);
   } else {
-    for (const k of [...FSM_KEYS, ...TIMING_KEYS]) if (root[k] !== undefined) err('mixed-mode', `'${k}' is not valid in datapath mode`, [k]);
+    for (const k of [...FSM_KEYS, ...TIMING_KEYS, ...BITFIELD_KEYS]) if (root[k] !== undefined) err('mixed-mode', `'${k}' is not valid in datapath mode`, [k]);
   }
 
   if (root.title != null && typeof root.title !== 'string' && !Number.isFinite(root.title)) err('bad-option', 'title must be a string', ['title']);
@@ -251,12 +255,25 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
     return { groups, parent };
   };
 
+  if (mode === 'bitfield') {
+    if (root.layout !== undefined) warn('ignored-option', 'layout does not apply to bitfield mode; use bitWidth or lanes', ['layout']);
+    if (root.groups !== undefined) warn('ignored-option', 'groups do not apply to bitfield mode; use registers: to stack multiple registers', ['groups']);
+    const bitfield = parseBitfield(root, { err, warn, okColour, okDash, nl });
+    return {
+      model: { mode: 'bitfield', title, caption, ...notes, bitfield, ios: {}, blocks: {}, nets: [], theme, layout: {}, groups: {}, parent: {} },
+      errors: diags.filter((d) => d.severity === 'error'),
+      warnings: diags.filter((d) => d.severity === 'warning'),
+    };
+  }
+
   if (mode === 'timing') {
     if (root.layout !== undefined) warn('ignored-option', 'layout only applies to datapath and fsm modes; use time.width in timing mode', ['layout']);
-    if (root.groups !== undefined) warn('ignored-option', 'groups only apply to datapath and fsm modes', ['groups']);
     const timing = parseTiming(root, { section, err, warn, hint, okColour, okDash, nl });
+    const sigNames = timing.signals.map((s) => s.name);
+    const rawSigs = isObj(root.signals) ? root.signals : {};
+    const { groups, parent } = parseGroups(sigNames, rawSigs, 'signal', 'signal or group');
     return {
-      model: { mode: 'timing', title, caption, ...notes, timing, ios: {}, blocks: {}, nets: [], theme, layout: {}, groups: {}, parent: {} },
+      model: { mode: 'timing', title, caption, ...notes, timing, ios: {}, blocks: {}, nets: [], theme, layout: {}, groups, parent: Object.fromEntries(parent) },
       errors: diags.filter((d) => d.severity === 'error'),
       warnings: diags.filter((d) => d.severity === 'warning'),
     };
@@ -496,7 +513,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
     // a rejected n or parts never sizes port lists, and the made-up ports stay out of width inference and port warnings
     if ((b.n !== undefined && n === undefined) || (b.parts !== undefined && !okParts(b.parts))) badShape.add(name);
     if (n === undefined) delete b.n;
-    const clk = 'clk' in ent.options && (clock === 'implicit' ? false : clockName ? b.clk !== false : !!b.clk);
+    const clk = 'clk' in ent.options && (clock === 'implicit' ? false : clockName ? b.clk !== false : ent.clocks?.includes('clk') ? b.clk !== false : !!b.clk);
     const custom = b.ports !== undefined, args = { ...b, n, clk };
     let raw = custom ? b.ports : ent.ports(args);
     const dm = ut?.dirs && b0.ports === undefined ? ut.dirs : custom ? null : ent.dirs(raw);
