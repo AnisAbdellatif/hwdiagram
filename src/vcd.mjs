@@ -34,7 +34,7 @@ function parseTimeOptFs(v, defaultUnit = 'ns') {
     return BigInt(fs);
   }
   if (typeof v !== 'string') throw new Error(`invalid time value ${JSON.stringify(v)}`);
-  const m = /^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*(fs|ps|ns|us|ms|s)?\s*$/i.exec(v);
+  const m = /^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*(fs|ps|ns|us|ms|s)?\s*$/i.exec(v);
   if (!m) throw new Error(`invalid time value ${JSON.stringify(v)} (use e.g. '100ns' or '2us')`);
   const numStr = m[1], u = (m[2] ?? defaultUnit).toLowerCase();
   // Exact decimal -> BigInt femtoseconds when non-scientific
@@ -367,13 +367,18 @@ export function fromVcd(vcdText, opts = {}) {
       ).filter(Boolean),
     )];
     const varsByLeaf = new Map();
+    const dottedLeafVars = [];
     for (const v of vars) {
       let list = varsByLeaf.get(v.leaf);
       if (!list) varsByLeaf.set(v.leaf, list = []);
       list.push(v);
+      if (v.leaf.includes('.')) dottedLeafVars.push(v);
     }
     const seenKey = new Set();
     const globBudget = { rem: MAX_GLOB_STEPS };
+    const charge = () => {
+      if (--globBudget.rem < 0) throw new Error('VCD signal glob matching exceeded safe work budget');
+    };
     const addMatch = (v) => {
       const rk = rawKeyOf(v);
       if (seenKey.has(rk)) return;
@@ -381,78 +386,76 @@ export function fromVcd(vcdText, opts = {}) {
       matchedCount++;
       if (selected.length < maxSignals) selected.push(v);
     };
+    // Exact scoped matcher walking backwards from leaf: O(req.length) with zero scope-table allocation, supports dotted escaped leaves
+    const matchesExactScoped = (req, v) => {
+      if (v.scopeId === 0) return false;
+      let pos = req.length - v.leaf.length;
+      if (pos <= 0 || !req.startsWith(v.leaf, pos)) return false;
+      let id = v.scopeId;
+      while (id > 0) {
+        charge();
+        if (pos <= 0 || req[pos - 1] !== '.') return false;
+        pos--;
+        const node = scopeNodes[id];
+        pos -= node.name.length;
+        if (pos < 0 || !req.startsWith(node.name, pos)) return false;
+        id = node.parent;
+      }
+      return pos === 0;
+    };
     for (const req of reqs) {
       if (req.length > MAX_GLOB_LEN) throw new Error(`VCD signal selector '${req.slice(0, 32)}...' exceeds maximum length ${MAX_GLOB_LEN}`);
-      if (--globBudget.rem < 0) throw new Error('VCD signal glob matching exceeded safe work budget');
+      charge();
       const hasWild = req.includes('*') || req.includes('?');
       const dotIdx = req.lastIndexOf('.');
       let foundAny = false;
 
       if (!hasWild) {
-        // Exact leaf or exact scoped path: narrow to O(1) candidate list by leaf name first
         const exactLeaf = varsByLeaf.get(req);
         if (exactLeaf) {
           foundAny = true;
-          for (const v of exactLeaf) {
-            if (--globBudget.rem < 0) throw new Error('VCD signal glob matching exceeded safe work budget');
-            addMatch(v);
-          }
+          for (const v of exactLeaf) { charge(); addMatch(v); }
         }
         if (dotIdx >= 0) {
           const leafPart = req.slice(dotIdx + 1);
           const scopedCands = varsByLeaf.get(leafPart);
           if (scopedCands) {
-            const initSt = globInitState(req);
-            const scopeStates = new Array(scopeNodes.length);
-            scopeStates[0] = initSt;
-            const getScopeState = (scopeId) => {
-              if (scopeStates[scopeId] !== undefined) return scopeStates[scopeId];
-              const stack = [];
-              for (let id = scopeId; scopeStates[id] === undefined; id = scopeNodes[id].parent) stack.push(id);
-              for (let k = stack.length - 1; k >= 0; k--) {
-                const id = stack[k];
-                const node = scopeNodes[id];
-                const pState = scopeStates[node.parent];
-                if (!globStateAlive(pState)) scopeStates[id] = pState;
-                else scopeStates[id] = globStepStr(req, globStepStr(req, pState, node.name, globBudget), '.', globBudget);
-              }
-              return scopeStates[scopeId];
-            };
             for (const v of scopedCands) {
-              if (--globBudget.rem < 0) throw new Error('VCD signal glob matching exceeded safe work budget');
-              if (v.scopeId > 0) {
-                const st = getScopeState(v.scopeId);
-                if (globStateAlive(st) && globStepStr(req, st, v.leaf, globBudget)[req.length] === 1) {
-                  foundAny = true;
-                  addMatch(v);
-                }
-              }
+              charge();
+              if (matchesExactScoped(req, v)) { foundAny = true; addMatch(v); }
             }
+          }
+          for (const v of dottedLeafVars) {
+            charge();
+            if (matchesExactScoped(req, v)) { foundAny = true; addMatch(v); }
           }
         }
       } else {
         const initSt = globInitState(req);
-        const scopeStates = new Array(scopeNodes.length);
-        scopeStates[0] = initSt;
+        const scopeStates = new Map([[0, initSt]]);
         const getScopeState = (scopeId) => {
-          if (scopeStates[scopeId] !== undefined) return scopeStates[scopeId];
+          const existing = scopeStates.get(scopeId);
+          if (existing !== undefined) return existing;
           const stack = [];
-          for (let id = scopeId; scopeStates[id] === undefined; id = scopeNodes[id].parent) stack.push(id);
+          for (let id = scopeId; !scopeStates.has(id); id = scopeNodes[id].parent) {
+            charge();
+            stack.push(id);
+          }
           for (let k = stack.length - 1; k >= 0; k--) {
             const id = stack[k];
             const node = scopeNodes[id];
-            const pState = scopeStates[node.parent];
+            const pState = scopeStates.get(node.parent);
             if (!globStateAlive(pState)) {
-              scopeStates[id] = pState;
+              scopeStates.set(id, pState);
             } else {
               const afterName = globStepStr(req, pState, node.name, globBudget);
-              scopeStates[id] = globStepStr(req, afterName, '.', globBudget);
+              scopeStates.set(id, globStepStr(req, afterName, '.', globBudget));
             }
           }
-          return scopeStates[scopeId];
+          return scopeStates.get(scopeId);
         };
         for (const v of vars) {
-          if (--globBudget.rem < 0) throw new Error('VCD signal glob matching exceeded safe work budget');
+          charge();
           const hit = globStepStr(req, initSt, v.leaf, globBudget)[req.length] === 1
             || (v.scopeId > 0 && globStateAlive(getScopeState(v.scopeId)) && globStepStr(req, getScopeState(v.scopeId), v.leaf, globBudget)[req.length] === 1);
           if (hit) {

@@ -411,4 +411,30 @@ test('vcd: review regressions — bounds, initial interval, precision, late wind
   const dtExact = Date.now() - tExact;
   assert.equal(Object.keys(rExact.spec.signals).length, 32);
   assert.ok(dtExact < 400, `16k exact leaf selectors must be O(N) (<400ms), took ${dtExact}ms`);
+
+  // Round-8 #1: 16,000 nested scopes + 1 leaf + 16,000 distinct zN.a selectors completes quickly without per-selector scope arrays
+  const nested16k = ['$timescale 1ns $end'];
+  for (let d = 0; d < 16000; d++) nested16k.push(`$scope module s${d} $end`);
+  nested16k.push('$var wire 1 ! a $end');
+  for (let d = 0; d < 16000; d++) nested16k.push('$upscope $end');
+  nested16k.push('$enddefinitions $end', '#0 0!', '#10 1!');
+  const nestedVcd = nested16k.join('\n');
+  const zSels = Array.from({ length: 16000 }, (_, i) => `z${i}.a`);
+  zSels.push('a');
+  const tNest = Date.now();
+  const rNest = fromVcd(nestedVcd, { signals: zSels, detectClocks: false });
+  const dtNest = Date.now() - tNest;
+  assert.deepEqual(Object.keys(rNest.spec.signals), ['a']);
+  assert.ok(dtNest < 400, `16k scoped selectors over 16k scopes must be fast (<400ms), took ${dtNest}ms`);
+
+  // Round-8 #2: malformed 16,000-digit time option rejects in linear time (<50ms)
+  const badTime = `${'1'.repeat(16000)}!`;
+  const tBadTime = Date.now();
+  assert.throws(() => fromVcd(SAMPLE_VCD, { from: badTime }), /invalid time value/i);
+  assert.ok(Date.now() - tBadTime < 50, 'malformed time option must not backtrack quadratically');
+
+  // Round-8 #3: exact scoped selection works for escaped identifiers containing dots (`top.\a.b`)
+  const escDot = `$timescale 1ns $end\n$scope module top $end\n$var wire 1 ! \\a.b $end\n$upscope $end\n$enddefinitions $end\n#0 0!\n#10 1!\n`;
+  const rEscDot = fromVcd(escDot, { signals: 'top.\\a.b', detectClocks: false });
+  assert.equal(Object.keys(rEscDot.spec.signals).length, 1);
 });

@@ -19,7 +19,7 @@ export function parseTimeVal(v, defaultUnit = 'ns') {
     return Number.isFinite(out) ? out : null;
   }
   if (typeof v !== 'string') return null;
-  const m = /^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*(ps|ns|us|ms|s)?\s*$/i.exec(v);
+  const m = /^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*(ps|ns|us|ms|s)?\s*$/i.exec(v);
   if (!m) return null;
   const num = Number(m[1]), u = (m[2] ?? defaultUnit).toLowerCase();
   if (!Number.isFinite(num) || !Object.hasOwn(UNIT_NS, u)) return null;
@@ -29,7 +29,7 @@ export function parseTimeVal(v, defaultUnit = 'ns') {
 
 export function parseFreqVal(v) {
   if (typeof v !== 'string') return null;
-  const m = /^\s*(\d+\.?\d*|\.\d+)(?:e([+-]?\d+))?\s*(hz|khz|mhz|ghz)\s*$/i.exec(v);
+  const m = /^\s*(\d+(?:\.\d*)?|\.\d+)(?:e([+-]?\d+))?\s*(hz|khz|mhz|ghz)\s*$/i.exec(v);
   if (!m) return null;
   const num = Number(m[1] + (m[2] ? `e${m[2]}` : '')), u = m[3].toLowerCase();
   const hz = num * FREQ_HZ[u];
@@ -239,8 +239,8 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
     const s = term.trim();
     const tvFirst = parseTimeVal(s, defUnit);
     if (tvFirst !== null) return tvFirst;
-    const mul = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*\*\s*([^\s.,:[\]\\]+)$/i.exec(s)
-      || /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s+([^\s.,:[\]\\]+)$/i.exec(s)
+    const mul = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*\*\s*([^\s.,:[\]\\]+)$/i.exec(s)
+      || /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s+([^\s.,:[\]\\]+)$/i.exec(s)
       || /^()([^\s.,:[\]\\]+)$/.exec(s);
     if (mul) {
       const factor = mul[1] === '' ? 1 : Number(mul[1]), clkName = mul[2];
@@ -300,7 +300,7 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
       }
       if (sign) { offSign = sign === '+' ? 1 : -1; offStr = rest; }
     } else {
-      const tm = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?\s*(?:ps|ns|us|ms|s)?)(?:\s*([+-])\s*(.+))?$/i.exec(trimmed);
+      const tm = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?\s*(?:ps|ns|us|ms|s)?)(?:\s*([+-])\s*(.+))?$/i.exec(trimmed);
       if (tm) {
         const tv = parseTimeVal(tm[1], defUnit);
         if (tv !== null) {
