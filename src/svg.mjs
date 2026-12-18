@@ -76,11 +76,13 @@ export function svgContext(model, info) {
   // arrowhead markers, emitted only when used: theme stroke 'arr', muted 'arrm', other colours 'arrcN'; '_s' = start marker
   const bases = new Map([[t.stroke, 'arr'], [t.muted, 'arrm']]), used = new Map();
   let nc = 1;
-  const marker = (color, rev = false) => {
+  const marker = (color, rev = false, size = 9) => {
     let base = bases.get(color);
     if (!base) bases.set(color, base = `arrc${nc++}`);
+    // A single colour can be shared by control wires and several bus widths.
+    if (used.has(base) && used.get(base).size !== size) base += '_' + String(size).replace('.', '_');
     const id = rev ? `${base}_s` : base;
-    if (!used.has(id)) used.set(id, { fill: color, rev });
+    if (!used.has(id)) used.set(id, { fill: color, rev, size });
     return ID + id;
   };
 
@@ -124,7 +126,7 @@ export function svgContext(model, info) {
     const minX = bb.x0 - 16, minY = bb.y0 - 16, W = bb.x1 - bb.x0 + 32, H = bb.y1 - bb.y0 + 32;
     const sc = scaleOf(opts);
     info.canvas = { width: W, height: H };
-    const defs = [...used].map(([id, m]) => S`<marker id="${ID}${id}" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="${m.rev ? 'auto-start-reverse' : 'auto'}"><path d="M0,1 L8,4.5 L0,8" fill="${m.fill}"/></marker>`).join('');
+    const defs = [...used].map(([id, m]) => S`<marker id="${ID}${id}" markerUnits="userSpaceOnUse" markerWidth="${m.size}" markerHeight="${m.size}" viewBox="0 0 9 9" refX="8" refY="4.5" orient="${m.rev ? 'auto-start-reverse' : 'auto'}"><path d="M0,1 L8,4.5 L0,8" fill="${m.fill}"/></marker>`).join('');
     // tiny scales must not round the root size to 0 (an invisible image)
     const svg = S`<svg xmlns="http://www.w3.org/2000/svg" width="${Math.max(W * sc, 0.1)}" height="${Math.max(H * sc, 0.1)}" viewBox="${minX} ${minY} ${W} ${H}" font-family="${t.font}" role="img" aria-labelledby="${ID}rtldraw-title">`
       + `<title id="${ID}rtldraw-title">${esc(model.title || fallbackTitle)}</title>`

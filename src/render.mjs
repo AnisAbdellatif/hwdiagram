@@ -93,20 +93,21 @@ export function renderSvg(g, model, info = {}, opts = {}) {
       }
     }
     const col = st?.color ? esc(st.color) : muted ? t.muted : t.stroke;
-    const wd = bus ? (st?.thick ? Number(t.bus) + 1.5 : t.bus) : (st?.thick ? t.bus : t.wire);
+    const wd = bus ? (st?.thick ? Number(t.bus) + 0.5 : t.bus) : (st?.thick ? t.bus : t.wire);
     const dash = st?.dashed || muted ? ' stroke-dasharray="4 3"' : '';
     const style = S`stroke="${col}" stroke-width="${Number(wd)}"${dash} stroke-linejoin="round"`;
-    const mStart = st?.bidir ? ` marker-start="url(#${marker(col, true)})"` : '';
+    // Keep the standard wire marker and grow both dimensions for wider strokes.
+    const size = 9 + 1.5 * Math.max(0, wd - DEFAULT_THEME.wire);
+    const mStart = st?.bidir ? ` marker-start="url(#${marker(col, true, size)})"` : '';
     if (hops) for (const [a, b] of segs) wires.push({ a, b, col, wd: Number(wd), dash, src: e.net.from });
     const nn = `${e.net.from}${e.net.fromSlice ?? ''} -> ${e.net.to}${e.net.toSlice ?? ''}`;
-    if (d) body += `<path d="${d}" fill="none" ${style}${mStart} marker-end="url(#${marker(col)})" id="${idOf('net', e.id)}" class="rtldraw-net" data-name="${esc(nn)}"><title>${esc(nn)}</title></path>`;
+    if (d) body += `<path d="${d}" fill="none" ${style}${mStart} marker-end="url(#${marker(col, false, size)})" id="${idOf('net', e.id)}" class="rtldraw-net" data-name="${esc(nn)}"><title>${esc(nn)}</title></path>`;
     for (const j of e.junctionPoints ?? []) if (!dots.has(pk(j))) { dots.add(pk(j)); body += S`<circle cx="${j.x}" cy="${j.y}" r="3.2" fill="${col}"/>`; }
-    const end = e.sections?.at(-1)?.endPoint;
-    if (end) arrowBoxes.push({ x0: end.x - 10, y0: end.y - 7, x1: end.x + 10, y1: end.y + 7 });
-    if (st?.bidir) {
-      const start = e.sections?.[0]?.startPoint;
-      if (start) arrowBoxes.push({ x0: start.x - 10, y0: start.y - 7, x1: start.x + 10, y1: start.y + 7 });
-    }
+    const reserveArrow = p => {
+      if (p) arrowBoxes.push({ x0: p.x - size - 1, y0: p.y - size + 2, x1: p.x + size + 1, y1: p.y + size - 2 });
+    };
+    reserveArrow(e.sections?.at(-1)?.endPoint);
+    if (st?.bidir) reserveArrow(e.sections?.[0]?.startPoint);
     if (bus || e.net.label) {
       const key = `${e.net.from}${e.net.fromSlice ?? ''}|${e.net.width}|${e.net.label ?? ''}`;
       (groups.get(key) ?? groups.set(key, { net: e.net, segs: [] }).get(key)).segs.push(...segs);

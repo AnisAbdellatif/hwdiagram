@@ -218,3 +218,24 @@ test('slice labels keep off unrelated wires: the branch side or a slide along th
     }
   }
 });
+
+test('same-colour wires and buses scale arrowheads at both ends', async () => {
+  const { svg, errors } = await render({
+    inputs: { a: 1, b: 8, c: 8 }, outputs: { x: 1, y: 8, z: 8 },
+    nets: ['a -> x', 'b -> y', 'c -> z {thick, bidir}'],
+  });
+  assert.deepEqual(errors, []);
+  const sizes = new Map([...svg.matchAll(/<marker id="([^"]+)"[^>]*markerWidth="([^"]+)"/g)]
+    .map(([, id, width]) => [id, Number(width)]));
+  const widths = new Map();
+  for (const [path, width, end] of svg.matchAll(/<path [^>]*stroke-width="([^"]+)"[^>]*marker-end="url\(#([^)]+)\)"[^>]*class="rtldraw-net"/g)) {
+    widths.set(Number(width), sizes.get(end));
+    if (width === '3.5') {
+      const start = /marker-start="url\(#([^)]+)\)"/.exec(path)[1];
+      assert.equal(sizes.get(start), sizes.get(end));
+    }
+  }
+  assert.equal(widths.get(1.4), 9);
+  assert.ok(widths.get(3) > widths.get(1.4));
+  assert.ok(widths.get(3.5) > widths.get(3));
+});
