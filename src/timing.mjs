@@ -601,10 +601,12 @@ export function layoutTiming(model) {
     }
   }
   const MAX_GROUP_RUNS = 2000;
+  const MAX_GROUP_LABEL_BYTES = 200_000;
   const groupInfo = new Map(); // name -> { group, runs, depth }
   const timingGroups = [];
   const layoutWarnings = [];
   let totalRuns = 0;
+  let totalLabelBytes = 0;
   let runsCapped = false;
   for (const name of postOrder) {
     const sigs = directSigs.get(name) ?? [];
@@ -619,9 +621,12 @@ export function layoutTiming(model) {
     }
     if (estIntervals === 0) continue;
 
+    const grpObj = grpObjByName.get(name);
+    // Worst-case XML-escaped label cost across visible <text> + <title> (e.g. '&' -> '&amp;' = 5x * 2)
+    const labelCost = Math.max(1, String(grpObj?.label ?? '').length * 10);
     let runs;
-    if (runsCapped || totalRuns + estIntervals > MAX_GROUP_RUNS) {
-      // Collapse fragmented nested groups to their bounding span once cumulative run budget is exceeded
+    if (runsCapped || totalRuns + estIntervals > MAX_GROUP_RUNS || (estIntervals > 1 && totalLabelBytes + estIntervals * labelCost > MAX_GROUP_LABEL_BYTES)) {
+      // Collapse fragmented nested groups to their bounding span once cumulative run or label-byte budget is exceeded
       let minIdx = Infinity, maxIdx = -Infinity;
       if (sigs.length) { minIdx = sigs[0]; maxIdx = sigs[sigs.length - 1]; }
       for (const ch of chList) {
@@ -631,7 +636,7 @@ export function layoutTiming(model) {
         if (ci.runs[ci.runs.length - 1].maxIdx > maxIdx) maxIdx = ci.runs[ci.runs.length - 1].maxIdx;
       }
       runs = [{ minIdx, maxIdx }];
-      runsCapped = true;
+      if (estIntervals > 1) runsCapped = true;
     } else {
       const intervals = [];
       for (const idx of sigs) {
@@ -649,9 +654,14 @@ export function layoutTiming(model) {
         if (!runs.length || iv.minIdx > runs.at(-1).maxIdx + 1) runs.push({ minIdx: iv.minIdx, maxIdx: iv.maxIdx });
         else if (iv.maxIdx > runs.at(-1).maxIdx) runs.at(-1).maxIdx = iv.maxIdx;
       }
+      if (runs.length > 1 && totalLabelBytes + runs.length * labelCost > MAX_GROUP_LABEL_BYTES) {
+        runs = [{ minIdx: runs[0].minIdx, maxIdx: runs[runs.length - 1].maxIdx }];
+        runsCapped = true;
+      }
     }
     totalRuns += runs.length;
-    const tg = { group: grpObjByName.get(name), runs, depth: maxChildDepth + 1 };
+    totalLabelBytes += runs.length * labelCost;
+    const tg = { group: grpObj, runs, depth: maxChildDepth + 1 };
     groupInfo.set(name, tg);
     timingGroups.push(tg);
   }
@@ -659,7 +669,7 @@ export function layoutTiming(model) {
     layoutWarnings.push({
       code: 'group-runs-capped',
       severity: 'warning',
-      message: `fragmented timing groups exceeded ${MAX_GROUP_RUNS} runs; remaining groups collapsed to bounding spans`,
+      message: `fragmented timing groups exceeded run or label-size budget; remaining groups collapsed to bounding spans`,
       path: 'groups',
       line: null,
       col: null,

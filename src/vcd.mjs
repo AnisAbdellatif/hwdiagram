@@ -397,8 +397,10 @@ export function fromVcd(vcdText, opts = {}) {
       sl.push(v);
     }
     const scopeChildren = new Map(); // parentScopeId -> Map<childName, scopeId[]>
+    let hasDottedScope = false;
     for (let id = 1; id < scopeNodes.length; id++) {
       const node = scopeNodes[id];
+      if (node.name.includes('.')) hasDottedScope = true;
       let cMap = scopeChildren.get(node.parent);
       if (!cMap) scopeChildren.set(node.parent, cMap = new Map());
       let cl = cMap.get(node.name);
@@ -417,34 +419,65 @@ export function fromVcd(vcdText, opts = {}) {
       matchedCount++;
       if (selected.length < maxSignals) selected.push(v);
     };
-    // Exact scoped lookup via scopeChildren + varsByScopeLeaf trie: O(segments) with zero leaf-bucket scans or path allocations
+    // Exact scoped lookup via scopeChildren + varsByScopeLeaf trie (supports literal dots in both escaped scopes and escaped leaves)
     const lookupExactScoped = (req) => {
-      let curScopes = [0];
-      let pos = 0;
-      let hit = false;
-      while (curScopes.length) {
-        if (pos > 0) {
-          const rest = req.slice(pos);
-          for (const sid of curScopes) {
-            charge();
-            const hits = varsByScopeLeaf.get(sid)?.get(rest);
-            if (hits) {
-              hit = true;
-              for (const v of hits) { charge(); addMatch(v); }
+      if (!hasDottedScope) {
+        let curScopes = [0];
+        let pos = 0;
+        let hit = false;
+        while (curScopes.length) {
+          if (pos > 0) {
+            const rest = req.slice(pos);
+            for (const sid of curScopes) {
+              charge();
+              const hits = varsByScopeLeaf.get(sid)?.get(rest);
+              if (hits) {
+                hit = true;
+                for (const v of hits) { charge(); addMatch(v); }
+              }
             }
           }
+          const dot = req.indexOf('.', pos);
+          if (dot < 0) break;
+          const seg = req.slice(pos, dot);
+          const nextScopes = [];
+          for (const sid of curScopes) {
+            charge();
+            const kids = scopeChildren.get(sid)?.get(seg);
+            if (kids) for (const kid of kids) { charge(); nextScopes.push(kid); }
+          }
+          curScopes = nextScopes;
+          pos = dot + 1;
         }
-        const dot = req.indexOf('.', pos);
-        if (dot < 0) break;
-        const seg = req.slice(pos, dot);
-        const nextScopes = [];
-        for (const sid of curScopes) {
+        return hit;
+      }
+      // Dotted escaped scope fallback: BFS over (scopeId, pos) trying each dot boundary
+      let hit = false;
+      const visited = new Set(['0:0']);
+      const queue = [[0, 0]];
+      for (let qi = 0; qi < queue.length; qi++) {
+        const [sid, pos] = queue[qi];
+        charge();
+        if (pos > 0) {
+          const hits = varsByScopeLeaf.get(sid)?.get(req.slice(pos));
+          if (hits) {
+            hit = true;
+            for (const v of hits) { charge(); addMatch(v); }
+          }
+        }
+        const cMap = scopeChildren.get(sid);
+        if (!cMap) continue;
+        for (let dot = req.indexOf('.', pos); dot >= 0; dot = req.indexOf('.', dot + 1)) {
           charge();
-          const kids = scopeChildren.get(sid)?.get(seg);
-          if (kids) for (const kid of kids) { charge(); nextScopes.push(kid); }
+          const kids = cMap.get(req.slice(pos, dot));
+          if (!kids) continue;
+          const nextPos = dot + 1;
+          for (const kid of kids) {
+            charge();
+            const key = `${kid}:${nextPos}`;
+            if (!visited.has(key)) { visited.add(key); queue.push([kid, nextPos]); }
+          }
         }
-        curScopes = nextScopes;
-        pos = dot + 1;
       }
       return hit;
     };
@@ -543,20 +576,33 @@ export function fromVcd(vcdText, opts = {}) {
   let firstFs = null, lastFs = null;
   let totalEvents = 0, decodedChars = 0, truncatedEvents = false;
   const preInit = new Map(sigInfos.map((s) => [s.name, 'x']));
+  const preInitRaw = new Map(); // defer decoding pre-window vectors so repeated pre-window updates stay O(1)
   const rawChanges = new Map(sigInfos.map((s) => [s.name, []]));
   const noteTime = (fs) => {
     if (firstFs === null || fs < firstFs) firstFs = fs;
     if (lastFs === null || fs > lastFs) lastFs = fs;
   };
+  const resolvePreInit = (s) => {
+    const raw = preInitRaw.get(s.name);
+    if (raw === undefined) return preInit.get(s.name);
+    preInitRaw.delete(s.name);
+    const val = raw.kind === 'b' ? formatVector(raw.bits, s.width, radix)
+      : raw.kind === 's' ? (s.width > 1 ? formatVector(raw.val.repeat(s.width), s.width, radix) : raw.val)
+        : raw.val;
+    preInit.set(s.name, val);
+    return val;
+  };
 
   const record = (s, val) => {
     noteTime(curFs);
     if (fromFs !== null && curFs <= fromFs) {
+      preInitRaw.delete(s.name);
       preInit.set(s.name, val);
       return;
     }
+    if (truncatedEvents) return;
     const list = rawChanges.get(s.name);
-    const prevVal = list.length ? list.at(-1).v : preInit.get(s.name);
+    const prevVal = list.length ? list.at(-1).v : resolvePreInit(s);
     if (fromFs !== null && val === prevVal) return;
     if (totalEvents >= maxEvents || decodedChars + val.length > MAX_DECODED_CHARS) {
       truncatedEvents = true;
@@ -605,35 +651,81 @@ export function fromVcd(vcdText, opts = {}) {
       continue;
     }
     const ch = tok[0];
+    const inPre = fromFs !== null && curFs <= fromFs;
     if (ch === 'b' || ch === 'B') {
       const id = nextTok();
       if (!id) break;
       noteTime(curFs);
       const targets = byId.get(id);
       if (!targets) continue;
+      if (!inPre && truncatedEvents) continue;
       const bits = tok.slice(1);
-      for (const s of targets) record(s, formatVector(bits, s.width, radix));
+      if (bits.length > MAX_VECTOR_WIDTH * 2) {
+        throw new Error(`VCD vector literal length ${bits.length} exceeds maximum ${MAX_VECTOR_WIDTH * 2}`);
+      }
+      if (inPre) {
+        for (const s of targets) preInitRaw.set(s.name, { kind: 'b', bits });
+      } else {
+        // Cache decoded vector per width across aliased targets sharing the same VCD identifier
+        let cachedW = -1, cachedVal = '';
+        let cacheMap = null;
+        for (const s of targets) {
+          if (truncatedEvents) break;
+          let val;
+          if (s.width === cachedW) val = cachedVal;
+          else if (cacheMap && cacheMap.has(s.width)) val = cacheMap.get(s.width);
+          else {
+            val = formatVector(bits, s.width, radix);
+            if (cachedW === -1) { cachedW = s.width; cachedVal = val; }
+            else {
+              if (!cacheMap) cacheMap = new Map([[cachedW, cachedVal]]);
+              cacheMap.set(s.width, val);
+            }
+          }
+          record(s, val);
+        }
+      }
     } else if (ch === 'r' || ch === 'R') {
       const id = nextTok();
       if (!id) break;
       noteTime(curFs);
       const targets = byId.get(id);
       if (!targets) continue;
+      if (!inPre && truncatedEvents) continue;
       const rawVal = tok.slice(1);
       if (rawVal.length > 64) throw new Error(`VCD real value '${rawVal.slice(0, 20)}...' exceeds safe length`);
-      for (const s of targets) record(s, `=${rawVal}`);
+      const val = `=${rawVal}`;
+      for (const s of targets) {
+        if (!inPre && truncatedEvents) break;
+        record(s, val);
+      }
     } else if (ch === '0' || ch === '1' || ch === 'x' || ch === 'X' || ch === 'z' || ch === 'Z') {
       const id = tok.slice(1);
       if (!id) continue;
       noteTime(curFs);
       const targets = byId.get(id);
       if (!targets) continue;
+      if (!inPre && truncatedEvents) continue;
       const val = ch.toLowerCase();
-      for (const s of targets) {
-        record(s, s.width > 1 ? formatVector(val.repeat(s.width), s.width, radix) : val);
+      if (inPre) {
+        for (const s of targets) preInitRaw.set(s.name, { kind: 's', val });
+      } else {
+        let cachedW = -1, cachedVal = '';
+        for (const s of targets) {
+          if (truncatedEvents) break;
+          let dec;
+          if (s.width === 1) dec = val;
+          else if (s.width === cachedW) dec = cachedVal;
+          else {
+            dec = formatVector(val.repeat(s.width), s.width, radix);
+            cachedW = s.width; cachedVal = dec;
+          }
+          record(s, dec);
+        }
       }
     }
   }
+  for (const s of sigInfos) resolvePreInit(s);
   if (truncatedEvents) warnings.push(`VCD exceeded event or decoded-size budget; waveform was truncated (narrow the window with --from/--to or --signals)`);
 
   // 4. Determine window [startFs, endFs] in exact integer femtoseconds

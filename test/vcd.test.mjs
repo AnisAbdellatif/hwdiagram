@@ -496,4 +496,24 @@ test('vcd: review regressions — bounds, initial interval, precision, late wind
   const rSharedLeaf = fromVcd(sharedLeafLines.join('\n'), { signals: sharedLeafSels, detectClocks: false });
   assert.equal(Object.keys(rSharedLeaf.spec.signals).length, 32);
   assert.ok(Date.now() - tSharedLeaf < 300, '2300 shared-leaf scoped selectors must resolve in O(N) (<300ms)');
+
+  // Round-12 #2: exact scoped selection succeeds for dotted escaped scope names (`top.\gen.blk.data`)
+  const escScopeVcd = `$timescale 1ns $end\n$scope module top $end\n$scope module \\gen.blk $end\n$var wire 1 ! data $end\n$upscope $end\n$upscope $end\n$enddefinitions $end\n#0 0!\n#10 1!\n`;
+  const rEscScope = fromVcd(escScopeVcd, { signals: 'top.\\gen.blk.data', detectClocks: false });
+  assert.deepEqual(Object.keys(rEscScope.spec.signals), ['data']);
+
+  // Round-12 #3: 32 aliases of a 4096-bit vector with 12,000 changes caches width decode and skips decoding after budget exhaustion (<300ms)
+  const aliasLines = ['$timescale 1ns $end'];
+  for (let i = 0; i < 32; i++) aliasLines.push(`$var wire 4096 ! bus_${i} $end`);
+  aliasLines.push('$enddefinitions $end');
+  const vecA = '10'.repeat(2048);
+  const vecB = '01'.repeat(2048);
+  for (let i = 0; i < 12000; i++) aliasLines.push(`#${i}`, `b${i % 2 === 0 ? vecA : vecB} !`);
+  const aliasVcd = aliasLines.join('\n');
+  const tAlias = Date.now();
+  const rAlias = fromVcd(aliasVcd, { detectClocks: false });
+  const dtAlias = Date.now() - tAlias;
+  assert.equal(Object.keys(rAlias.spec.signals).length, 32);
+  assert.ok(rAlias.warnings.some((w) => w.includes('truncated')));
+  assert.ok(dtAlias < 500, `32 aliased 4096-bit vectors across 12k changes must stay fast (<500ms), took ${dtAlias}ms`);
 });

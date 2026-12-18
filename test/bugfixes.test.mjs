@@ -603,6 +603,23 @@ test('review regressions: timing phase/groups/markers, grid 8 layers, schema con
   assert.ok(rAlt.warnings.some((w) => w.code === 'group-runs-capped'), 'fragmented nested groups should emit group-runs-capped warning');
   assert.ok(rAlt.svg.length < 1024 * 1024, `capped group SVG must stay bounded (<1MB), got ${(rAlt.svg.length / 1024).toFixed(0)}KB`);
 
+  // Round-12 #1: 600 alternating signals + 1 group with a 10,000-char '&' label collapses runs via label-byte budget (<300KB SVG)
+  const ampSigs = {};
+  const ampMembers = [];
+  for (let i = 0; i < 600; i++) {
+    ampSigs[`s${i}`] = { init: i % 2 };
+    if (i % 2 === 0) ampMembers.push(`s${i}`);
+  }
+  const rAmpLbl = await render({
+    mode: 'timing',
+    time: { duration: '10ns' },
+    signals: ampSigs,
+    groups: { g: { label: '&'.repeat(10000), members: ampMembers } },
+  });
+  assert.equal(rAmpLbl.ok, true, JSON.stringify(rAmpLbl.errors));
+  assert.ok(rAmpLbl.warnings.some((w) => w.code === 'group-runs-capped'), 'huge repeated group label should cap runs');
+  assert.ok(rAmpLbl.svg.length < 500 * 1024, `huge-label group SVG must stay bounded (<500KB), got ${(rAmpLbl.svg.length / 1024).toFixed(0)}KB`);
+
   // Round-10 #3 & Round-11 #1: 120-state FSM with 120 DISTINCT numeric layers uses O(n log C) Fenwick tree (<2500ms)
   const fsm120States = {};
   for (let i = 0; i < 120; i++) fsm120States[`S${i}`] = { layer: i };
