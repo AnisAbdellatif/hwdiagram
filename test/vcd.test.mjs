@@ -548,4 +548,41 @@ test('vcd: review regressions — bounds, initial interval, precision, late wind
   assert.equal(rendFullLate.ok, true, JSON.stringify(rendFullLate.errors));
   assert.deepEqual(rendFullLate.warnings, []);
   assert.deepEqual(rendFullLate.model.timing.signals[0].segments.map((s) => s.state), ['0', '1', '0']);
+
+  // Round-22 #1: 750ms 1fs trace with 250ms clock rising 2fs late (after data +1fs) preserves exact ordering
+  const fsOrderVcd = [
+    '$timescale 1fs $end',
+    '$var wire 1 ! clk $end',
+    '$var wire 1 " dat $end',
+    '$enddefinitions $end',
+    '#0 0! 0"',
+    '#125000000000000 1!',
+    '#250000000000000 0!',
+    '#375000000000000 1!',
+    '#500000000000000 0!',
+    '#625000000000001 1"',
+    '#625000000000002 1!',
+    '#750000000000000 0!',
+  ].join('\n');
+  const rFsOrd = fromVcd(fsOrderVcd);
+  const rendFsOrd = await render(rFsOrd.spec);
+  assert.equal(rendFsOrd.ok, true, JSON.stringify(rendFsOrd.errors));
+  const fsClkSegs = rendFsOrd.model.timing.signals.find((s) => s.name === 'clk').segments;
+  const fsDatSegs = rendFsOrd.model.timing.signals.find((s) => s.name === 'dat').segments;
+  assert.ok(fsDatSegs.find((s) => s.state === '1').r0 < fsClkSegs.filter((s) => s.state === '1')[2].r0, '1fs data edge must stay before 2fs late clock edge');
+
+  // Round-22 #2: 1fs pulses at 1s and 1.2s preserve full decimal precision and all 3 segments with 0 warnings
+  for (const baseTick of [1000000000000000n, 1200000000000000n]) {
+    const vcd1s = `$timescale 1fs $end\n$var wire 1 ! p $end\n$enddefinitions $end\n#0 0!\n#${baseTick + 1n} 1!\n#${baseTick + 2n} 0!\n#${baseTick + 10n}\n`;
+    const r1s = fromVcd(vcd1s, { detectClocks: false });
+    const rend1s = await render(r1s.spec);
+    assert.equal(rend1s.ok, true, JSON.stringify(rend1s.errors));
+    assert.deepEqual(rend1s.warnings, []);
+    assert.deepEqual(rend1s.model.timing.signals[0].segments.map((s) => s.state), ['0', '1', '0']);
+  }
+
+  // Round-22 #3: unsupported/huge $timescale multipliers and oversized #timestamps are rejected before BigInt allocation
+  assert.throws(() => fromVcd(`$timescale ${'1'.repeat(321)}ns $end\n$var wire 1 ! a $end\n$enddefinitions $end\n#0 0!\n#1 1!\n`), /unsupported VCD \$timescale/i);
+  assert.throws(() => fromVcd(`$timescale 5ns $end\n$var wire 1 ! a $end\n$enddefinitions $end\n#0 0!\n#1 1!\n`), /unsupported VCD \$timescale/i);
+  assert.throws(() => fromVcd(`$timescale 1ns $end\n$var wire 1 ! a $end\n$enddefinitions $end\n#0 0!\n#${'9'.repeat(300)} 1!\n`), /exceeds supported range/i);
 });

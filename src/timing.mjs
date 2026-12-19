@@ -264,15 +264,15 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
   }
 
   function resolveTimeExpr(expr, path, returnRef = false) {
-    const ret = (t, sigName = null) => (returnRef ? (t === null ? null : { t, sigName }) : t);
-    if (typeof expr === 'number' && Number.isFinite(expr)) return ret(expr * UNIT_NS[defUnit]);
+    const ret = (t, sigName = null, exact = false) => (returnRef ? (t === null ? null : { t, sigName, exact }) : t);
+    if (typeof expr === 'number' && Number.isFinite(expr)) return ret(expr * UNIT_NS[defUnit], null, true);
     if (typeof expr !== 'string') { err('bad-timing', `expected a time expression, got ${JSON.stringify(expr)}`, path); return null; }
     const trimmed = expr.trim();
     if (/[\r\n]/.test(trimmed)) {
       err('bad-timing', `invalid time expression '${expr}' (use e.g. '100ns', 'clk.rise[2]', or 'clk.fall[0] + 20ns')`, path);
       return null;
     }
-    let refSig = null, baseNs = null, offSign = 0, offStr = null;
+    let refSig = null, baseNs = null, offSign = 0, offStr = null, exact = false;
 
     // Match signal-edge base first so hyphenated ('cs-n') and negated ('/CS') names stay intact.
     const em = /^([^\s.,:[\]\\]+)\.(rise|fall|change)(?:\[(-?\d+)\])?(?:\s*([+-])\s*(\S.*))?$/i.exec(trimmed);
@@ -320,6 +320,7 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
         if (tv !== null) {
           baseNs = tv;
           if (tm[2]) { offSign = tm[2] === '+' ? 1 : -1; offStr = tm[3]; }
+          else exact = true;
         }
       }
       if (baseNs === null) {
@@ -333,7 +334,7 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
       if (d === null) return null;
       baseNs += offSign * d;
     }
-    return ret(baseNs, refSig);
+    return ret(baseNs, refSig, exact);
   }
 
   function resolveSignal(name) {
@@ -381,16 +382,17 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
 
     if (s0.at !== undefined) {
       const addEv = (tExpr, valRaw, p) => {
-        const t = resolveTimeExpr(tExpr, p);
-        if (t === null) return;
+        const res = resolveTimeExpr(tExpr, p, true);
+        if (!res) return;
+        const { t, exact } = res;
         const val = parseStateVal(valRaw, `signal '${name}'.at`, p, err, okColour);
         if (val.state === 'pulse') {
           if (!seqClk) { err('bad-timing', `signal '${name}': 'pulse' requires 'clock: <clockName>' on the signal`, p); return; }
           const active = sig.init.state === '1' ? '0' : '1', idle = sig.init.state === '1' ? '1' : '0';
-          events.push({ t, val: { state: active }, path: p, explicit: true });
-          events.push({ t: t + seqClk.periodNs, val: { state: idle }, path: p, explicit: true });
+          events.push({ t, val: { state: active }, path: p, explicit: true, exact });
+          events.push({ t: t + seqClk.periodNs, val: { state: idle }, path: p, explicit: true, exact: false });
         } else {
-          events.push({ t, val, path: p, explicit: true });
+          events.push({ t, val, path: p, explicit: true, exact });
         }
       };
       if (Array.isArray(s0.at)) {
@@ -418,7 +420,8 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
 
     events.sort((a, b) => a.t - b.t);
     for (let i = 1; i < events.length; i++) {
-      if (Math.abs(events[i].t - events[i - 1].t) <= timeEps(events[i].t, events[i - 1].t) && events[i].explicit && events[i - 1].explicit) {
+      const dupTol = events[i].exact && events[i - 1].exact ? 0 : timeEps(events[i].t, events[i - 1].t);
+      if (Math.abs(events[i].t - events[i - 1].t) <= dupTol && events[i].explicit && events[i - 1].explicit) {
         warn('duplicate-event', `signal '${name}': multiple events at the same time (${Math.round(events[i].t * 100) / 100}ns)`, events[i].path);
       }
     }
@@ -553,16 +556,19 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
       if (e.explicit && outOfRange(e.t)) warn('timing-out-of-range', `signal '${name}': event at ${Math.round((tStart + e.t) * 100) / 100}ns falls outside [${tStart}, ${tEnd}]ns`, e.path);
     }
     const segments = [];
-    let cur = sig.init, curT = 0;
+    let cur = sig.init, curT = 0, curExact = true;
     for (const ev of allEvs) {
       if (ev.t < -timeEps(0, ev.t)) { cur = ev.val; continue; }
       if (ev.t > durationNs + timeEps(durationNs, ev.t)) break;
       const t = Math.max(0, Math.min(durationNs, ev.t));
-      if (t - curT > timeEps(curT, t)) segments.push({ t0: tStart + curT, t1: tStart + t, r0: curT, r1: t, ...cur });
+      const segTol = ev.exact && curExact ? 0 : timeEps(curT, t);
+      if (t - curT > segTol) segments.push({ t0: tStart + curT, t1: tStart + t, r0: curT, r1: t, ...cur });
       cur = ev.val;
       curT = t;
+      curExact = !!ev.exact;
     }
-    if (durationNs - curT > timeEps(curT, durationNs) || !segments.length) {
+    const endTol = curExact ? 0 : timeEps(curT, durationNs);
+    if (durationNs - curT > endTol || !segments.length) {
       segments.push({ t0: tStart + curT, t1: tEnd, r0: curT, r1: durationNs, ...cur });
     }
     return { name: sig.name, label: sig.label, sub: sig.sub, kind: sig.kind, ...(sig.fill && { fill: sig.fill }), ...(sig.stroke && { stroke: sig.stroke }), segments };

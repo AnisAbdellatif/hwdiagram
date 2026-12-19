@@ -89,6 +89,15 @@ function fmtTime(tNs, u) {
   return `${fmtNumber(val)}${u.unit}`;
 }
 
+/** Format an exact femtosecond count in unit u with no floating-point rounding. */
+function fmtFsExact(fs, u) {
+  if (fs === 0n) return `0${u.unit}`;
+  const div = SCALE_FS[u.unit === 'ps' ? 'ps' : u.unit];
+  const ip = fs / div;
+  const frac = (fs % div).toString().padStart(div.toString().length - 1, '0').replace(/0+$/, '');
+  return `${ip}${frac ? '.' + frac : ''}${u.unit}`;
+}
+
 /** Return a clean frequency string only when its rounded period introduces negligible drift over the window. */
 function fmtFreq(periodNs, durationNs) {
   const hz = 1e9 / periodNs;
@@ -232,7 +241,7 @@ function detectPeriodicClock(initVal, events, startNs, endNs, unitInfo, effDurat
     if (synth.length !== obsSegs.length) return false;
     for (let i = 0; i < synth.length; i++) {
       if (synth[i].state !== obsSegs[i].state) return false;
-      const edgeTol = Math.max(1e-12, 16 * Number.EPSILON * Math.max(Math.abs(synth[i].t1), Math.abs(obsSegs[i].t1), durationNs));
+      const edgeTol = Math.max(1e-12, 4 * Number.EPSILON * Math.max(Math.abs(synth[i].t1), Math.abs(obsSegs[i].t1), durationNs));
       if (i < synth.length - 1 && Math.abs(synth[i].t1 - obsSegs[i].t1) > edgeTol) return false;
     }
     return true;
@@ -318,6 +327,7 @@ export function fromVcd(vcdText, opts = {}) {
       const trimmed = parts.join(' ').trim();
       const tm = /^(\d+)\s*(fs|ps|ns|us|ms|s)$/i.exec(trimmed);
       if (tm) {
+        if (!/^(?:1|10|100)$/.test(tm[1])) throw new Error(`unsupported VCD $timescale '${trimmed.slice(0, 64)}': multiplier must be 1, 10 or 100`);
         const mult = Number(tm[1]), u = tm[2].toLowerCase();
         tickNs = mult * SCALE_NS[u];
         tickFs = BigInt(tm[1]) * SCALE_FS[u];
@@ -635,6 +645,7 @@ export function fromVcd(vcdText, opts = {}) {
     if (tok.startsWith('$')) continue; // $end or other simulation directives
     if (tok[0] === '#') {
       const rawTs = tok.slice(1);
+      if (rawTs.length > 40) throw new Error(`VCD timestamp exceeds supported range (${rawTs.length} characters)`);
       if (/^\d+$/.test(rawTs)) {
         curFs = BigInt(rawTs) * tickFs;
         noteTime(curFs);
@@ -642,7 +653,9 @@ export function fromVcd(vcdText, opts = {}) {
       } else {
         const ts = Number(rawTs);
         if (Number.isFinite(ts)) {
-          curFs = BigInt(Math.round(ts * tickNs * 1e6));
+          const fsF = Math.round(ts * tickNs * 1e6);
+          if (!Number.isFinite(fsF)) throw new Error('VCD timestamp exceeds supported range');
+          curFs = BigInt(fsF);
           noteTime(curFs);
           if (toFs !== null && curFs > toFs) break;
         }
@@ -758,7 +771,7 @@ export function fromVcd(vcdText, opts = {}) {
         init = c.v;
       } else if (c.fs <= endFs) {
         const prevVal = inWin.length ? inWin.at(-1).v : init;
-        if (c.v !== prevVal) inWin.push({ t: Number(c.fs - startFs) * 1e-6, v: c.v });
+        if (c.v !== prevVal) inWin.push({ t: Number(c.fs - startFs) * 1e-6, rel: c.fs - startFs, v: c.v });
       }
     }
 
@@ -779,7 +792,7 @@ export function fromVcd(vcdText, opts = {}) {
     const entry = { init: init === '0' ? 0 : init === '1' ? 1 : init };
     if (s.width > 1) entry.sub = `${s.width}b`;
     if (inWin.length) {
-      entry.at = inWin.map((c) => `${fmtTime(c.t, unitInfo)}: ${c.v}`);
+      entry.at = inWin.map((c) => `${fmtFsExact(c.rel, unitInfo)}: ${c.v}`);
     }
     signals[s.name] = entry;
   }
