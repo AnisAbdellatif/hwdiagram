@@ -10,6 +10,16 @@ export const okLayer = (v) => LAYOUT.layer.includes(v) || (Number.isSafeInteger(
 export const LAYOUT = { direction: ['right', 'down', 'left', 'up'], density: ['compact', 'normal', 'wide'], placement: ['straight', 'compact'], engine: ['auto', 'grid', 'dot', 'circular', 'elk'], hops: [true, false], alignLabels: [true, false], layer: ['first', 'last'] };
 export const LAYOUT_KEYS = ['direction', 'spacing', 'density', 'placement', 'engine', 'elk', 'hops', 'alignLabels'];
 
+// {style} on nets and transitions: flag words, color=, and (transitions only) label/arc overrides
+export const STYLE_WORDS = ['dashed', 'bidir', 'thick'];
+export const LABEL_SIDES = ['left', 'right', 'on'];
+export const LOOP_SIDES = ['top', 'right', 'bottom', 'left', 'top-right', 'bottom-right', 'bottom-left', 'top-left'];
+export const TRANSITION_STYLE_KEYS = ['pos', 'side', 'rotate', 'dx', 'dy', 'bend', 'loop'];
+export const TRANSITION_STYLES = ['pos=<0..1>', 'side=left|right|on', 'rotate=auto|<deg>', 'dx=<px>', 'dy=<px>', 'bend=<deg>', `loop=${LOOP_SIDES.join('|')}`];
+/** a {style} item: after ': label', braces holding none of these are label text (a Verilog concatenation like {hdr, data}) */
+const STYLE_KEY = new RegExp(`^(colou?r|${TRANSITION_STYLE_KEYS.join('|')})\\s*=`);
+export const isStyleItem = (it) => STYLE_WORDS.includes(it) || STYLE_KEY.test(it);
+
 // allowed on every block / type def (type defs use `extends` instead of `type`)
 // invert: active-low ports drawn with a bubble; clocks: ports drawn and routed as clocks; nc: ports intentionally left unconnected
 // notes: free text kept in the model (not drawn)

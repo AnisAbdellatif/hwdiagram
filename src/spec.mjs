@@ -4,7 +4,7 @@ import { DEFAULT_THEME } from './measure.mjs';
 import { REGISTRY, TYPES, SHAPES } from './registry.mjs';
 import { THEMES } from './themes.mjs';
 import { expandModules, expandedOwner, EXPANSION } from './modules.mjs';
-import { COMMON_KEYS, TOP_KEYS, MODES, STATE_SHAPES, GROUP_SHAPES, STATE_KEYS, DATAPATH_KEYS, FSM_KEYS, TIMING_KEYS, BITFIELD_KEYS, LAYOUT, LAYOUT_KEYS, GROUP_KEYS, IO_KEYS, PORT_LIST_KEYS, MAX_LAYER, okLayer, NET_STYLES, SIDES, SIDE_ALIAS, sideOf, XML_BAD, isObj, okWidth, badName, BAD_NAME_HINT, closest, fmtPath as fmt, splitTopLevelCommas } from './grammar.mjs';
+import { COMMON_KEYS, TOP_KEYS, MODES, STATE_SHAPES, GROUP_SHAPES, STATE_KEYS, DATAPATH_KEYS, FSM_KEYS, TIMING_KEYS, BITFIELD_KEYS, LAYOUT, LAYOUT_KEYS, GROUP_KEYS, IO_KEYS, PORT_LIST_KEYS, MAX_LAYER, okLayer, NET_STYLES, SIDES, SIDE_ALIAS, sideOf, XML_BAD, isObj, okWidth, badName, BAD_NAME_HINT, closest, fmtPath as fmt, splitTopLevelCommas, STYLE_WORDS, isStyleItem, LABEL_SIDES, LOOP_SIDES, TRANSITION_STYLE_KEYS, TRANSITION_STYLES } from './grammar.mjs';
 import { parseTiming } from './timing.mjs';
 import { parseBitfield } from './bitfield.mjs';
 
@@ -42,7 +42,6 @@ const MAX_SIZE = 4000;
 const MAX_VALID = 40;   // longer `valid` name lists are left out of diagnostics (the suggestion stays)
 const BUS = { split: 'a', concat: 'y' };   // the whole-bus port of split/concat
 const noop = () => {};
-const STYLE_WORDS = ['dashed', 'bidir', 'thick'];
 const IFACES = new WeakMap();
 // a collapsed module instance: W = module inputs, E = module outputs, with known directions
 const iface = (m) => {
@@ -197,18 +196,35 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
   if (Object.hasOwn(THEMES, preset ?? '')) theme = { ...THEMES[preset], ...theme };
 
   // shared helpers for trailing {style}, layout, and groups
-  const parseStyle = (str, who, path) => {
+  // transition-only overrides: label position/side/rotation/offset, arc bend, self-loop side
+  const styleNum = (v, lo, hi) => { const n = /^[-+]?(\d+\.?\d*|\.\d+)$/.test(v ?? '') ? Number(v) : NaN; return n >= lo && n <= hi ? n : undefined; };
+  const TR_STYLE = {
+    pos: [(v) => styleNum(v, 0, 1), 'a number from 0 (at the source state) to 1 (at the target state)'],
+    side: [(v) => (LABEL_SIDES.includes(v) ? v : undefined), `one of ${LABEL_SIDES.join(', ')} (seen along the arrow)`],
+    rotate: [(v) => (v === 'auto' ? v : styleNum(v, -180, 180)), "'auto' (along the arrow) or degrees from -180 to 180 (0 = horizontal)"],
+    dx: [(v) => styleNum(v, -1000, 1000), 'a shift in px from -1000 to 1000'],
+    dy: [(v) => styleNum(v, -1000, 1000), 'a shift in px from -1000 to 1000'],
+    bend: [(v) => styleNum(v, -80, 80), 'degrees from -80 to 80 (positive bends left of the arrow, 0 = straight)'],
+    loop: [(v) => (LOOP_SIDES.includes(v) ? v : undefined), `one of ${LOOP_SIDES.join(', ')}`],
+  };
+  const parseStyle = (str, who, path, transition = false) => {
     let style = null;
     const line = String(str).replace(/\s*\{([^{}]*)\}\s*$/, (all, body, off, whole) => {
       const items = splitTopLevelCommas(body).map((x) => x.trim()).filter(Boolean);   // commas inside rgb(...) stay
       // after a ': label', braces without any style word are label text (a Verilog concatenation like {hdr, data})
-      if (whole.slice(0, off).replace(/\[[^\]]*\]/g, '').includes(':') && !items.some((it) => STYLE_WORDS.includes(it) || /^colou?r\s*=/.test(it))) return all;
+      if (whole.slice(0, off).replace(/\[[^\]]*\]/g, '').includes(':') && !items.some(isStyleItem)) return all;
       style = {};
+      const words = transition ? [...STYLE_WORDS, 'color', ...TRANSITION_STYLE_KEYS] : [...STYLE_WORDS, 'color'];
       for (const it of items) {
         const [k, v] = it.split('=').map((x) => x.trim());
         if (k === 'color' || k === 'colour') { if (okColour(v ?? '')) style.color = v; else err('bad-net-style', `${who}: color must be ${COLOUR}, e.g. color=#c00, got ${JSON.stringify(v ?? '')}`, path); }
         else if (v === undefined && STYLE_WORDS.includes(k)) style[k] = true;
-        else err('bad-net-style', `${who}: unknown style '${it}'`, path, { valid: NET_STYLES, suggestion: closest(k, [...STYLE_WORDS, 'color']) });
+        else if (transition && Object.hasOwn(TR_STYLE, k)) {
+          const [check, want] = TR_STYLE[k], val = check(v);
+          if (val === undefined) err('bad-net-style', `${who}: ${k} must be ${want}, got ${JSON.stringify(v ?? '')}`, path, k === 'side' || k === 'loop' ? { valid: k === 'side' ? LABEL_SIDES : LOOP_SIDES, suggestion: closest(v ?? '', k === 'side' ? LABEL_SIDES : LOOP_SIDES) } : {});
+          else style[k] = val;
+        }
+        else err('bad-net-style', `${who}: unknown style '${it}'`, path, { valid: transition ? [...NET_STYLES, ...TRANSITION_STYLES] : NET_STYLES, suggestion: closest(k, words) });
       }
       return '';
     });
@@ -368,7 +384,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
         line = `${e[0][0]}: ${e[0][1] ?? ''}`;
       }
       if (typeof line !== 'string') return bad();
-      const { line: stripped, style } = parseStyle(line, `transition #${i + 1}`, tp);
+      const { line: stripped, style } = parseStyle(line, `transition #${i + 1}`, tp, true);
       const m = /^\s*(\S+?)\s*->\s*([^:\s]+)\s*(?::\s*(.*))?$/s.exec(stripped);
       if (!m) return bad();
       const [, from, to, tail = ''] = m;
@@ -377,9 +393,16 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
       if (!okTo) err('unknown-state', `transition #${i + 1}: unknown state '${to}'`, tp, hint(to, stateNames));
       if (okFrom && okTo) { connected.add(from); connected.add(to); }
       const label = tail.trim();
+      if (style?.bend != null && from === to) warn('ignored-option', `transition #${i + 1}: bend applies to transitions between two states; use loop=<side> for a self-loop`, tp);
+      if (style?.loop != null && from !== to) warn('ignored-option', `transition #${i + 1}: loop applies to self-loops only; use bend=<deg> to curve this arrow`, tp);
       transitions.push({ from, to, label: label ? nl(label) : null, index: i + 1, ...(style && { style }) });
     });
     const layoutOut = parseLayout(stateNames.length);
+    const fsmEngine = layoutOut.engine;
+    if (fsmEngine === 'dot' || fsmEngine === 'elk') {
+      const k = transitions.findIndex((t) => t.style?.bend != null || t.style?.loop != null);
+      if (k >= 0) warn('ignored-option', `transition #${k + 1}: bend and loop only apply to the circular and grid engines; this state machine uses ${fsmEngine}`, ['transitions', k]);
+    }
     const { groups, parent } = parseGroups(stateNames, sdefs, 'state', 'state or group');
     if (!stateNames.length && !Object.keys(sdefs).length) err('empty-spec', 'the spec declares no states', []);
     if (stateNames.length > 1) for (const sn of stateNames) if (!connected.has(sn)) warn('unconnected-state', `state '${sn}' has no transitions`, ['states', sn]);

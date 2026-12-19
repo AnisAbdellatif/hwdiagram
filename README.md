@@ -67,7 +67,7 @@ transitions:
   - BUSY -> IDLE : rst {dashed}
 ```
 
-Supports `layout.engine` (`dot` default, `circular`, `elk`), `layout.alignLabels: true` to align labels along transitions, and `groups:`. See [examples/fsm.yaml](examples/fsm.yaml).
+Supports `layout.engine` (`auto` default, `dot`, `circular`, `grid`, `elk`), `layout.alignLabels: true` to align labels along transitions, and `groups:`. Transition `{style}` supports `dashed`, `bidir`, `thick`, `color=<c>`, plus per-label/arc overrides (`pos=<0..1>`, `side=left|right|on`, `rotate=auto|<deg>`, `dx=<px>`, `dy=<px>`, and `bend=<deg>` / `loop=<side>` on `circular` and `grid`), and `inspect` reports per-label positions, angles, and overlaps in `metrics.transitionLabels`. See [examples/fsm.yaml](examples/fsm.yaml) and [examples/fsm_circular.yaml](examples/fsm_circular.yaml).
 
 ### Timing diagrams
 

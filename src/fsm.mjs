@@ -1,16 +1,8 @@
 // Draw an ELK-laid-out FSM graph as a textbook-style state diagram SVG.
 import { DEFAULT_THEME, measure, extraH } from './measure.mjs';
-import { svgContext, idOf, rotBounds } from './svg.mjs';
-
-// Normalize tangent vector to a readable angle in [-90, 90) degrees (never upside-down; vertical reads bottom-to-top).
-const readableAngle = (dx, dy) => {
-  if (Math.hypot(dx, dy) < 1e-6) return 0;
-  let deg = (Math.atan2(dy, dx) * 180) / Math.PI;
-  if (deg > 90) deg -= 180;
-  else if (deg <= -90) deg += 180;
-  if (Math.abs(deg - 90) < 0.5) deg = -90;
-  return Math.abs(deg) < 0.5 ? 0 : deg;
-};
+import { svgContext, idOf } from './svg.mjs';
+import { sampleCurve } from './metrics.mjs';
+import { readableAngle, nodeOf, initialArrow, labelSize, obb, obbBounds, placeLabel, labelCost, groupOutline, labelReport, samples } from './fsmlabels.mjs';
 
 const curveAngleAt = (cp, tip, px, py) => {
   let bestD2 = Infinity, bestDx = 0, bestDy = 0;
@@ -64,6 +56,7 @@ export function renderFsmSvg(g, model, info = {}, opts = {}) {
   const gx = nodes.length ? nodes.reduce((a, n) => a + n.x + n.width / 2, 0) / nodes.length : 0;
   const gy = nodes.length ? nodes.reduce((a, n) => a + n.y + n.height / 2, 0) / nodes.length : 0;
   let outer = '';
+  const paths = [];   // drawn strokes { tr | state, pts }: label placement and the per-label report
   const looped = new Set((g.selfLoops ?? []).map((l) => l.stateId));
   for (const n of nodes) {
     const { x, y, width: w, height: h, state: s } = n;
@@ -90,14 +83,7 @@ export function renderFsmSvg(g, model, info = {}, opts = {}) {
       let sx, sy, ex, ey;
       if (circular && nodes.length > 1) {
         // point radially inward from outside the ring (away from the graph centroid)
-        const dx = cx - gx, dy = cy - gy, dist = Math.hypot(dx, dy);
-        const ux = dist > 1e-3 ? dx / dist : -1, uy = dist > 1e-3 ? dy / dist : 0;
-        let t;
-        if (s.shape === 'circle') t = Math.min(w, h) / 2;
-        else if (s.shape === 'rounded' || s.shape === 'rect') t = Math.min(ux ? (w / 2) / Math.abs(ux) : Infinity, uy ? (h / 2) / Math.abs(uy) : Infinity);
-        else t = 1 / Math.hypot(ux / (w / 2), uy / (h / 2));
-        ex = cx + ux * t; ey = cy + uy * t;
-        sx = ex + ux * 24; sy = ey + uy * 24;
+        [{ x: sx, y: sy }, { x: ex, y: ey }] = initialArrow(nodeOf(n), gx, gy);
       } else {
         // ELK self-loops sit on top of the state: with direction down the arrow comes from the left instead
         [sx, sy, ex, ey] = dir === 'down' && !looped.has(s.name) ? [cx, y - 24, cx, y]
@@ -106,6 +92,7 @@ export function renderFsmSvg(g, model, info = {}, opts = {}) {
               : [x - 24, cy, x, cy];
       }
       ext(sx - 3, sy - 3); ext(sx + 3, sy + 3);
+      paths.push({ state: s.name, pts: [{ x: sx, y: sy }, { x: ex, y: ey }] });
       body += S`<circle cx="${sx}" cy="${sy}" r="3" fill="${t.stroke}"/>`;
       body += S`<line x1="${sx}" y1="${sy}" x2="${ex}" y2="${ey}" stroke="${t.stroke}" stroke-width="${Number(t.wire)}" marker-end="url(#${marker(t.stroke)})"/>`;
     }
@@ -149,14 +136,20 @@ export function renderFsmSvg(g, model, info = {}, opts = {}) {
   const len = ([a, b]) => Math.hypot(b.x - a.x, b.y - a.y);
   const longest = (l) => l.reduce((m, s) => (len(s) > len(m) ? s : m));
   const alignLabels = !!model.layout?.alignLabels;
+  const fNodes = nodes.map(nodeOf), outlines = (g.groups ?? []).map((gn) => groupOutline(gn, f));
+  // text angle at an anchor whose arrow-aligned angle is `auto`: rotate=auto|<deg> wins over layout.alignLabels
+  const angleFor = (st, auto) => (st?.rotate === 'auto' || (st?.rotate == null && alignLabels) ? auto : typeof st?.rotate === 'number' ? st.rotate : 0);
   let labels = '';
-  const recordLabel = (lx, ly, str, angle = 0) => {
-    const lw = measure(str, f.bus), lh = extraH(str, f.bus);
-    const x0 = lx - lw / 2, x1 = lx + lw / 2, y0 = ly - lh / 2 - f.bus, y1 = ly + lh / 2 + f.bus * 0.3;
-    const deg = Math.abs(angle) >= 0.5 ? angle : 0;
-    info.labels.push(deg ? rotBounds(x0, y0, x1, y1, deg, lx, ly - f.bus * 0.35) : { x0, x1, y0, y1 });
-    labels += text(lx, ly, str, { sz: f.bus, halo: true, rotate: deg });
+  const recs = [];
+  /** draw tr's label centred on (lx, lcy), rotated by angle degrees */
+  const recordLabel = (tr, lx, lcy, angle = 0) => {
+    const [w, h] = labelSize(tr.label, f), deg = Math.abs(angle) >= 0.5 ? angle : 0, box = obb(lx, lcy, w, h, deg);
+    info.labels.push(obbBounds(box));
+    recs.push({ tr, box, angle: deg });
+    labels += text(lx, lcy + f.bus * 0.35, tr.label, { sz: f.bus, halo: true, rotate: deg });
   };
+  const deferred = [];   // pos= / side= on dot and elk transitions: placed after the engine's labels, against them
+  const pinned = (st) => st?.pos != null || st?.side != null;
 
   for (const e of g.edges ?? []) {
     const tr = e.transition, segs = [];
@@ -178,19 +171,22 @@ export function renderFsmSvg(g, model, info = {}, opts = {}) {
       }
     }
     if (d) body += `<path d="${d}" fill="none" ${edgeAttrs(tr)}`;
-    if (tr.label) {
-      const lb = e.labels?.[0];
-      if (lb && Number.isFinite(lb.x) && Number.isFinite(lb.y)) {
-        const lx = lb.x + lb.width / 2, lcy = lb.y + lb.height / 2;
-        const angle = alignLabels ? (e.curve ? curveAngleAt(e.curve, e.tip, lx, lcy) : segsAngleAt(segs, lx, lcy)) : 0;
-        recordLabel(lx, lcy + f.bus * 0.35, tr.label, angle);
-      } else if (segs.length) {
-        const best = longest(segs);
-        const angle = alignLabels ? readableAngle(best[1].x - best[0].x, best[1].y - best[0].y) : 0;
-        recordLabel((best[0].x + best[1].x) / 2, (best[0].y + best[1].y) / 2 - 6, tr.label, angle);
-      } else {
-        info.dropped++;
-      }
+    const pts = e.curve ? sampleCurve(e.curve, e.tip) : segs.length ? [segs[0][0], ...segs.map((sg) => sg[1])] : [];
+    if (pts.length) paths.push({ tr, pts });
+    if (!tr.label) continue;
+    const st = tr.style, lb = e.labels?.[0], sx = st?.dx ?? 0, sy = st?.dy ?? 0;
+    if (lb && Number.isFinite(lb.x) && Number.isFinite(lb.y) && Number.isFinite(lb.angle)) {
+      recordLabel(tr, lb.x + lb.width / 2, lb.y + lb.height / 2, lb.angle);   // circular / grid: placed with the overrides applied
+    } else if (pinned(st) && pts.length > 1) {
+      deferred.push({ tr, pts, own: paths.length - 1 });
+    } else if (lb && Number.isFinite(lb.x) && Number.isFinite(lb.y)) {
+      const lx = lb.x + lb.width / 2, lcy = lb.y + lb.height / 2;
+      recordLabel(tr, lx + sx, lcy + sy, angleFor(st, e.curve ? curveAngleAt(e.curve, e.tip, lx, lcy) : segsAngleAt(segs, lx, lcy)));
+    } else if (segs.length) {
+      const best = longest(segs);
+      recordLabel(tr, (best[0].x + best[1].x) / 2 + sx, (best[0].y + best[1].y) / 2 - 6 - f.bus * 0.35 + sy, angleFor(st, readableAngle(best[1].x - best[0].x, best[1].y - best[0].y)));
+    } else {
+      info.dropped++;
     }
   }
 
@@ -212,8 +208,20 @@ export function renderFsmSvg(g, model, info = {}, opts = {}) {
     const apexY = ay - 0.75 * loopH;
     ext(Math.min(sx, c1x), apexY - 4); ext(Math.max(ex, c2x), ay);
     body += S`<path d="M${sx} ${ay} C${c1x} ${c1y} ${c2x} ${c2y} ${ex} ${ay}" fill="none" ${edgeAttrs(tr)}`;
-    if (tr.label) recordLabel(cx, apexY - 6, tr.label);
+    const pts = samples([{ x: sx, y: ay }, { x: c1x, y: c1y }, { x: c2x, y: c2y }, { x: ex, y: ay }], 16);
+    paths.push({ tr, pts });
+    if (!tr.label) continue;
+    const st = tr.style;
+    if (pinned(st)) deferred.push({ tr, pts, own: paths.length - 1, loop: { x: cx, y: y + h / 2 } });
+    else recordLabel(tr, cx + (st?.dx ?? 0), apexY - 6 - f.bus * 0.35 + (st?.dy ?? 0), angleFor(st, 0));
   }
+
+  for (const { tr, pts, own, loop } of deferred) {
+    const polys = paths.map((p) => p.pts), placed = recs.map((r) => r.box);
+    const r = placeLabel(pts, labelSize(tr.label, f), tr.style, alignLabels, loop ?? null, labelCost({ nodes: fNodes, polys, placed, outlines, own }), loop ? [0.5, 0.38, 0.62] : undefined);
+    recordLabel(tr, r.x, r.y, r.angle);
+  }
+  info.transitionLabels = labelReport(recs.sort((a, b) => a.tr.index - b.tr.index), paths, fNodes, outlines);
 
   body += labels;
 

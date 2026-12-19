@@ -1,7 +1,9 @@
 // FSM layout (layout.engine: grid): states on grid cells placed by seeded simulated annealing, transitions as
-// straight lines or arcs, self-loops on the freest side, labels placed greedily. Returns layoutDot's graph shape.
+// straight lines or arcs, self-loops on the freest side, labels placed by fsmlabels.mjs. Returns layoutDot's graph shape.
+// Honours the per-transition overrides bend=<deg>, loop=<side> and the label ones (pos, side, rotate, dx, dy).
 import { measure, extraH } from './measure.mjs';
 import { stateLayer } from './dot.mjs';
+import { inside, boundary, bez, lerp, sub, samples, loopCurve, bendK, LOOP_ANGLE, placeLabel, labelCost, labelSize, groupOutline, obbBounds } from './fsmlabels.mjs';
 
 const rng = (seed) => () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 const cross = (a, b, c, d) => {   // proper segment intersection
@@ -149,34 +151,10 @@ function place(n, links, initial, groups, layer, { ux, uy, vert }, full) {
 }
 
 // ---------- geometry helpers ----------
-const inside = (nd, p, pad = 0) => {
-  const rx = nd.w / 2 + pad, ry = nd.h / 2 + pad, dx = p.x - nd.cx, dy = p.y - nd.cy;
-  return nd.ell ? (dx / rx) ** 2 + (dy / ry) ** 2 < 1 : Math.abs(dx) < rx && Math.abs(dy) < ry;
-};
-const boundary = (nd, a) => {
-  const c = Math.cos(a), s = Math.sin(a), rx = nd.w / 2, ry = nd.h / 2;
-  const k = nd.ell ? 1 / Math.hypot(c / rx, s / ry) : Math.min(rx / Math.abs(c || 1e-9), ry / Math.abs(s || 1e-9));
-  return { x: nd.cx + c * k, y: nd.cy + s * k };
-};
-const bez = ([p0, p1, p2, p3], t) => {
-  const u = 1 - t;
-  return { x: u * u * u * p0.x + 3 * u * u * t * p1.x + 3 * u * t * t * p2.x + t * t * t * p3.x, y: u * u * u * p0.y + 3 * u * u * t * p1.y + 3 * u * t * t * p2.y + t * t * t * p3.y };
-};
-const lerp = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
-const split = (P, t) => {   // de Casteljau -> [left, right]
-  const a = lerp(P[0], P[1], t), b = lerp(P[1], P[2], t), c = lerp(P[2], P[3], t), d = lerp(a, b, t), e = lerp(b, c, t), m = lerp(d, e, t);
-  return [[P[0], a, d, m], [m, e, c, P[3]]];
-};
-const sub = (P, t0, t1) => { const r = split(P, t0)[1]; return split(r, (t1 - t0) / (1 - t0))[0]; };
-const samples = (P, k = 24) => Array.from({ length: k + 1 }, (_, i) => bez(P, i / k));
 const boxHit = (b, p) => p.x > b.x0 && p.x < b.x1 && p.y > b.y0 && p.y < b.y1;
 const boxOv = (a, b) => Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
 const grow = (b, d) => ({ x0: b.x0 - d, x1: b.x1 + d, y0: b.y0 - d, y1: b.y1 + d });
 const box = (nd) => ({ x0: nd.cx - nd.w / 2, x1: nd.cx + nd.w / 2, y0: nd.cy - nd.h / 2, y1: nd.cy + nd.h / 2 });
-const loopCurve = (nd, th, k) => {
-  const d = 0.38, L = 42 + 16 * k, p0 = boundary(nd, th - d), p3 = boundary(nd, th + d), w = 0.55;
-  return [p0, { x: p0.x + Math.cos(th - w) * L, y: p0.y + Math.sin(th - w) * L }, { x: p3.x + Math.cos(th + w) * L, y: p3.y + Math.sin(th + w) * L }, p3];
-};
 const loopLabel = (P, th, lw, lh) => {
   const apex = bez(P, 0.5), c = Math.cos(th), s = Math.sin(th), off = Math.abs(c) * lw / 2 + Math.abs(s) * lh / 2 + 3;
   const x = apex.x + c * off, y = apex.y + s * off;
@@ -260,7 +238,7 @@ export function layoutGrid(model, size, f, dir, test = {}) {
       const a = idx.get(tr.from), nd = nodes[a], k = count.get(a) ?? 0; count.set(a, k + 1);
       const dirs = straight.filter((e) => e.A === nd || e.B === nd).map((e) => { const o = e.A === nd ? e.B : e.A; return Math.atan2(o.cy - nd.cy, o.cx - nd.cx); });
       let best, bc = Infinity;
-      for (const [th, pref] of SIDES) {
+      for (const [th, pref] of tr.style?.loop != null ? [[LOOP_ANGLE[tr.style.loop], 0]] : SIDES) {
         let c = pref - 1.2 * Math.cos(th - Math.atan2(nd.cy - gcy, nd.cx - gcx)) * (Math.hypot(nd.cy - gcy, nd.cx - gcx) > 1);
         for (const d of dirs) c += Math.max(0, Math.cos(d - th)) ** 2 * 6;
         if (nd.s.initial && Math.cos(th - ARROW[dir]) > 0.9) c += 50;
@@ -277,10 +255,11 @@ export function layoutGrid(model, size, f, dir, test = {}) {
   // loops facing an inner gap widen it to fit loop + label, then geometry is rebuilt
   for (const [i, a, th, k] of sides) {
     const [lw, lh] = lsize(trs[i]), ext = 0.75 * (42 + 16 * k) + 15, { c, r } = nodes[a];
-    if (th === 0 && c < nC - 1) hg[c] = Math.max(hg[c], ext + lw + 12);
-    if (th === Math.PI && c > 0) hg[c - 1] = Math.max(hg[c - 1], ext + lw + 12);
-    if (th > 1 && r < nR - 1) vg[r] = Math.max(vg[r], ext + lh + 12);
-    if (th < -1 && r > 0) vg[r - 1] = Math.max(vg[r - 1], ext + lh + 12);
+    const co = Math.cos(th), si = Math.sin(th);   // diagonal loops (loop=top-right, ...) widen both gaps they face
+    if (co > 0.3 && c < nC - 1) hg[c] = Math.max(hg[c], ext + lw + 12);
+    if (co < -0.3 && c > 0) hg[c - 1] = Math.max(hg[c - 1], ext + lw + 12);
+    if (si > 0.3 && r < nR - 1) vg[r] = Math.max(vg[r], ext + lh + 12);
+    if (si < -0.3 && r > 0) vg[r - 1] = Math.max(vg[r - 1], ext + lh + 12);
   }
   const padTop = (g) => Math.round(f.title + extraH(model.groups[g].label, f.title) + 18);
   for (const G of groupList) {   // group borders and titles sit in the gaps around the group: add their room on top
@@ -291,10 +270,16 @@ export function layoutGrid(model, size, f, dir, test = {}) {
     if (r1 < nR - 1) vg[r1] += 18;
   }
   geom();
-  const loops = sides.map(([i, a, th, k]) => {
-    const nd = nodes[a], P = loopCurve(nd, th, k), [lw, lh] = lsize(trs[i]);
-    return { P, th, nd, tr: trs[i], i, lab: loopLabel(P, th, lw, lh), pts: samples(P) };
-  });
+  const align = !!lay.alignLabels, loopBoxes = [];
+  const loops = sides.map(([i, a, th, k]) => ({ P: loopCurve(nodes[a], th, k), th, nd: nodes[a], tr: trs[i], i }));
+  for (const l of loops) {
+    l.pts = samples(l.P);
+    if (!l.tr.label) continue;
+    const cost = labelCost({ nodes, polys: loops.map((o) => o.pts ?? []), placed: loopBoxes, outlines: [], own: loops.indexOf(l) });
+    l.place = placeLabel(l.pts, labelSize(l.tr.label, f), l.tr.style, align, { x: l.nd.cx, y: l.nd.cy }, cost, [0.5, 0.38, 0.62]);
+    l.lab = obbBounds(l.place.box);
+    loopBoxes.push(l.place.box);
+  }
 
   // ---------- 4. routing: straight or symmetric arcs; bend chosen to avoid nodes, loops and parallel twins ----------
   const pairSet = new Set(links.map(([a, b]) => `${a}>${b}`));
@@ -311,7 +296,8 @@ export function layoutGrid(model, size, f, dir, test = {}) {
   trs.forEach((tr, i) => {
     if (tr.from === tr.to) return;
     const a = idx.get(tr.from), b = idx.get(tr.to), A = nodes[a], B = nodes[b];
-    const cands = pairSet.has(`${b}>${a}`) ? [0.12, 0.25, 0.4] : [0, 0.15, -0.15, 0.3, -0.3, 0.45, -0.45];   // paired: bend to own side -> lens
+    const cands = tr.style?.bend != null ? [-bendK(tr.style.bend)]   // curveFor bulges right for k > 0, bend=<deg> bulges left
+      : pairSet.has(`${b}>${a}`) ? [0.12, 0.25, 0.4] : [0, 0.15, -0.15, 0.3, -0.3, 0.45, -0.45];   // paired: bend to own side -> lens
     let best, bc = Infinity;
     for (const k of cands) {
       const P = curveFor(A, B, k), pts = samples(P), mid = pts[12];
@@ -321,7 +307,7 @@ export function layoutGrid(model, size, f, dir, test = {}) {
         for (let s = 1; s < pts.length; s += 2) for (let q = 1; q < R.pts.length; q += 2) if (cross(pts[s - 1], pts[s], R.pts[q - 1], R.pts[q])) c += 2;
         if (((R.A === A && R.B === B) || (R.A === B && R.B === A)) && Math.hypot(R.pts[12].x - mid.x, R.pts[12].y - mid.y) < 12) c += 100;   // a parallel twin took this arc
       }
-      for (const L of loops) { const gb = grow(L.lab, 4); for (const p of pts) if (boxHit(gb, p) || L.pts.some((q) => Math.hypot(p.x - q.x, p.y - q.y) < 8)) c += 6; }
+      for (const L of loops) { const gb = L.lab ? grow(L.lab, 4) : null; for (const p of pts) if ((gb && boxHit(gb, p)) || L.pts.some((q) => Math.hypot(p.x - q.x, p.y - q.y) < 8)) c += 6; }
       if (c < bc) { bc = c; best = { P, pts }; }
     }
     routed.push({ ...best, tr, i, A, B });
@@ -340,38 +326,26 @@ export function layoutGrid(model, size, f, dir, test = {}) {
   }
   const groups = [...groupList].sort((p, q) => p.depth - q.depth).map((G) => boxes.get(G.g));
 
-  // ---------- 6. labels: greedy candidate search along each curve ----------
-  const placed = loops.filter((l) => l.tr.label).map((l) => l.lab), all = [...routed, ...loops], labOf = new Map();
-  for (const e of routed) {
-    if (!e.tr.label) continue;
-    const [lw, lh] = lsize(e.tr);
-    let best, bc = Infinity;
-    for (const t of [0.5, 0.42, 0.58, 0.34, 0.66, 0.26, 0.74]) for (const side of [1, -1]) {
-      const p = bez(e.P, t), q = bez(e.P, Math.min(1, t + 0.01)), L = Math.hypot(q.x - p.x, q.y - p.y) || 1;
-      const nx = -(q.y - p.y) / L * side, ny = (q.x - p.x) / L * side, off = Math.abs(nx) * lw / 2 + Math.abs(ny) * lh / 2 + 2;
-      const x = p.x + nx * off, y = p.y + ny * off, b = { x0: x - lw / 2, x1: x + lw / 2, y0: y - lh / 2, y1: y + lh / 2 };
-      let c = Math.abs(t - 0.5) * 4 + (side === 1 ? 0 : 0.2);
-      for (const nd of nodes) c += boxOv(b, box(nd)) * 0.5;
-      for (const o of placed) c += boxOv(b, o) * 0.5;
-      for (const o of all) for (const s of o.pts) if (boxHit(b, s)) c += o === e ? 2 : 3;
-      for (const G of groups) {   // label straddling a group border
-        const gx1 = G.x + G.width, gy1 = G.y + G.height, ox = b.x1 > G.x && b.x0 < gx1, oy = b.y1 > G.y && b.y0 < gy1;
-        if ((ox && ((b.y0 < G.y && b.y1 > G.y) || (b.y0 < gy1 && b.y1 > gy1))) || (oy && ((b.x0 < G.x && b.x1 > G.x) || (b.x0 < gx1 && b.x1 > gx1)))) c += 3;
-      }
-      const gb = grow(b, 8);
-      for (const o of all) if (o !== e && o.pts.some((s) => boxHit(gb, s))) c += 3;   // label nearer another edge than its own
-      if (c < bc) { bc = c; best = b; }
-    }
-    placed.push(best); labOf.set(e, best);
-  }
+  // ---------- 6. labels: rotation-aware candidate search along each arc (fsmlabels.placeLabel) ----------
+  const iNd = nodes.find((nd) => nd.s.initial), ia = ARROW[dir], initial = iNd && nodes.length > 1 ? (() => {
+    const e = boundary(iNd, ia);
+    return [[{ x: e.x + Math.cos(ia) * 24, y: e.y + Math.sin(ia) * 24 }, e]];
+  })() : [];
+  const all = [...routed, ...loops], polys = [...all.map((o) => o.pts), ...initial], outlines = groups.map((gn) => groupOutline(gn, f));
+  const placed = [...loopBoxes], labOf = new Map();
+  routed.forEach((e, j) => {
+    if (!e.tr.label) return;
+    const r = placeLabel(e.pts, labelSize(e.tr.label, f), e.tr.style, align, null, labelCost({ nodes, polys, placed, outlines, own: j }));
+    placed.push(r.box); labOf.set(e, r);
+  });
 
-  const center = (b) => ({ x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2, width: 0, height: 0 });
+  const at = (r) => ({ x: r.x, y: r.y, width: 0, height: 0, angle: r.angle });
   return {
     id: 'root', mode: 'fsm', engine: 'grid', warnings,
     children: nodes.map((nd) => ({ id: nd.name, x: nd.cx - nd.w / 2, y: nd.cy - nd.h / 2, width: nd.w, height: nd.h, state: nd.s })),
     groups,
-    edges: [...routed.map((e) => ({ id: `t${e.i}`, transition: e.tr, curve: e.P, ...(labOf.get(e) && { labels: [center(labOf.get(e))] }) })),
-      ...loops.map((l) => ({ id: `t${l.i}`, transition: l.tr, curve: l.P, ...(l.tr.label && { labels: [center(l.lab)] }) }))]
+    edges: [...routed.map((e) => ({ id: `t${e.i}`, transition: e.tr, curve: e.P, ...(labOf.get(e) && { labels: [at(labOf.get(e))] }) })),
+      ...loops.map((l) => ({ id: `t${l.i}`, transition: l.tr, curve: l.P, ...(l.place && { labels: [at(l.place)] }) }))]
       .sort((p, q) => +p.id.slice(1) - +q.id.slice(1)),
     selfLoops: [],
   };

@@ -129,6 +129,26 @@ export interface NetStyle {
   color?: string;
 }
 
+export type LabelSide = 'left' | 'right' | 'on';
+export type LoopSide = 'top' | 'right' | 'bottom' | 'left' | 'top-right' | 'bottom-right' | 'bottom-left' | 'top-left';
+
+/** {style} of a transition: the net styles plus label and arc overrides */
+export interface TransitionStyle extends NetStyle {
+  /** label position along the arrow, 0 (source state) to 1 (target state) */
+  pos?: number;
+  /** label side, seen along the arrow; on = centred on the stroke */
+  side?: LabelSide;
+  /** 'auto' aligns the label with its arrow; a number is degrees (0 = horizontal); overrides layout.alignLabels */
+  rotate?: 'auto' | number;
+  /** final label shift in px */
+  dx?: number;
+  dy?: number;
+  /** circular and grid engines: arc bend in degrees, positive bends left of the arrow, 0 = straight */
+  bend?: number;
+  /** circular and grid engines: side of the state a self-loop sits on */
+  loop?: LoopSide;
+}
+
 export interface LayoutConfig {
   direction?: 'right' | 'down' | 'left' | 'up';
   density?: 'compact' | 'normal' | 'wide';
@@ -208,7 +228,7 @@ export interface ModelTransition {
   to: string;
   label: string | null;
   index: number;
-  style?: NetStyle;
+  style?: TransitionStyle;
 }
 
 export interface ModelBase {
@@ -278,6 +298,22 @@ export interface Metrics {
   labelCollisions: number;
   droppedLabels: number;
   backwardEdges: number;
+  /** fsm only: where each transition label was drawn and what it overlaps */
+  transitionLabels?: TransitionLabelReport[];
+}
+
+export interface TransitionLabelReport {
+  /** 1-based transition index in the spec */
+  transition: number;
+  edge: string;
+  label: string;
+  /** label centre */
+  x: number;
+  y: number;
+  /** text rotation in degrees */
+  angle: number;
+  /** e.g. 'state IDLE', 'label of transition #3', 'own arrow', 'arrow of transition #2', 'initial arrow of IDLE', 'group g border', 'group g title' */
+  overlaps: string[];
 }
 
 export interface RenderInfo {
@@ -348,7 +384,7 @@ export interface InspectTransition {
   from: string;
   to: string;
   label: string | null;
-  style?: NetStyle;
+  style?: TransitionStyle;
 }
 
 export interface InspectErrorResult {

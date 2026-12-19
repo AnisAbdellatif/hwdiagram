@@ -163,6 +163,10 @@ export function labelCollisions(labels, boxes) {
   return n;
 }
 
+/** FSM: label/label and label/state overlaps from the rotation-aware per-label report (a label pair counts once) */
+const fsmLabelCollisions = (rep) => rep.reduce((n, r) => n + r.overlaps.filter((o) => o.startsWith('state ')).length
+  + r.overlaps.filter((o) => o.startsWith('label of ')).length / 2, 0);
+
 /** metrics of a laid-out ELK graph `g`; `info` is what renderSvg filled in */
 export function computeMetrics(g, info, direction = 'right') {
   const group = (e) => e.net?.from ?? e.transition?.from ?? e.id;
@@ -173,6 +177,7 @@ export function computeMetrics(g, info, direction = 'right') {
   return {
     canvas: info.canvas, nodes,
     edgeCrossings: edgeCrossings(polylines), bendCount: bendCount(polylines),
-    labelCollisions: labelCollisions(info.labels, blockBoxes(g)), droppedLabels: info.dropped, backwardEdges: backwardEdges(polylines, direction),
+    labelCollisions: info.transitionLabels ? fsmLabelCollisions(info.transitionLabels) : labelCollisions(info.labels, blockBoxes(g)), droppedLabels: info.dropped, backwardEdges: backwardEdges(polylines, direction),
+    ...(info.transitionLabels && { transitionLabels: info.transitionLabels }),
   };
 }

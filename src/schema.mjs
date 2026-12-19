@@ -162,7 +162,7 @@ export function schema() {
       },
       transitions: {
         type: 'array',
-        description: "FSM transitions: 'from -> to [: label] [{dashed, bidir, thick, color=<colour>}]'",
+        description: "FSM transitions: 'from -> to [: label] [{style}]'. style: dashed, bidir, thick, color=<colour>; label overrides pos=<0..1> (along the arrow), side=left|right|on (seen along the arrow), rotate=auto|<deg>, dx=<px>, dy=<px>; circular/grid only: bend=<deg> (positive bends left, 0 = straight) and, on self-loops, loop=top|right|bottom|left|top-right|bottom-right|bottom-left|top-left. metrics.transitionLabels reports each label's position, angle and overlaps",
         items: { oneOf: [{ type: 'string' }, { type: 'object', minProperties: 1, maxProperties: 1 }] },
       },
       layout: {

@@ -6,7 +6,7 @@ import {
   TOP_ORDER, DATAPATH_KEYS, FSM_KEYS, TIMING_KEYS, BITFIELD_KEYS, REGISTER_KEYS, FIELD_KEYS,
   TIME_KEYS, SIGNAL_KEYS, MARKER_KEYS, SPAN_KEYS, ARROW_KEYS,
   MODULE_KEYS, LAYOUT_KEYS, GROUP_KEYS, STATE_KEYS,
-  COMMON_KEYS, TYPE_COMMON_KEYS, SIDES, sideOf, lev, fmtPath, badName, okWidth, splitTopLevelCommas,
+  COMMON_KEYS, TYPE_COMMON_KEYS, SIDES, sideOf, lev, fmtPath, badName, okWidth, splitTopLevelCommas, isStyleItem,
 } from './grammar.mjs';
 
 const scalarKey = (pair) => (YAML.isScalar(pair.key) && typeof pair.key.value === 'string' ? pair.key.value : null);
@@ -230,7 +230,6 @@ function objectNet(item) {
   return `${src} -> ${targets.join(', ')}${tail ? ' : ' + tail : ''}`;
 }
 
-const STYLE_WORDS = ['dashed', 'bidir', 'thick'];
 
 function normalizeStyle(body) {
   return splitTopLevelCommas(body)
@@ -247,7 +246,7 @@ function normalizeConnectionString(str, isTransition, lookup, report) {
     const items = splitTopLevelCommas(body).map((x) => x.trim()).filter(Boolean);
     // Match spec.mjs: after ': label', braces without style words are label text (e.g. Verilog {hdr, data}).
     if (whole.slice(0, off).replace(/\[[^\]]*\]/g, '').includes(':')
-      && !items.some((it) => STYLE_WORDS.includes(it) || /^colou?r\s*=/.test(it))) return all;
+      && !items.some(isStyleItem)) return all;
     style = normalizeStyle(body);
     return '';
   });

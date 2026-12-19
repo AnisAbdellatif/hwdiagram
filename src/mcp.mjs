@@ -50,7 +50,7 @@ export const TOOLS = [
   },
   {
     name: 'hwdiagram_inspect',
-    description: 'Inspect a hwdiagram YAML spec and return the resolved model, unconnected ports, and layout metrics as JSON. Prefer fewer bends (bendCount) when connections stay clear and crossings and label collisions do not increase.',
+    description: 'Inspect a hwdiagram YAML spec and return the resolved model, unconnected ports, and layout metrics as JSON (including FSM metrics.transitionLabels positions, angles, and overlaps). Prefer fewer bends (bendCount) when connections stay clear and crossings and label collisions do not increase.',
     inputSchema: {
       type: 'object',
       required: ['spec'],
