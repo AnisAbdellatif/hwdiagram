@@ -198,7 +198,7 @@ export function layoutTiming(model) {
     if (gr.lane > maxLane) maxLane = gr.lane;
     const estSpanH = rowPrefixH[gr.maxIdx + 1] - rowPrefixH[gr.minIdx] - rowGap;
     const lw = measure(gr.group.label, gsz);
-    const laneW = estSpanH >= lw + 4 ? Math.max(22, gsz + 14) : lw + 16;
+    const laneW = estSpanH >= lw + 4 ? Math.max(22, gsz * 1.3 + extraH(gr.group.label, gsz) + 12) : lw + 16;
     laneWidths.set(gr.lane, Math.max(laneWidths.get(gr.lane) ?? 0, laneW));
   }
   // Allocate gutter x right-to-left (lane 0 closest to labels, outer lanes further left)

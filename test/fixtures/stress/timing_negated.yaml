@@ -2,13 +2,16 @@ mode: timing
 title: Negated Signals Stress
 time:
   duration: 40ns
+  ticks: true
 signals:
-  clk: {kind: clock, freq: 100MHz}
-  /RST_2: {sub: async, init: 0, waves: [{at: 10ns, to: 1}]}
-  /CS: {init: 1, waves: [{at: 15ns, to: 0}, {at: 30ns, to: 1}]}
+  clk: {clock: true, freq: 100MHz}
+  /RST_2: {sub: async, clock: clk, init: 0, seq: [0, 1, 1, 1]}
+  /CS: {clock: clk, init: 1, seq: [1, 0, 0, 1]}
+  /DATA: {clock: clk, init: x, seq: [x, "=0xA5", "=0x5A", z]}
 groups:
-  ctrl: {label: Control, members: [/RST_2, /CS]}
+  ctrl: {label: "/CTRL\nGRP", members: [/RST_2, /CS]}
 markers:
-  - {at: "clk.rise[1]", label: SAMPLE, pos: top}
+  - {at: "clk.rise[1]", label: /SAMPLE, pos: top}
 spans:
   - {from: 15ns, to: 30ns, label: ACTIVE, pos: bottom}
+  - {from: 10ns, to: 25ns, label: /WR_EN, pos: top}

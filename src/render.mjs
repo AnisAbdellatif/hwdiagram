@@ -76,7 +76,7 @@ export function renderSvg(g, model, info = {}, opts = {}) {
   };
   const wires = [], hops = opts.hops ?? model.layout?.hops;   // every wire segment with its style, for hops
   const auditArrows = [];
-  const addArrow = (netName, source, end, from, tip, size) => {
+  const addArrow = (edgeIdx, netName, source, end, from, tip, size) => {
     const dx = tip.x - from.x, dy = tip.y - from.y, L = Math.hypot(dx, dy);
     if (L < 1e-6) return;
     const ux = dx / L, uy = dy / L, sc = size / 9;
@@ -84,12 +84,13 @@ export function renderSvg(g, model, info = {}, opts = {}) {
     const bx = tip.x - ux * arrowLen, by = tip.y - uy * arrowLen;
     const px = -uy * halfW, py = ux * halfW;
     auditArrows.push({
-      net: netName, source, end, from, tip, size, arrowLen,
+      edgeIdx, net: netName, source, end, from, tip, size, arrowLen,
       x0: Math.min(tip.x, bx + px, bx - px), y0: Math.min(tip.y, by + py, by - py),
       x1: Math.max(tip.x, bx + px, bx - px), y1: Math.max(tip.y, by + py, by - py),
     });
   };
-  for (const e of edges) {
+  for (let ei = 0; ei < edges.length; ei++) {
+    const e = edges[ei];
     const bus = e.net.width > 1, segs = [], muted = !!e.net.role, st = e.net.style;
     const stKey = st ? `${st.color ?? ''}|${st.dashed ? 1 : 0}|${st.thick ? 1 : 0}|${st.bidir ? 1 : 0}` : '';
     let d = '', last = null;
@@ -129,10 +130,10 @@ export function renderSvg(g, model, info = {}, opts = {}) {
     const nonZero = segs.filter(([a, b]) => Math.hypot(b.x - a.x, b.y - a.y) >= 0.5);
     if (nonZero.length) {
       const [la, lb] = nonZero.at(-1);
-      addArrow(nn, e.net.from, 'to', la, lb, size);
+      addArrow(ei, nn, e.net.from, 'to', la, lb, size);
       if (st?.bidir) {
         const [fa, fb] = nonZero[0];
-        addArrow(nn, e.net.from, 'from', fb, fa, size);
+        addArrow(ei, nn, e.net.from, 'from', fb, fa, size);
       }
     }
     if (bus || e.net.label) {
@@ -233,7 +234,17 @@ export function renderSvg(g, model, info = {}, opts = {}) {
       // earlier one did can resume where that one ended
       y = resume.get(at) ?? y;
       let box = { x0: l, x1: l + w, y0: y - f.mux, y1: y + f.mux * 0.3 };
+      const hitsWire = (b) => allSegs.some((o) => overlaps({ x0: o.x0 + 2, x1: o.x1 - 2, y0: o.y0 + 2, y1: o.y1 - 2 }, b));
       while (sliceBoxes.some((o) => overlaps(o, box)) || nodeBoxes.some((o) => overlaps(o, box))) { y += step; box = { ...box, y0: box.y0 + step, y1: box.y1 + step }; }
+      if (hitsWire(box)) {
+        // Try shifting up to 6 steps to clear crossing wires; keep the first non-wire spot if found
+        let ty = y, tbox = box;
+        for (let k = 0; k < 6; k++) {
+          ty += step; tbox = { ...tbox, y0: tbox.y0 + step, y1: tbox.y1 + step };
+          if (sliceBoxes.some((o) => overlaps(o, tbox)) || nodeBoxes.some((o) => overlaps(o, tbox))) continue;
+          if (!hitsWire(tbox)) { y = ty; box = tbox; break; }
+        }
+      }
       resume.set(at, y);
       if (y !== y0) slices += line(pt.x, pt.y, a === 'end' ? box.x1 + 1 : box.x0 - 1, (box.y0 + box.y1) / 2, 0.6);
       sliceBoxes.push(box); info.labels.push(box); slices += text(x, y, sl, { a, sz: f.mux, halo: bgAt((box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2) });
@@ -281,16 +292,19 @@ export function renderSvg(g, model, info = {}, opts = {}) {
     let best = null;
     for (const [segKey, seg] of uniq) {
       const [a, b] = seg, L = len(seg), horiz = Math.abs(a.y - b.y) < 0.5;
-      const fracs = L >= 32 ? [0.5, 0.35, 0.65, 0.25, 0.75] : L >= 20 ? [0.5, 0.35, 0.65] : [0.5];
+      const fracs = L >= 48 ? [0.5, 0.35, 0.65, 0.25, 0.75, 0.15, 0.85] : L >= 32 ? [0.5, 0.35, 0.65, 0.25, 0.75] : L >= 20 ? [0.5, 0.35, 0.65] : [0.5];
       for (const frac of fracs) {
         const mx = a.x + (b.x - a.x) * frac, my = a.y + (b.y - a.y) * frac;
         const slashBox = net.width > 1
           ? (horiz ? { x0: mx - 4, x1: mx + 4, y0: my - 6, y1: my + 6 } : { x0: mx - 6, x1: mx + 6, y0: my - 4, y1: my + 4 })
           : null;
+        const rowStep = lh + f.bus + 4;
         const sides = horiz
           ? [
             { tx: mx, ty: my - 9, anchor: 'middle', sidePen: 0, box: { x0: mx - lw / 2, x1: mx + lw / 2, y0: my - 9 - lh / 2 - f.bus, y1: my - 9 + lh / 2 + f.bus * 0.3 } },
             { tx: mx, ty: my + f.bus + 7, anchor: 'middle', sidePen: 1, box: { x0: mx - lw / 2, x1: mx + lw / 2, y0: my + f.bus + 7 - lh / 2 - f.bus, y1: my + f.bus + 7 + lh / 2 + f.bus * 0.3 } },
+            { tx: mx, ty: my - 9 - rowStep, anchor: 'middle', sidePen: 3, box: { x0: mx - lw / 2, x1: mx + lw / 2, y0: my - 9 - rowStep - lh / 2 - f.bus, y1: my - 9 - rowStep + lh / 2 + f.bus * 0.3 } },
+            { tx: mx, ty: my + f.bus + 7 + rowStep, anchor: 'middle', sidePen: 3.5, box: { x0: mx - lw / 2, x1: mx + lw / 2, y0: my + f.bus + 7 + rowStep - lh / 2 - f.bus, y1: my + f.bus + 7 + rowStep + lh / 2 + f.bus * 0.3 } },
           ]
           : [
             { tx: mx + 8, ty: my + f.bus * 0.35, anchor: 'start', sidePen: 0.5, box: { x0: mx + 8, x1: mx + 8 + lw, y0: my + f.bus * 0.35 - lh / 2 - f.bus, y1: my + f.bus * 0.35 + lh / 2 + f.bus * 0.3 } },

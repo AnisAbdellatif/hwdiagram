@@ -17,14 +17,17 @@ function resolveCropBox(crop, g, metrics) {
     const idx = Number(m[1]) - 1;
     const issue = metrics?.issues?.[idx];
     if (!issue) return { error: `crop '${crop}' out of range (diagram has ${metrics?.issues?.length ?? 0} issues)` };
-    const b = issue.box ?? { x0: issue.at.x - 12, y0: issue.at.y - 12, x1: issue.at.x + 12, y1: issue.at.y + 12 };
+    const b = issue.box ?? (issue.at ? { x0: issue.at.x - 12, y0: issue.at.y - 12, x1: issue.at.x + 12, y1: issue.at.y + 12 } : null);
+    if (!b) return { error: `crop '${crop}' has no bounding box or position` };
     return { box: { x0: b.x0 - pad, y0: b.y0 - pad, x1: b.x1 + pad, y1: b.y1 + pad } };
   }
   const node = (g.children ?? []).find((n) => n.id === crop);
   if (node) return { box: { x0: node.x - pad, y0: node.y - pad, x1: node.x + node.width + pad, y1: node.y + node.height + pad } };
   const grp = (g.groups ?? []).find((gn) => gn.group?.name === crop);
   if (grp) return { box: { x0: grp.x - pad, y0: grp.y - pad, x1: grp.x + grp.width + pad, y1: grp.y + grp.height + pad } };
-  return { error: `crop target '${crop}' not found (use a block/state/group name or issue-1..N)` };
+  const reg = (g.regLayouts ?? []).find((rl) => rl.reg?.name === crop || rl.regId === crop);
+  if (reg) return { box: { x0: (g.gridX ?? 0) - pad, y0: reg.y0 - pad, x1: (g.gridX ?? 0) + Math.max(0, ...reg.lanes.map((l) => l.width)) + pad, y1: reg.y1 + pad } };
+  return { error: `crop target '${crop}' not found (use a block/state/group/register name or issue-1..N)` };
 }
 
 /** Lay out and draw a parsed model. Keep engine failures separate from I/O errors. */

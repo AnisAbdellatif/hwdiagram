@@ -281,10 +281,10 @@ test('CLI stable-ids, id-prefix, crop issue-1, and visual-diff flag validation',
   assert.equal(c3, 1);
   assert.ok(err3.text().includes("crop 'issue-1' out of range"));
 
-  // audit CLI exits 1 on a valid spec that triggers a geometry issue (compact inverted port)
+  // audit CLI exits 1 on a valid spec that triggers a geometry issue (tight forced ELK edgeNode spacing on inverted port)
   const out4 = sink(), err4 = sink();
   const compactIssueSpec = [
-    'layout: {density: compact}',
+    'layout: {elk: {"elk.spacing.edgeNode": "10"}}',
     'inputs: {r: 1, clk: 1, s: 1}',
     'outputs: {q: 1}',
     'blocks:',
@@ -308,4 +308,89 @@ test('CLI stable-ids, id-prefix, crop issue-1, and visual-diff flag validation',
   // visual-diff.mjs exits 2 on invalid --threshold / --scale
   assert.throws(() => execFileSync('node', ['scripts/visual-diff.mjs', 'examples/pipeline.yaml', '--threshold', 'nope'], { stdio: 'pipe' }), (e) => e.status === 2);
   assert.throws(() => execFileSync('node', ['scripts/visual-diff.mjs', 'examples/pipeline.yaml', '--scale', '0'], { stdio: 'pipe' }), (e) => e.status === 2);
+});
+
+test('audit regression fixes: fdp determinism, compact inverted ports, dest bubble stub, diagonal hit, timing/bitfield/fsm', async () => {
+  const { execFileSync } = await import('node:child_process');
+  // 1. fdp (grouped circular FSM) renders with 0 issues across repeated calls and stays deterministic across fresh processes
+  const fsmCirc = readFileSync(new URL('../examples/fsm_circular.yaml', import.meta.url), 'utf8');
+  const first = await render(fsmCirc);
+  assert.deepEqual(first.metrics.issues, []);
+  for (let i = 0; i < 4; i++) {
+    const again = await render(fsmCirc);
+    assert.deepEqual(again.metrics.issues, []);
+  }
+  const svgA = execFileSync('node', ['bin/hwdiagram.mjs', 'render', 'examples/fsm_circular.yaml', '--stable-ids', '-o', '-'], { encoding: 'utf8' });
+  const svgB = execFileSync('node', ['bin/hwdiagram.mjs', 'render', 'examples/fsm_circular.yaml', '--stable-ids', '-o', '-'], { encoding: 'utf8' });
+  assert.equal(svgA, svgB);
+
+  // 2. compact density clears inverted ports and thick bidir buses
+  const bidirCompact = await render({
+    inputs: { a: 8, b: 8, c: 1, d: 1 },
+    outputs: { y: 8 },
+    blocks: {
+      r1: { type: 'reg', en: true, clk: true, rst: 'async', init: 0, invert: ['d', 'q', 'rst'] },
+      op1: { type: 'add' },
+      op2: { type: 'sub' },
+    },
+    nets: [
+      'a -> op1.a', 'r1.q -> op1.b', 'op1.y -> op2.a', 'b -> op2.b',
+      'op2.y -> r1.d {bidir, thick}', 'c -> r1.en', 'd -> r1.clk', 'd -> r1.rst', 'r1.q -> y',
+    ],
+    layout: { density: 'compact' },
+  });
+  assert.equal(bidirCompact.ok, true);
+  assert.deepEqual(bidirCompact.metrics.issues, []);
+
+  // 3. auditGeometry detects destination-end short-bubble-stub and diagonal wire-hits-node
+  const g = { children: [{ id: 'BLK', x: 40, y: 40, width: 40, height: 40, ports: [] }], groups: [], edges: [] };
+  const info = {
+    labels: [],
+    audit: {
+      anchors: [{ x: 10, y: 10, bubble: 3.2 }],
+      edges: [
+        { net: { from: 'SRC', to: 'DST.in' }, sections: [{ startPoint: { x: 10, y: 80 }, bendPoints: [{ x: 12, y: 10 }], endPoint: { x: 10, y: 10 } }] },
+        { net: { from: 'P', to: 'Q' }, sections: [{ startPoint: { x: 0, y: 0 }, endPoint: { x: 120, y: 120 } }] },
+      ],
+      arrows: [],
+    },
+  };
+  const issues = auditGeometry(g, info);
+  assert.ok(issues.some((i) => i.code === 'short-bubble-stub' && i.message.includes('(to)')));
+  assert.ok(issues.some((i) => i.code === 'wire-hits-node' && i.items.includes('BLK')));
+
+  // 4. duplicate net keys match short-arrow-stem per edgeIdx (not overwritten map key)
+  const dupInfo = {
+    labels: [],
+    audit: {
+      anchors: [],
+      edges: [
+        { net: { from: 'A', to: 'B' }, sections: [{ startPoint: { x: 0, y: 10 }, bendPoints: [{ x: 5, y: 10 }], endPoint: { x: 5, y: 20 } }] },
+        { net: { from: 'A', to: 'B' }, sections: [{ startPoint: { x: 0, y: 40 }, bendPoints: [{ x: 5, y: 40 }], endPoint: { x: 40, y: 40 } }] },
+      ],
+      arrows: [
+        { edgeIdx: 0, net: 'A -> B', source: 'A', end: 'to', from: { x: 5, y: 10 }, tip: { x: 5, y: 20 }, size: 9, arrowLen: 8, x0: 1.5, y0: 12, x1: 8.5, y1: 20 },
+      ],
+    },
+  };
+  assert.ok(auditGeometry({ children: [], groups: [], edges: [] }, dupInfo).some((i) => i.code === 'short-arrow-stem'));
+
+  // 5. bitfield register crop and multiline clipChecks
+  const bf = await render({
+    mode: 'bitfield',
+    bits: 8,
+    legend: true,
+    registers: [
+      { name: 'CTRL', offset: '0x00', fields: [{ bits: '7:4', name: 'MODE\nSEL' }, { bits: '3:0', name: '/EN' }] },
+      { name: 'STAT', offset: '0x04', fields: [{ bits: '7:0', name: 'VAL' }] },
+    ],
+  }, { crop: 'CTRL' });
+  assert.equal(bf.ok, true, JSON.stringify(bf.errors));
+  assert.deepEqual(bf.metrics.issues, []);
+
+  // 6. timing negated stress fixture validates cleanly with 0 warnings and 0 issues
+  const tm = await render(readFileSync(new URL('./fixtures/stress/timing_negated.yaml', import.meta.url), 'utf8'));
+  assert.equal(tm.ok, true);
+  assert.deepEqual(tm.warnings, []);
+  assert.deepEqual(tm.metrics.issues, []);
 });

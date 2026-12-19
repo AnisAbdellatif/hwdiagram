@@ -182,19 +182,28 @@ export function placeLabel(pts, [w, h], st = {}, align = false, away = null, cos
   const tList = st.pos != null ? [st.pos] : ts;
   const sides = st.side === 'left' ? [1] : st.side === 'right' ? [-1] : st.side === 'on' ? [0] : [1, -1];
   const dx = st.dx ?? 0, dy = st.dy ?? 0;
-  let best = null;
-  for (const t of tList) {
-    const p = polyAt(pts, t), angle = labelAngle(st, align, p.tx, p.ty), c = Math.cos(angle * RAD), s = Math.sin(angle * RAD);
-    for (const side of sides) {
-      const nx = p.ty * side, ny = -p.tx * side;   // side 1 = left of the travel direction on screen
-      const ext = Math.abs(nx * c + ny * s) * w / 2 + Math.abs(-nx * s + ny * c) * h / 2;
-      const facing = away && side && (p.x - away.x) * nx + (p.y - away.y) * ny < 0 ? 0.6 : 0;
-      for (const gap of side ? [3, 9, 16] : [0]) {
-        const x = p.x + nx * (ext + gap) + dx, y = p.y + ny * (ext + gap) + dy, box = obb(x, y, w, h, angle);
-        const score = cost(box) + (st.pos != null ? 0 : Math.abs(t - 0.5) * 3) + facing + gap * 0.04;
-        if (!best || score < best.score - 1e-9) best = { x, y, angle, box, score };
+  const search = (useAlign) => {
+    let best = null;
+    for (const t of tList) {
+      const p = polyAt(pts, t), angle = labelAngle(st, useAlign, p.tx, p.ty), c = Math.cos(angle * RAD), s = Math.sin(angle * RAD);
+      for (const side of sides) {
+        const nx = p.ty * side, ny = -p.tx * side;   // side 1 = left of the travel direction on screen
+        const ext = Math.abs(nx * c + ny * s) * w / 2 + Math.abs(-nx * s + ny * c) * h / 2;
+        const facing = away && side && (p.x - away.x) * nx + (p.y - away.y) * ny < 0 ? 0.6 : 0;
+        for (const gap of side ? [3, 9, 16, 26, 36] : [0]) {
+          const x = p.x + nx * (ext + gap) + dx, y = p.y + ny * (ext + gap) + dy, box = obb(x, y, w, h, angle);
+          const score = cost(box) + (st.pos != null ? 0 : Math.abs(t - 0.5) * 3) + facing + gap * 0.04;
+          if (!best || score < best.score - 1e-9) best = { x, y, angle, box, score };
+        }
       }
     }
+    return best;
+  };
+  let best = search(align);
+  // If every arrow-aligned spot collides with a state and rotation wasn't pinned, fall back to horizontal.
+  if (align && st.rotate == null && best && best.score >= 50) {
+    const horiz = search(false);
+    if (horiz && horiz.score + 5 < best.score) best = horiz;
   }
   return best;
 }

@@ -87,7 +87,8 @@ export function renderTimingSvg(g, model, info, opts) {
       const spanH = gn.yBot - gn.yTop;
       const lw = measure(grp.label, gsz);
       if (spanH >= lw + 4) {
-        gInner += text(bx - 5, gyMid + gsz * 0.35, grp.label, { a: 'middle', sz: gsz, bold: true, rotate: -90 });
+        const gex = extraH(grp.label, gsz);
+        gInner += text(bx - 5 - gex / 2 - gsz * 0.65, gyMid + gsz * 0.35, grp.label, { a: 'middle', sz: gsz, bold: true, rotate: -90 });
       } else {
         gInner += text(bx - 5, gyMid + gsz * 0.35, grp.label, { a: 'end', sz: gsz, bold: true });
       }

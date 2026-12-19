@@ -606,21 +606,22 @@ export function renderBitfieldSvg(g, model, info, opts) {
           const cyPos = boxY + cellH / 2 + fieldSz * 0.35;
           const lw = measure(c.display, fieldSz);
           const cellBox = { x0: c.x, y0: boxY, x1: c.x + c.w, y1: boxY + cellH };
-          let usedSz = fieldSz, tw = lw, th = fieldSz;
+          let usedSz = fieldSz, tw = lw, th = fieldSz + extraH(c.display, fieldSz);
           if (c.rotated) {
-            if (lw <= cellH - 6 && fieldSz <= c.w - 2) {
+            if (lw <= cellH - 6 && th <= c.w - 2) {
               cellSvg += text(cxPos, cyPos, c.display, { a: 'middle', sz: fieldSz, bold: !f.reserved, rotate: -90 });
             } else {
               // Fall back to smaller font size if still tight
-              usedSz = Math.max(7, Math.floor(fieldSz * Math.min((cellH - 6) / lw, (c.w - 2) / fieldSz) * 10) / 10);
-              tw = measure(c.display, usedSz); th = usedSz;
+              usedSz = Math.max(7, Math.floor(fieldSz * Math.min((cellH - 6) / lw, (c.w - 2) / th) * 10) / 10);
+              tw = measure(c.display, usedSz); th = usedSz + extraH(c.display, usedSz);
               cellSvg += text(cxPos, boxY + cellH / 2 + usedSz * 0.35, c.display, { a: 'middle', sz: usedSz, bold: !f.reserved, rotate: -90 });
             }
             const tBox = { x0: cxPos - th * 0.6, y0: boxY + cellH / 2 - tw / 2, x1: cxPos + th * 0.6, y1: boxY + cellH / 2 + tw / 2 };
             (info.clipChecks ??= []).push({ name: `${rl.regId}:${f.name}`, box: tBox, bounds: cellBox });
           } else {
-            usedSz = lw > c.w - 6 ? Math.max(7, Math.floor(fieldSz * ((c.w - 6) / lw) * 10) / 10) : fieldSz;
-            tw = measure(c.display, usedSz); th = usedSz;
+            const fitScale = Math.min(lw > c.w - 6 ? (c.w - 6) / lw : 1, th > cellH - 6 ? (cellH - 6) / th : 1);
+            usedSz = fitScale < 1 ? Math.max(7, Math.floor(fieldSz * fitScale * 10) / 10) : fieldSz;
+            tw = measure(c.display, usedSz); th = usedSz + extraH(c.display, usedSz);
             cellSvg += text(cxPos, boxY + cellH / 2 + usedSz * 0.35, c.display, { a: 'middle', sz: usedSz, bold: !f.reserved });
             const tBox = { x0: cxPos - tw / 2, y0: boxY + cellH / 2 - th * 0.6, x1: cxPos + tw / 2, y1: boxY + cellH / 2 + th * 0.6 };
             (info.clipChecks ??= []).push({ name: `${rl.regId}:${f.name}`, box: tBox, bounds: cellBox });
@@ -680,10 +681,10 @@ export function renderBitfieldSvg(g, model, info, opts) {
     const tableW = widths.reduce((a, b) => a + b, 0);
     ly += colSz + 5;
     tblSvg += S`<line x1="${gridX}" y1="${ly}" x2="${gridX + tableW}" y2="${ly}" stroke="${t.muted}" stroke-width="0.9"/>`;
-    ly += 4;
+    ly += 6;
     for (const row of legendRows) {
       const rowExtra = Math.max(0, ...cols.map((c) => (row[c.k] ? extraH(row[c.k], colSz) : 0)));
-      const rowH = colSz + rowExtra + 5;
+      const rowH = colSz + rowExtra + 6;
       let rx = gridX;
       cols.forEach((c, ci) => {
         if (row[c.k]) tblSvg += text(rx, ly + colSz + extraH(row[c.k], colSz) / 2, row[c.k], { a: 'start', sz: colSz });

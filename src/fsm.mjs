@@ -2,7 +2,7 @@
 import { DEFAULT_THEME, measure, extraH } from './measure.mjs';
 import { svgContext, idOf } from './svg.mjs';
 import { sampleCurve } from './metrics.mjs';
-import { readableAngle, nodeOf, initialArrow, labelSize, obb, obbBounds, placeLabel, labelCost, groupOutline, labelReport, samples } from './fsmlabels.mjs';
+import { readableAngle, nodeOf, initialArrow, labelSize, obb, obbBounds, obbHitsNode, placeLabel, labelCost, groupOutline, labelReport, samples } from './fsmlabels.mjs';
 
 const curveAngleAt = (cp, tip, px, py) => {
   let bestD2 = Infinity, bestDx = 0, bestDy = 0;
@@ -181,7 +181,14 @@ export function renderFsmSvg(g, model, info = {}, opts = {}) {
       deferred.push({ tr, pts, own: paths.length - 1 });
     } else if (lb && Number.isFinite(lb.x) && Number.isFinite(lb.y)) {
       const lx = lb.x + lb.width / 2, lcy = lb.y + lb.height / 2;
-      recordLabel(tr, lx + sx, lcy + sy, angleFor(st, e.curve ? curveAngleAt(e.curve, e.tip, lx, lcy) : segsAngleAt(segs, lx, lcy)));
+      const ang = angleFor(st, e.curve ? curveAngleAt(e.curve, e.tip, lx, lcy) : segsAngleAt(segs, lx, lcy));
+      const [lw, lh] = labelSize(tr.label, f);
+      const box = obb(lx + sx, lcy + sy, lw, lh, Math.abs(ang) >= 0.5 ? ang : 0);
+      if (Math.abs(ang) >= 0.5 && pts.length > 1 && fNodes.some((nd) => obbHitsNode(box, nd))) {
+        deferred.push({ tr, pts, own: paths.length - 1 });
+      } else {
+        recordLabel(tr, lx + sx, lcy + sy, ang);
+      }
     } else if (segs.length) {
       const best = longest(segs);
       recordLabel(tr, (best[0].x + best[1].x) / 2 + sx, (best[0].y + best[1].y) / 2 - 6 - f.bus * 0.35 + sy, angleFor(st, readableAngle(best[1].x - best[0].x, best[1].y - best[0].y)));

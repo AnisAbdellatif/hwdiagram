@@ -176,12 +176,27 @@ const segHitsBox = (a, b, box, pad = EPS) => {
     if (a.y > y0 && a.y < y1 && Math.max(a.x, b.x) > x0 && Math.min(a.x, b.x) < x1) {
       return { x: r1((Math.max(Math.min(a.x, b.x), x0) + Math.min(Math.max(a.x, b.x), x1)) / 2), y: r1(a.y) };
     }
-  } else if (Math.abs(a.x - b.x) < EPS) {
+    return null;
+  }
+  if (Math.abs(a.x - b.x) < EPS) {
     if (a.x > x0 && a.x < x1 && Math.max(a.y, b.y) > y0 && Math.min(a.y, b.y) < y1) {
       return { x: r1(a.x), y: r1((Math.max(Math.min(a.y, b.y), y0) + Math.min(Math.max(a.y, b.y), y1)) / 2) };
     }
+    return null;
   }
-  return null;
+  // Liang-Barsky clip for diagonal segments
+  const dx = b.x - a.x, dy = b.y - a.y;
+  let t0 = 0, t1 = 1;
+  for (const [p, q] of [[-dx, a.x - x0], [dx, x1 - a.x], [-dy, a.y - y0], [dy, y1 - a.y]]) {
+    if (Math.abs(p) < 1e-9) { if (q <= 0) return null; }
+    else {
+      const r = q / p;
+      if (p < 0) { if (r >= t1) return null; if (r > t0) t0 = r; }
+      else { if (r <= t0) return null; if (r < t1) t1 = r; }
+    }
+  }
+  const tm = (t0 + t1) / 2;
+  return { x: r1(a.x + dx * tm), y: r1(a.y + dy * tm) };
 };
 
 // Collapse consecutive collinear same-direction segments so bend checks measure full straight runs.
@@ -233,14 +248,17 @@ export function auditGeometry(g, info = {}) {
     }
     const bubbles = new Set((audit.anchors ?? []).filter((a) => a.bubble).map((a) => pk(a)));
     for (const { nn, runs } of edgeSegs) {
-      if (runs.length > 1 && bubbles.has(pk(runs[0][0]))) {
-        const [a, b] = runs[0], L = Math.hypot(b.x - a.x, b.y - a.y);
-        if (L < 4 && !seenStub.has(nn)) {
-          seenStub.add(nn);
+      if (runs.length <= 1) continue;
+      for (const [end, run, pt] of [['from', runs[0], runs[0][0]], ['to', runs.at(-1), runs.at(-1)[1]]]) {
+        if (!bubbles.has(pk(pt))) continue;
+        const [a, b] = run, L = Math.hypot(b.x - a.x, b.y - a.y), k = `${nn}|${end}`;
+        if (L < 4 && !seenStub.has(k)) {
+          seenStub.add(k);
+          const bend = end === 'from' ? b : a;
           issues.push({
             code: 'short-bubble-stub', severity: 'warning',
-            message: `${nn} bends ${r1(L)}px after inversion bubble (min 4px)`,
-            at: { x: r1(b.x), y: r1(b.y) }, items: [nn], box: boxOf(a, b, 2),
+            message: `${nn} (${end}) bends ${r1(L)}px ${end === 'from' ? 'after' : 'before'} inversion bubble (min 4px)`,
+            at: { x: r1(bend.x), y: r1(bend.y) }, items: [nn], box: boxOf(a, b, 2),
           });
         }
       }
@@ -248,7 +266,7 @@ export function auditGeometry(g, info = {}) {
     // short-arrow-stem: measure the full collinear run entering the arrowhead (handles split straight runs)
     const arrowItems = [];
     for (const ar of audit.arrows ?? []) {
-      const rec = edgeByKey.get(ar.net);
+      const rec = (ar.edgeIdx != null ? edgeSegs[ar.edgeIdx] : null) ?? edgeByKey.get(ar.net);
       const run = rec?.runs.length ? (ar.end === 'from' ? rec.runs[0] : rec.runs.at(-1)) : null;
       const fromPt = run ? (ar.end === 'from' ? run[1] : run[0]) : ar.from;
       const stemLen = run ? Math.hypot(run[1].x - run[0].x, run[1].y - run[0].y) : Math.hypot(ar.tip.x - ar.from.x, ar.tip.y - ar.from.y);

@@ -15,7 +15,7 @@ const LC = { first: 'FIRST', last: 'LAST' };
 // first/last -> ELK layer constraint, integer stage -> ELK partition
 const layerOpts = (l) => (typeof l === 'number' ? { 'elk.partitioning.partition': String(l) } : { 'elk.layered.layering.layerConstraint': LC[l] });
 const DENSITY = {
-  compact: { between: 36, node: 18, ee: 10, en: 16, sl: 20 },
+  compact: { between: 36, node: 18, ee: 10, en: 22, sl: 20 },
   normal: { between: 56, node: 28, ee: 12, en: 22, sl: 24 },
   wide: { between: 84, node: 42, ee: 16, en: 28, sl: 30 },
 };

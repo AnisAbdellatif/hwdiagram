@@ -158,7 +158,7 @@ export async function layoutDot(model, size, f, dir) {
     const esepPx = lay.spacing != null ? Math.max(6, Math.round(lay.spacing / 5)) : baseEsep;
     const init = states.find((s) => s.initial);
     const engAttrs = hasLiveGroups
-      ? `K=${dist}`
+      ? `K=${dist} start=1`
       : `mindist=${dist}${init ? ` root=${sid.get(init.name)}` : ''}`;
     const edges = model.transitions.map((tr, i) => {
       const lbl = tr.label ? ` xlabel=${box(measure(tr.label, f.bus) + 10, f.bus + extraH(tr.label, f.bus) + 6)}` : '';
