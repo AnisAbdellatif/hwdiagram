@@ -648,7 +648,8 @@ test('review regressions: timing phase/groups/markers, grid 8 layers, schema con
   const noPreGrpIds = [...rNoPremature.svg.matchAll(/<g id="([^"]+)" class="hwdiagram-group"/g)].map((m) => m[1]);
   assert.equal(noPreGrpIds.length, 3, '1 contiguous run + 2 fragmented runs must all remain intact');
 
-  // Round-14 #1: whitespace-padded theme.groupStroke ('red' + 100k spaces) is rejected by okColour instead of producing a 30MB SVG
+  // Round-14 #1 & Round-16 #3: overlength color (>128 chars) rejected consistently at runtime (including clock signals & nested bus values) and in schema
+  const overCol = `red${' '.repeat(126)}`; // 129 chars
   const vBadStroke = validate({
     mode: 'timing',
     theme: { groupStroke: `red${' '.repeat(100000)}` },
@@ -657,6 +658,18 @@ test('review regressions: timing phase/groups/markers, grid 8 layers, schema con
     groups: { g: { members: ['a'] } },
   });
   assert.equal(vBadStroke.ok, false, 'oversized whitespace-padded theme.groupStroke must be rejected');
+  assert.equal(validate({ mode: 'timing', time: { duration: '10ns' }, signals: { clk: { period: '2ns', fill: overCol } } }).ok, false, 'clock fill >128 chars must be rejected');
+  assert.equal(validate({ mode: 'timing', time: { duration: '10ns' }, signals: { clk: { period: '2ns', stroke: overCol } } }).ok, false, 'clock stroke >128 chars must be rejected');
+  assert.equal(validate({ mode: 'timing', time: { duration: '10ns' }, signals: { d: { init: { bus: 'A', fill: overCol } } } }).ok, false, 'init bus fill >128 chars must be rejected');
+  assert.equal(validate({ mode: 'timing', time: { duration: '10ns' }, signals: { d: { init: 0, at: { '5ns': { bus: 'A', fill: overCol } } } } }).ok, false, 'at mapping bus fill >128 chars must be rejected');
+  assert.equal(validate({ mode: 'timing', time: { duration: '10ns' }, signals: { d: { init: 0, at: [{ at: '5ns', bus: 'A', fill: overCol }] } } }).ok, false, 'at array bus fill >128 chars must be rejected');
+  const rClkStroke = await render({ mode: 'timing', time: { duration: '10ns' }, signals: { clk: { period: '2ns', stroke: '#2563eb' } } });
+  assert.equal(rClkStroke.ok, true, JSON.stringify(rClkStroke.errors));
+  assert.ok(rClkStroke.svg.includes('#2563eb'), 'valid clock stroke must render');
+  const sigProps = schema().properties.signals.additionalProperties.anyOf[1].properties;
+  assert.equal(sigProps.init.anyOf[1].properties.fill.maxLength, 128, 'init bus fill schema must enforce maxLength 128');
+  assert.equal(sigProps.at.oneOf[0].items.anyOf[1].properties.fill.maxLength, 128, 'at array entry fill schema must enforce maxLength 128');
+  assert.equal(sigProps.at.oneOf[1].additionalProperties.anyOf[1].properties.fill.maxLength, 128, 'at mapping bus fill schema must enforce maxLength 128');
 
   // Round-10 #3 & Round-11 #1: 120-state FSM with 120 DISTINCT numeric layers uses O(n log C) Fenwick tree (<2500ms)
   const fsm120States = {};

@@ -65,10 +65,25 @@ export const lev = (a, b) => {
 export const closest = (s, list) => {
   s = String(s).toLowerCase();
   let best, bd = 3;
-  for (const v of list) { const d = lev(s, String(v).toLowerCase()); if (d < bd && d < s.length) { bd = d; best = v; } }
+  for (const v of list) {
+    const vl = String(v).toLowerCase();
+    if (Math.abs(s.length - vl.length) >= bd) continue;
+    const d = lev(s, vl);
+    if (d < bd && d < s.length) { bd = d; best = v; }
+  }
   return best;
 };
-export const fmtPath = (p) => p.map((k, i) => (typeof k === 'number' ? `[${k}]` : i ? `.${k}` : k)).join('');
+const MAX_PATH_SEG = 64;
+const MAX_PATH_LEN = 256;
+export const fmtPath = (p) => {
+  const s = p.map((k, i) => {
+    if (typeof k === 'number') return `[${k}]`;
+    const seg = String(k);
+    const short = seg.length > MAX_PATH_SEG ? `${seg.slice(0, MAX_PATH_SEG - 3)}...` : seg;
+    return i ? `.${short}` : short;
+  }).join('');
+  return s.length > MAX_PATH_LEN ? `${s.slice(0, MAX_PATH_LEN - 3)}...` : s;
+};
 
 /** Single-pass O(N) split on commas outside parentheses (e.g. keeps rgb(1, 2, 3) intact without regex lookahead). */
 export function splitTopLevelCommas(body) {

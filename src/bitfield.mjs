@@ -29,7 +29,8 @@ function parseRegister(rawReg, idx, defaults, { err, warn, okColour, okDash, nl 
       if (!valid.includes(k)) warn('unknown-key', `${who}: unknown key '${k}'`, [...path, k], { valid, suggestion: closest(k, valid) });
     }
   };
-  const who = fallbackName ? `register '${fallbackName}'` : `register #${idx + 1}`;
+  const dispName = fallbackName && fallbackName.length > 48 ? `${fallbackName.slice(0, 45)}...` : fallbackName;
+  const who = dispName ? `register '${dispName}'` : `register #${idx + 1}`;
   if (!isObj(rawReg)) { err('bad-structure', `${who} must be a mapping with 'fields'`, basePath); return null; }
   if (basePath.length) checkKeys(rawReg, REGISTER_KEYS, who, basePath);
 
@@ -414,6 +415,7 @@ export function layoutBitfield(model) {
     const lanes = splitIntoLanes(reg);
     const laneLayouts = [];
     const regStartY = y;
+    const seenAnnFields = new Set();
 
     for (let li = 0; li < lanes.length; li++) {
       const lane = lanes[li];
@@ -439,7 +441,8 @@ export function layoutBitfield(model) {
         } else if (display) {
           cellH = Math.max(cellH, th + 16);
         }
-        const anns = fieldAnnotations(f, w);
+        // Emit field annotations once on the first visual lane piece of each field (prevents N-lane amplification)
+        const anns = seenAnnFields.has(f) ? [] : (seenAnnFields.add(f), fieldAnnotations(f, w));
         if (anns.length > maxAnnLines) maxAnnLines = anns.length;
         cells.push({ ...p, x, w, display, rotated: !!wantRotate, anns });
         col += p.width;

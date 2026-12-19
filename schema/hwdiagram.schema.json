@@ -1822,11 +1822,41 @@
                 "type": "boolean"
               },
               "init": {
-                "type": [
-                  "string",
-                  "number",
-                  "boolean",
-                  "object"
+                "anyOf": [
+                  {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "bus": {
+                        "type": [
+                          "string",
+                          "number"
+                        ]
+                      },
+                      "val": {
+                        "type": [
+                          "string",
+                          "number"
+                        ]
+                      },
+                      "label": {
+                        "type": [
+                          "string",
+                          "number"
+                        ]
+                      },
+                      "fill": {
+                        "type": "string",
+                        "maxLength": 128
+                      }
+                    }
+                  }
                 ]
               },
               "clock": {
@@ -1848,23 +1878,189 @@
                 "type": "string"
               },
               "seq": {
-                "type": "array"
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "bus": {
+                          "type": [
+                            "string",
+                            "number"
+                          ]
+                        },
+                        "val": {
+                          "type": [
+                            "string",
+                            "number"
+                          ]
+                        },
+                        "label": {
+                          "type": [
+                            "string",
+                            "number"
+                          ]
+                        },
+                        "fill": {
+                          "type": "string",
+                          "maxLength": 128
+                        }
+                      }
+                    }
+                  ]
+                }
               },
               "end": {
-                "type": [
-                  "string",
-                  "number",
-                  "boolean",
-                  "object"
+                "anyOf": [
+                  {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "bus": {
+                        "type": [
+                          "string",
+                          "number"
+                        ]
+                      },
+                      "val": {
+                        "type": [
+                          "string",
+                          "number"
+                        ]
+                      },
+                      "label": {
+                        "type": [
+                          "string",
+                          "number"
+                        ]
+                      },
+                      "fill": {
+                        "type": "string",
+                        "maxLength": 128
+                      }
+                    }
+                  }
                 ]
               },
               "at": {
                 "oneOf": [
                   {
-                    "type": "array"
+                    "type": "array",
+                    "items": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "at": {
+                              "type": [
+                                "number",
+                                "string"
+                              ]
+                            },
+                            "fill": {
+                              "type": "string",
+                              "maxLength": 128
+                            }
+                          },
+                          "additionalProperties": {
+                            "anyOf": [
+                              {
+                                "type": [
+                                  "string",
+                                  "number",
+                                  "boolean"
+                                ]
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "bus": {
+                                    "type": [
+                                      "string",
+                                      "number"
+                                    ]
+                                  },
+                                  "val": {
+                                    "type": [
+                                      "string",
+                                      "number"
+                                    ]
+                                  },
+                                  "label": {
+                                    "type": [
+                                      "string",
+                                      "number"
+                                    ]
+                                  },
+                                  "fill": {
+                                    "type": "string",
+                                    "maxLength": 128
+                                  }
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
                   },
                   {
-                    "type": "object"
+                    "type": "object",
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": [
+                            "string",
+                            "number",
+                            "boolean"
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "bus": {
+                              "type": [
+                                "string",
+                                "number"
+                              ]
+                            },
+                            "val": {
+                              "type": [
+                                "string",
+                                "number"
+                              ]
+                            },
+                            "label": {
+                              "type": [
+                                "string",
+                                "number"
+                              ]
+                            },
+                            "fill": {
+                              "type": "string",
+                              "maxLength": 128
+                            }
+                          }
+                        }
+                      ]
+                    }
                   }
                 ]
               },

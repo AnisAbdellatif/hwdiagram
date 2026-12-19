@@ -180,6 +180,9 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
       else err('bad-option', `signal '${name}': sub must be a string, number, or false`, [...sp, 'sub']);
     }
 
+    const fill = optColour(s0.fill, undefined, `signal '${name}'`, [...sp, 'fill']);
+    const stroke = optColour(s0.stroke, undefined, `signal '${name}'`, [...sp, 'stroke']);
+
     if (isClock) {
       let periodNs = null, autoSub = null;
       if (s0.freq !== undefined) {
@@ -210,13 +213,11 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
       const invert = s0.invert === true;
       if (s0.invert !== undefined && typeof s0.invert !== 'boolean') err('bad-option', `signal '${name}': invert must be true or false`, [...sp, 'invert']);
       if (sub === null && s0.sub !== false && autoSub) sub = autoSub;
-      const clk = { name, label, sub, kind: 'clock', periodNs: periodNs ?? 100, phase, duty, invert, startNs: 0 };
+      const clk = { name, label, sub, kind: 'clock', periodNs: periodNs ?? 100, phase, duty, invert, startNs: 0, ...(fill && { fill }), ...(stroke && { stroke }) };
       signals[name] = clk;
       clocks[name] = clk;
     } else {
       const init = s0.init !== undefined ? parseStateVal(s0.init, `signal '${name}'.init`, [...sp, 'init'], err, okColour) : { state: '0' };
-      const fill = optColour(s0.fill, undefined, `signal '${name}'`, [...sp, 'fill']);
-      const stroke = optColour(s0.stroke, undefined, `signal '${name}'`, [...sp, 'stroke']);
       signals[name] = { name, label, sub, kind: 'data', init, ...(fill && { fill }), ...(stroke && { stroke }), raw: s0 };
     }
   }

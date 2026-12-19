@@ -46,6 +46,21 @@ const layerSchema = {
 };
 const colourSchema = { type: 'string', maxLength: 128 };
 const dashSchema = { oneOf: [{ type: 'number', exclusiveMinimum: 0 }, { type: 'string', maxLength: 128 }] };
+const busValObjSchema = {
+  type: 'object',
+  properties: {
+    bus: { type: ['string', 'number'] },
+    val: { type: ['string', 'number'] },
+    label: { type: ['string', 'number'] },
+    fill: colourSchema,
+  },
+};
+const stateValSchema = {
+  anyOf: [
+    { type: ['string', 'number', 'boolean'] },
+    busValObjSchema,
+  ],
+};
 const ioEntry = {
   oneOf: [
     width,
@@ -220,14 +235,37 @@ export function schema() {
                 phase: { type: ['number', 'string'] },
                 duty: { type: 'number', exclusiveMinimum: 0, exclusiveMaximum: 1 },
                 invert: { type: 'boolean' },
-                init: { type: ['string', 'number', 'boolean', 'object'] },
+                init: stateValSchema,
                 clock: { type: 'string' },
                 edge: { enum: ['rise', 'fall'] },
                 start: { type: ['number', 'string'] },
                 bits: { type: 'string' },
-                seq: { type: 'array' },
-                end: { type: ['string', 'number', 'boolean', 'object'] },
-                at: { oneOf: [{ type: 'array' }, { type: 'object' }] },
+                seq: { type: 'array', items: stateValSchema },
+                end: stateValSchema,
+                at: {
+                  oneOf: [
+                    {
+                      type: 'array',
+                      items: {
+                        anyOf: [
+                          { type: 'string' },
+                          {
+                            type: 'object',
+                            properties: {
+                              at: { type: ['number', 'string'] },
+                              fill: colourSchema,
+                            },
+                            additionalProperties: stateValSchema,
+                          },
+                        ],
+                      },
+                    },
+                    {
+                      type: 'object',
+                      additionalProperties: stateValSchema,
+                    },
+                  ],
+                },
                 fill: colourSchema,
                 stroke: colourSchema,
               },

@@ -89,11 +89,15 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
   };
   // cfg: the diagnostic is about the config defaults, not the spec text: no spec location, and `file` when known
   let xm = null;   // set once modules are expanded: diagnostics then go to their owner (see modules.mjs)
+  const MAX_DIAG_MSG = 300;
   const add = (severity, cfg) => (code, message, path, extra = {}) => {
     if (xm && !cfg && !(path = expandedOwner(xm, code, path))) return;
     for (const k in extra) if (extra[k] === undefined) delete extra[k];
+    const msg = !nested && typeof message === 'string' && message.length > MAX_DIAG_MSG
+      ? `${message.slice(0, MAX_DIAG_MSG - 3)}...`
+      : message;
     // nested (internal) parses keep the structured path for modules.mjs
-    diags.push({ code, severity, message, path: fmt(path), ...(cfg ? { line: null, col: null, ...(defaultsFile && { file: defaultsFile }) } : where(path)), ...extra, ...(nested && { _p: [...path] }) });
+    diags.push({ code, severity, message: msg, path: fmt(path), ...(cfg ? { line: null, col: null, ...(defaultsFile && { file: defaultsFile }) } : where(path)), ...extra, ...(nested && { _p: [...path] }) });
   };
   const err = add('error'), warn = add('warning'), cfgErr = add('error', true), cfgWarn = add('warning', true);
   const near = new WeakMap();   // list -> Map(name -> closest): one edit-distance scan per distinct unknown name

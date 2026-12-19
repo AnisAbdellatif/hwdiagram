@@ -14,15 +14,97 @@ export function sampleCurve(cp, tip, steps = 8) {
   return tip ? [...out, tip] : out;
 }
 
-// all segments with their group and bbox, sorted by left edge, for an x sweep: only pairs whose boxes overlap can cross
+// 2D x-sweep with a static centered y-interval tree: visits every pair of overlapping bboxes in O((n + k) log n).
 function sweep(items, visit) {
-  items.sort((p, q) => p.x0 - q.x0);
-  const active = [];
-  for (const it of items) {
-    let k = 0;
-    for (const o of active) if (o.x1 >= it.x0) { active[k++] = o; if (o.y0 <= it.y1 && it.y0 <= o.y1) visit(o, it); }
-    active.length = k;
-    active.push(it);
+  const n = items.length;
+  if (n <= 32) {
+    items.sort((p, q) => p.x0 - q.x0);
+    const active = [];
+    for (const it of items) {
+      let k = 0;
+      for (const o of active) if (o.x1 >= it.x0) { active[k++] = o; if (o.y0 <= it.y1 && it.y0 <= o.y1) visit(o, it); }
+      active.length = k;
+      active.push(it);
+    }
+    return;
+  }
+  const valid = [];
+  for (let i = 0; i < n; i++) {
+    const it = items[i];
+    if (Number.isFinite(it.x0) && Number.isFinite(it.x1) && Number.isFinite(it.y0) && Number.isFinite(it.y1)) valid.push(it);
+  }
+  const vn = valid.length;
+  if (vn < 2) return;
+  const ys = new Float64Array(vn * 2);
+  for (let i = 0; i < vn; i++) {
+    const it = valid[i];
+    ys[i * 2] = it.y0 <= it.y1 ? it.y0 : it.y1;
+    ys[i * 2 + 1] = it.y0 <= it.y1 ? it.y1 : it.y0;
+  }
+  ys.sort();
+  let m = 0;
+  for (let i = 0; i < ys.length; i++) if (i === 0 || ys[i] !== ys[i - 1]) ys[m++] = ys[i];
+  const rank = (v) => {
+    let lo = 0, hi = m - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (ys[mid] < v) lo = mid + 1; else hi = mid;
+    }
+    return lo;
+  };
+  const makeNode = (lo, hi, parent) => ({ lo, hi, mid: (lo + hi) >> 1, parent, left: null, right: null, items: [], sub: 0 });
+  const root = makeNode(0, m - 1, null);
+  const yLo = new Int32Array(vn), yHi = new Int32Array(vn);
+  const nodes = new Array(vn), slots = new Int32Array(vn);
+  const ev = new Array(vn * 2);
+  for (let i = 0; i < vn; i++) {
+    const it = valid[i];
+    const x0 = it.x0 <= it.x1 ? it.x0 : it.x1;
+    const x1 = it.x0 <= it.x1 ? it.x1 : it.x0;
+    yLo[i] = rank(it.y0 <= it.y1 ? it.y0 : it.y1);
+    yHi[i] = rank(it.y0 <= it.y1 ? it.y1 : it.y0);
+    ev[i * 2] = { x: x0, end: 0, i };
+    ev[i * 2 + 1] = { x: x1, end: 1, i };
+  }
+  // Start events before End events at identical x so touching x1 === x0 overlaps.
+  ev.sort((a, b) => (a.x - b.x) || (a.end - b.end));
+  const stack = [];
+  for (let e = 0; e < ev.length; e++) {
+    const { end, i } = ev[e];
+    if (end) {
+      let u = nodes[i];
+      const arr = u.items, pos = slots[i], last = arr.pop();
+      if (pos < arr.length) { arr[pos] = last; slots[last] = pos; }
+      while (u) { u.sub--; u = u.parent; }
+    } else {
+      const ql = yLo[i], qh = yHi[i], it = valid[i];
+      if (root.sub > 0) {
+        stack.length = 0;
+        stack.push(root);
+        while (stack.length) {
+          const u = stack.pop();
+          const arr = u.items;
+          if (ql <= u.mid && u.mid <= qh) {
+            for (let j = 0; j < arr.length; j++) visit(valid[arr[j]], it);
+            if (u.left && u.left.sub) stack.push(u.left);
+            if (u.right && u.right.sub) stack.push(u.right);
+          } else if (qh < u.mid) {
+            for (let j = 0; j < arr.length; j++) { const oi = arr[j]; if (yLo[oi] <= qh) visit(valid[oi], it); }
+            if (u.left && u.left.sub) stack.push(u.left);
+          } else {
+            for (let j = 0; j < arr.length; j++) { const oi = arr[j]; if (yHi[oi] >= ql) visit(valid[oi], it); }
+            if (u.right && u.right.sub) stack.push(u.right);
+          }
+        }
+      }
+      let u = root;
+      for (;;) {
+        u.sub++;
+        if (qh < u.mid) u = u.left ?? (u.left = makeNode(u.lo, u.mid - 1, u));
+        else if (ql > u.mid) u = u.right ?? (u.right = makeNode(u.mid + 1, u.hi, u));
+        else { nodes[i] = u; slots[i] = u.items.length; u.items.push(i); break; }
+      }
+    }
   }
 }
 

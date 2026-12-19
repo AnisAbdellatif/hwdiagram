@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { render, validate, inspect, format } from '../src/index.mjs';
+import { labelCollisions, overlap } from '../src/metrics.mjs';
 import { run } from '../src/cli.mjs';
 
 test('bitfield: examples/csr_bitfield.yaml validates cleanly and renders crisp SVG with legend and overlines', async () => {
@@ -208,4 +209,51 @@ test('bitfield: review regressions — empty registers, conflicting sizing, unba
     assert.equal(rLeg.ok, true, JSON.stringify(rLeg.errors));
     assert.ok(rLeg.svg.length < 400 * 1024, `multi-register legend must not repeat huge reg name/label (<400KB), got ${(rLeg.svg.length / 1024).toFixed(0)}KB`);
   }
+
+  // Round-16 #1: huge mapping-form register key (10k and 30k chars) with 250 invalid fields keeps serialized diagnostics small (<100KB)
+  for (const keyLen of [10000, 30000]) {
+    const vDiag = validate({
+      mode: 'bitfield',
+      registers: { ['R'.repeat(keyLen)]: { fields: Array.from({ length: 250 }, () => ({ bits: 'bad' })) } },
+    });
+    assert.equal(vDiag.ok, false);
+    assert.equal(vDiag.errors.length, 250);
+    const bytes = JSON.stringify(vDiag).length;
+    assert.ok(bytes < 100 * 1024, `diagnostics for ${keyLen}-char key must stay bounded (<100KB), got ${bytes} bytes`);
+  }
+
+  // Round-16 #2: 256-bit field across 16 lanes with 1,000 attr entries does not repeat across lanes or go quadratic in metrics
+  const tAttr = Date.now();
+  const rAttr = await render({
+    mode: 'bitfield',
+    bits: 256,
+    lanes: 16,
+    fields: [{ bits: '255:0', name: 'BIG', attr: Array.from({ length: 1000 }, (_, i) => `a${i}`) }],
+  });
+  const dtAttr = Date.now() - tAttr;
+  assert.equal(rAttr.ok, true, JSON.stringify(rAttr.errors));
+  assert.equal(rAttr.metrics.labelCollisions, 0);
+  assert.ok(dtAttr < 500, `16-lane 1,000-attr bitfield render + metrics must be fast (<500ms), took ${dtAttr}ms`);
+  assert.equal((rAttr.svg.match(/>a999</g) || []).length, 1, 'split-field attr must be rendered once, not repeated on all 16 lanes');
+
+  // Round-16 #2b: 2D interval-tree sweep in labelCollisions matches brute-force exactly and stays linear on 2,000 stacked labels
+  const rng = (() => { let s = 0x12345678; return () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 0x100000000; }; })();
+  const randLabels = Array.from({ length: 120 }, () => {
+    const x0 = rng() * 200, y0 = rng() * 200;
+    return { x0, y0, x1: x0 + 5 + rng() * 35, y1: y0 + 5 + rng() * 25 };
+  });
+  const randBoxes = Array.from({ length: 60 }, () => {
+    const x0 = rng() * 200, y0 = rng() * 200;
+    return { x0, y0, x1: x0 + 10 + rng() * 40, y1: y0 + 10 + rng() * 40 };
+  });
+  let brute = 0;
+  for (let i = 0; i < randLabels.length; i++) {
+    for (let j = i + 1; j < randLabels.length; j++) if (overlap(randLabels[i], randLabels[j])) brute++;
+    for (let j = 0; j < randBoxes.length; j++) if (overlap(randLabels[i], randBoxes[j])) brute++;
+  }
+  assert.equal(labelCollisions(randLabels, randBoxes), brute, '2D interval-tree labelCollisions must match brute-force exactly');
+  const stacked = Array.from({ length: 2000 }, (_, i) => ({ x0: 10, x1: 60, y0: i * 12, y1: i * 12 + 10 }));
+  const tSweep = Date.now();
+  assert.equal(labelCollisions(stacked, []), 0);
+  assert.ok(Date.now() - tSweep < 150, '2,000 vertically stacked labels must sweep in O(n log n)');
 });
