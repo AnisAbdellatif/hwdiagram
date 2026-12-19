@@ -10,18 +10,45 @@ export async function layout(model) {
   return engine.layout(model);
 }
 
+function resolveCropBox(crop, g, metrics) {
+  const pad = 24;
+  const m = /^issue-(\d+)$/i.exec(crop);
+  if (m) {
+    const idx = Number(m[1]) - 1;
+    const issue = metrics?.issues?.[idx];
+    if (!issue) return { error: `crop '${crop}' out of range (diagram has ${metrics?.issues?.length ?? 0} issues)` };
+    const b = issue.box ?? { x0: issue.at.x - 12, y0: issue.at.y - 12, x1: issue.at.x + 12, y1: issue.at.y + 12 };
+    return { box: { x0: b.x0 - pad, y0: b.y0 - pad, x1: b.x1 + pad, y1: b.y1 + pad } };
+  }
+  const node = (g.children ?? []).find((n) => n.id === crop);
+  if (node) return { box: { x0: node.x - pad, y0: node.y - pad, x1: node.x + node.width + pad, y1: node.y + node.height + pad } };
+  const grp = (g.groups ?? []).find((gn) => gn.group?.name === crop);
+  if (grp) return { box: { x0: grp.x - pad, y0: grp.y - pad, x1: grp.x + grp.width + pad, y1: grp.y + grp.height + pad } };
+  return { error: `crop target '${crop}' not found (use a block/state/group name or issue-1..N)` };
+}
+
 /** Lay out and draw a parsed model. Keep engine failures separate from I/O errors. */
 export async function renderModel(model, opts = {}) {
   // a bad caller option is not a layout failure of the spec
   if (opts.scale !== undefined && !validScale(opts.scale)) {
     return { svg: null, metrics: null, errors: [{ code: 'bad-option', severity: 'error', message: `scale must be a finite number > 0 and <= 20 (got ${String(opts.scale)})`, path: 'opts.scale', line: null, col: null }] };
   }
+  if (opts.crop !== undefined && (typeof opts.crop !== 'string' || !opts.crop.trim())) {
+    return { svg: null, metrics: null, errors: [{ code: 'bad-option', severity: 'error', message: `crop must be a non-empty block/state/group name or issue-N (got ${String(opts.crop)})`, path: 'opts.crop', line: null, col: null }] };
+  }
   try {
     const g = await layout(model), info = {};
     const [{ renderSvg }, { computeMetrics }] = await (drawing ??= Promise.all([import('./render.mjs'), import('./metrics.mjs')]));
-    const svg = renderSvg(g, model, info, opts);
-    const metrics = opts.metrics === false ? null : computeMetrics(g, info, model.layout?.direction);
-    return { svg, metrics, errors: [], warnings: g.warnings ?? [] };
+    let svg = renderSvg(g, model, info, opts);
+    const metrics = opts.metrics === false && !opts.crop ? null : computeMetrics(g, info, model.layout?.direction);
+    if (opts.crop) {
+      const target = resolveCropBox(opts.crop.trim(), g, metrics);
+      if (target.error) {
+        return { svg: null, metrics, errors: [{ code: 'bad-option', severity: 'error', message: target.error, path: 'opts.crop', line: null, col: null }] };
+      }
+      svg = renderSvg(g, model, {}, { ...opts, cropBox: target.box });
+    }
+    return { svg, metrics: opts.metrics === false ? null : metrics, errors: [], warnings: g.warnings ?? [] };
   } catch (e) {
     const error = { code: 'layout-failed', severity: 'error', message: e?.message ?? String(e), path: 'layout', line: null, col: null };
     return { svg: null, metrics: null, errors: [error] };

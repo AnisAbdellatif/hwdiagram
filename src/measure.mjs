@@ -34,6 +34,8 @@ export function measure(str, fontSize) {
   }
   return Math.max(m, n) * fontSize;
 }
+/** unpadded advance width in px for aligning overline strokes to rendered glyphs */
+export const advanceWidth = (str, fontSize, bold = false) => (measure(str, fontSize) / 1.05) * (bold ? 1.02 : 1);
 export const LINE = 1.2;   // line height in em
 /** height a multi-line text adds over a single line */
 export const extraH = (str, fontSize) => (String(str ?? '').split('\n').length - 1) * fontSize * LINE;

@@ -1,18 +1,15 @@
 // SVG primitives shared by the datapath (render.mjs) and FSM (fsm.mjs) renderers.
-import { DEFAULT_THEME, measure, NEGATED_SIGNAL, fonts, LINE, extraH, scaleOf } from './measure.mjs';
+import { DEFAULT_THEME, measure, advanceWidth, NEGATED_SIGNAL, fonts, LINE, extraH, scaleOf } from './measure.mjs';
 import { debugOverlay } from './debug.mjs';
 
 const ENT = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' };
 // XML 1.0 forbids C0 controls other than tab/LF/CR, U+FFFE/U+FFFF and lone surrogates: drop them so the SVG always parses
 const ILLEGAL = /[\x00-\x08\x0B\x0C\x0E-\x1F￾￿]/g;
 export const esc = (s) => String(s).toWellFormed().replace(ILLEGAL, '').replace(/[&<>"']/g, (c) => ENT[c]);
-// Keep markup out of metadata and identifiers. Split before escaping so only
-// captured signal names receive an overline, even in mixed or multiline labels.
+// Strip negation slashes from negated signal identifiers; overlines are drawn as explicit SVG lines in text().
 export function labelText(value) {
   const str = String(value);
-  if (!str.includes('/')) return esc(str);
-  return str.split(NEGATED_SIGNAL).map((part, i) => i % 2
-    ? `<tspan text-decoration="overline">${esc(part)}</tspan>` : esc(part)).join('');
+  return esc(str.includes('/') ? str.replace(NEGATED_SIGNAL, '$1') : str);
 }
 
 export const num = (v) => {
@@ -60,25 +57,47 @@ export function svgContext(model, info) {
   const sw = (w = 1.6, b) => S`stroke="${b?.stroke != null ? esc(b.stroke) : t.stroke}" stroke-width="${Number(w)}" stroke-linejoin="round"`
     + (b?.dash != null ? ` stroke-dasharray="${esc(b.dash)}"` : '');
   const paint = (b, fill, w) => `fill="${b.fill != null ? esc(b.fill) : fill}" ${sw(w, b)}`;
-  const text = (x, y, s, { a = 'middle', sz = f.port, bold = false, halo = false, rotate = 0 } = {}) => {
-    const str = String(s), w = measure(str, sz) * (bold ? 1.1 : 1), l = a === 'middle' ? x - w / 2 : a === 'end' ? x - w : x;
+  const text = (x, y, s, { a = 'middle', sz = f.port, bold = false, halo = false, rotate = 0, fill = t.text } = {}) => {
+    const str = String(s), col = esc(fill), w = measure(str, sz) * (bold ? 1.1 : 1), l = a === 'middle' ? x - w / 2 : a === 'end' ? x - w : x;
     const deg = Math.abs(rotate) >= 0.5 ? rotate : 0;
     const px = x, py = y - sz * 0.35;
     const haloCol = typeof halo === 'string' ? halo : halo ? t.bg : null;
-    const attrs = S` font-size="${sz}" text-anchor="${a}" fill="${t.text}"${bold ? ' font-weight="bold"' : ''}`
-      + (haloCol && haloCol !== 'none' && haloCol !== 'transparent' ? S` stroke="${haloCol}" stroke-width="4" stroke-linejoin="round" paint-order="stroke"` : '')
-      + (deg ? S` transform="rotate(${deg} ${px} ${py})"` : '');
+    const safeHalo = haloCol && haloCol !== 'none' && haloCol !== 'transparent' ? haloCol : null;
+    const rotAttr = deg ? S` transform="rotate(${deg} ${px} ${py})"` : '';
+    const attrs = S` font-size="${sz}" text-anchor="${a}" fill="${col}"${bold ? ' font-weight="bold"' : ''}`
+      + (safeHalo ? S` stroke="${safeHalo}" stroke-width="4" stroke-linejoin="round" paint-order="stroke"` : '')
+      + rotAttr;
+    let haloOver = '', over = '';
+    const addOverlines = (ln, ly) => {
+      if (!ln.includes('/')) return;
+      const parts = ln.split(NEGATED_SIGNAL);
+      if (parts.length <= 1) return;
+      const total = advanceWidth(ln, sz, bold);
+      let cur = a === 'middle' ? x - total / 2 : a === 'end' ? x - total : x;
+      const oy = ly - sz * 0.93, strokeW = Math.max(0.8, sz * 0.09);
+      for (let i = 0; i < parts.length; i++) {
+        const pw = advanceWidth(parts[i], sz, bold);
+        if (i % 2 && pw > 0) {
+          if (safeHalo) haloOver += S`<line x1="${cur}" y1="${oy}" x2="${cur + pw}" y2="${oy}" stroke="${safeHalo}" stroke-width="${strokeW + 3}" stroke-linecap="round"${rotAttr}/>`;
+          over += S`<line class="hwdiagram-overline" x1="${cur}" y1="${oy}" x2="${cur + pw}" y2="${oy}" stroke="${col}" stroke-width="${strokeW}"${rotAttr}/>`;
+        }
+        cur += pw;
+      }
+    };
     const mark = (y0, y1) => {
-      if (deg) { const b = rotBounds(l, y0, l + w, y1, deg, px, py); ext(b.x0, b.y0); ext(b.x1, b.y1); }
-      else { ext(l, y0); ext(l + w, y1); }
+      const top = over ? y0 - sz * 0.1 : y0;
+      if (deg) { const b = rotBounds(l, top, l + w, y1, deg, px, py); ext(b.x0, b.y0); ext(b.x1, b.y1); }
+      else { ext(l, top); ext(l + w, y1); }
     };
     if (!str.includes('\n')) {
+      addOverlines(str, y);
       mark(y - sz, y + sz * 0.3);
-      return S`<text x="${x}" y="${y}"` + attrs + `>${labelText(str)}</text>`;
+      return haloOver + S`<text x="${x}" y="${y}"` + attrs + `>${labelText(str)}</text>` + over;
     }
     const lines = str.split('\n'), lh = sz * LINE, ly0 = y - ((lines.length - 1) * lh) / 2;
+    lines.forEach((ln, i) => addOverlines(ln, ly0 + i * lh));
     mark(ly0 - sz, ly0 + (lines.length - 1) * lh + sz * 0.3);
-    return S`<text x="${x}" y="${ly0}"` + attrs + '>' + lines.map((ln, i) => S`<tspan x="${x}" y="${ly0 + i * lh}">${labelText(ln)}</tspan>`).join('') + '</text>';
+    return haloOver + S`<text x="${x}" y="${ly0}"` + attrs + '>' + lines.map((ln, i) => S`<tspan x="${x}" y="${ly0 + i * lh}">${labelText(ln)}</tspan>`).join('') + '</text>' + over;
   };
   /** a named element: id/class/data-name for CSS and scripts, <title> as hover tooltip */
   const el = (kind, name, inner, tip = name, attrs = '') => `<g id="${idOf(kind, name)}" class="hwdiagram-${kind}" data-name="${esc(name)}"${attrs}><title>${esc(tip)}</title>${inner}</g>`;
@@ -143,11 +162,15 @@ export function svgContext(model, info) {
     const minX = bb.x0 - 16, minY = bb.y0 - 16, W = bb.x1 - bb.x0 + 32, H = bb.y1 - bb.y0 + 32;
     const sc = scaleOf(opts);
     info.canvas = { width: W, height: H };
+    info.viewBox = { x0: minX, y0: minY, x1: minX + W, y1: minY + H };
+    // Crop viewBox when opts.cropBox is provided (e.g. from --crop <block|issue-N>)
+    const vb = opts?.cropBox ?? info.viewBox;
+    const vbW = Math.max(1, vb.x1 - vb.x0), vbH = Math.max(1, vb.y1 - vb.y0);
     const defs = [...used].map(([id, m]) => S`<marker id="${ID}${id}" markerUnits="userSpaceOnUse" markerWidth="${m.size}" markerHeight="${m.size}" viewBox="0 0 9 9" refX="8" refY="4.5" orient="${m.rev ? 'auto-start-reverse' : 'auto'}"><path d="M0,1 L8,4.5 L0,8" fill="${m.fill}"/></marker>`).join('')
       + [...extraDefs.values()].join('');
     // tiny scales must not round the root size to 0 (an invisible image)
-    const bgRect = t.bg === 'none' || t.bg === 'transparent' ? '' : S`<rect x="${minX}" y="${minY}" width="${W}" height="${H}" fill="${t.bg}"/>`;
-    const svg = S`<svg xmlns="http://www.w3.org/2000/svg" width="${Math.max(W * sc, 0.1)}" height="${Math.max(H * sc, 0.1)}" viewBox="${minX} ${minY} ${W} ${H}" font-family="${t.font}" role="img" aria-labelledby="${ID}hwdiagram-title">`
+    const bgRect = t.bg === 'none' || t.bg === 'transparent' ? '' : S`<rect x="${vb.x0}" y="${vb.y0}" width="${vbW}" height="${vbH}" fill="${t.bg}"/>`;
+    const svg = S`<svg xmlns="http://www.w3.org/2000/svg" width="${Math.max(vbW * sc, 0.1)}" height="${Math.max(vbH * sc, 0.1)}" viewBox="${vb.x0} ${vb.y0} ${vbW} ${vbH}" font-family="${t.font}" role="img" aria-labelledby="${ID}hwdiagram-title">`
       + `<title id="${ID}hwdiagram-title">${esc(model.title || fallbackTitle)}</title>`
       + `<defs>${defs}</defs>`
       + `${bgRect}${title}${body}${caption}${debugOverlay(g, info, opts, S, esc)}</svg>`;

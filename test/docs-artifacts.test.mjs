@@ -57,3 +57,13 @@ test('types/index.d.ts declares every runtime export from src/index.mjs', () => 
     assert.match(dts, re, `types/index.d.ts missing export '${name}'`);
   }
 });
+
+test('ARCHITECTURE.md lists every src/*.mjs module and matches package.json Node version', () => {
+  const arch = readFileSync(new URL('ARCHITECTURE.md', ROOT), 'utf8');
+  const pkg = JSON.parse(readFileSync(new URL('package.json', ROOT), 'utf8'));
+  const nodeVer = pkg.engines.node.replace(/\s+/g, '');
+  assert.ok(arch.replace(/Node >=\s+/g, 'Node >=').includes(`Node ${nodeVer}`), `ARCHITECTURE.md should mention Node ${pkg.engines.node}`);
+  for (const f of readdirSync(new URL('src/', ROOT)).filter((n) => n.endsWith('.mjs')).sort()) {
+    assert.ok(arch.includes(`\`${f}\``), `ARCHITECTURE.md missing module '${f}'`);
+  }
+});

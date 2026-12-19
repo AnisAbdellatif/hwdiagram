@@ -1,0 +1,14 @@
+mode: timing
+title: Negated Signals Stress
+time:
+  duration: 40ns
+signals:
+  clk: {kind: clock, freq: 100MHz}
+  /RST_2: {sub: async, init: 0, waves: [{at: 10ns, to: 1}]}
+  /CS: {init: 1, waves: [{at: 15ns, to: 0}, {at: 30ns, to: 1}]}
+groups:
+  ctrl: {label: Control, members: [/RST_2, /CS]}
+markers:
+  - {at: "clk.rise[1]", label: SAMPLE, pos: top}
+spans:
+  - {from: 15ns, to: 30ns, label: ACTIVE, pos: bottom}

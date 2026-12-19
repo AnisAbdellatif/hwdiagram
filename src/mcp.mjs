@@ -50,7 +50,7 @@ export const TOOLS = [
   },
   {
     name: 'hwdiagram_inspect',
-    description: 'Inspect a hwdiagram YAML spec and return the resolved model, unconnected ports, and layout metrics as JSON (including FSM metrics.transitionLabels positions, angles, and overlaps). Prefer fewer bends (bendCount) when connections stay clear and crossings and label collisions do not increase.',
+    description: 'Inspect a hwdiagram YAML spec and return the resolved model, unconnected ports, and layout metrics as JSON (including metrics.issues geometry warnings and FSM metrics.transitionLabels positions, angles, and overlaps). Prefer fewer bends (bendCount) when connections stay clear and crossings and label collisions do not increase.',
     inputSchema: {
       type: 'object',
       required: ['spec'],
@@ -62,7 +62,7 @@ export const TOOLS = [
   },
   {
     name: 'hwdiagram_render',
-    description: 'Render a hwdiagram YAML spec to SVG and return SVG, metrics, errors, and warnings as JSON.',
+    description: 'Render a hwdiagram YAML spec to SVG and return SVG, metrics (including metrics.issues geometry warnings), errors, and warnings as JSON.',
     inputSchema: {
       type: 'object',
       required: ['spec'],
@@ -72,6 +72,7 @@ export const TOOLS = [
         svg: { type: 'boolean', description: 'default true; false omits inline SVG unless PNG conversion fails' },
         image: { type: 'boolean', description: 'default true; also return a PNG image content block, needs rsvg-convert' },
         scale: { type: 'number', exclusiveMinimum: 0, maximum: 20 },
+        crop: { type: 'string', description: 'zoom SVG/PNG viewBox to a block/state/group name or issue-1..N' },
       },
     },
   },
@@ -174,8 +175,14 @@ async function callTool(name, args, conversion) {
       return { text: JSON.stringify(r), isError: !r.ok };
     }
     case 'hwdiagram_render': {
-      const { svg, metrics, errors, warnings } = await render(args.spec, { ...opts, debug: args.debug, scale: args.scale });
+      const { svg, metrics, errors, warnings } = await render(args.spec, { ...opts, debug: args.debug, scale: args.scale, crop: args.crop });
       const isError = errors.length > 0;
+      const issues = metrics?.issues ?? [];
+      const summary = {
+        ok: !isError && issues.length === 0,
+        issueCount: issues.length,
+        ...(issues.length > 0 && { issues: issues.slice(0, 5).map((i) => `${i.code}: ${i.message}`) }),
+      };
       let image, imageError;
       if (svg && args.image !== false) {
         try {
@@ -186,7 +193,7 @@ async function callTool(name, args, conversion) {
         }
       }
       return {
-        text: JSON.stringify({ ok: !isError, ...((args.svg !== false || imageError) && { svg }), metrics, errors, warnings, ...(imageError && { imageError }) }),
+        text: JSON.stringify({ ok: !isError, summary, ...((args.svg !== false || imageError) && { svg }), metrics, errors, warnings, ...(imageError && { imageError }) }),
         isError,
         image,
       };

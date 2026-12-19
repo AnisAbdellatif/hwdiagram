@@ -18,7 +18,7 @@ test('bitfield: examples/csr_bitfield.yaml validates cleanly and renders crisp S
   assert.ok(r.svg.includes('hwdiagram-field'));
   assert.ok(r.svg.includes('hwdiagram-bitfield-legend'));
   assert.ok(r.svg.includes('<pattern id='));
-  assert.ok(r.svg.includes('text-decoration="overline">RESET</tspan>'));
+  assert.ok(r.svg.includes('class="hwdiagram-overline"') && r.svg.includes('>RESET</text>'));
   assert.ok(r.svg.includes('BAUD_DIV'));
   assert.ok(r.svg.includes('0x00'));
   assert.ok(r.svg.includes('0x04'));

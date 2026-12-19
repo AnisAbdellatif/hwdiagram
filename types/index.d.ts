@@ -290,6 +290,15 @@ export interface BitfieldModel extends ModelBase {
 
 export type Model = DatapathModel | FsmModel | TimingModel | BitfieldModel;
 
+export interface LayoutIssue {
+  code: 'wire-hits-arrow' | 'short-arrow-stem' | 'short-bubble-stub' | 'wire-hits-node' | 'collinear-overlap' | 'wire-hits-label' | 'edge-hits-state' | 'text-clip' | 'label-collision';
+  severity: 'warning';
+  message: string;
+  at: { x: number; y: number };
+  items: string[];
+  box?: { x0: number; y0: number; x1: number; y1: number };
+}
+
 export interface Metrics {
   canvas: { width: number; height: number };
   nodes: { id: string; x: number; y: number; width: number; height: number }[];
@@ -298,6 +307,8 @@ export interface Metrics {
   labelCollisions: number;
   droppedLabels: number;
   backwardEdges: number;
+  /** structured post-anchor geometry issues (wire/arrow overlaps, short stems, node crossings, label collisions) */
+  issues: LayoutIssue[];
   /** fsm only: where each transition label was drawn and what it overlaps */
   transitionLabels?: TransitionLabelReport[];
 }

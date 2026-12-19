@@ -167,6 +167,263 @@ export function labelCollisions(labels, boxes) {
 const fsmLabelCollisions = (rep) => rep.reduce((n, r) => n + r.overlaps.filter((o) => o.startsWith('state ')).length
   + r.overlaps.filter((o) => o.startsWith('label of ')).length / 2, 0);
 
+const r1 = (v) => Math.round(v * 10) / 10;
+const boxOf = (a, b, pad = 0) => ({ x0: Math.min(a.x, b.x) - pad, y0: Math.min(a.y, b.y) - pad, x1: Math.max(a.x, b.x) + pad, y1: Math.max(a.y, b.y) + pad });
+const segHitsBox = (a, b, box, pad = EPS) => {
+  const x0 = box.x0 + pad, x1 = box.x1 - pad, y0 = box.y0 + pad, y1 = box.y1 - pad;
+  if (x0 >= x1 || y0 >= y1) return null;
+  if (Math.abs(a.y - b.y) < EPS) {
+    if (a.y > y0 && a.y < y1 && Math.max(a.x, b.x) > x0 && Math.min(a.x, b.x) < x1) {
+      return { x: r1((Math.max(Math.min(a.x, b.x), x0) + Math.min(Math.max(a.x, b.x), x1)) / 2), y: r1(a.y) };
+    }
+  } else if (Math.abs(a.x - b.x) < EPS) {
+    if (a.x > x0 && a.x < x1 && Math.max(a.y, b.y) > y0 && Math.min(a.y, b.y) < y1) {
+      return { x: r1(a.x), y: r1((Math.max(Math.min(a.y, b.y), y0) + Math.min(Math.max(a.y, b.y), y1)) / 2) };
+    }
+  }
+  return null;
+};
+
+// Collapse consecutive collinear same-direction segments so bend checks measure full straight runs.
+const mergeRuns = (segs) => {
+  const runs = [];
+  for (const [a, b] of segs) {
+    const prev = runs.at(-1);
+    if (prev && Math.hypot(a.x - prev[1].x, a.y - prev[1].y) < EPS) {
+      const dx1 = prev[1].x - prev[0].x, dy1 = prev[1].y - prev[0].y;
+      const dx2 = b.x - a.x, dy2 = b.y - a.y;
+      const l1 = Math.hypot(dx1, dy1), l2 = Math.hypot(dx2, dy2);
+      if (l1 > 0 && l2 > 0 && Math.abs(dx1 * dy2 - dy1 * dx2) <= EPS * Math.max(l1, l2) && dx1 * dx2 + dy1 * dy2 >= 0) {
+        prev[1] = b;
+        continue;
+      }
+    }
+    runs.push([a, b]);
+  }
+  return runs;
+};
+
+/** structured layout/geometry issues from post-anchor rendered geometry (cached on info.issues) */
+export function auditGeometry(g, info = {}) {
+  if (info.issues) return info.issues;
+  const issues = [];
+  const audit = info.audit;
+  if (audit) {
+    const pk = audit.pk ?? ((p) => `${r1(p.x)},${r1(p.y)}`);
+    const seenHit = new Set(), seenNode = new Set(), seenStem = new Set(), seenStub = new Set(), seenCol = new Set(), seenLbl = new Set();
+    const edgeSegs = [];
+    const segItems = [];
+    const edgeByKey = new Map();
+    for (const e of audit.edges ?? []) {
+      const nn = `${e.net.from}${e.net.fromSlice ?? ''} -> ${e.net.to}${e.net.toSlice ?? ''}`;
+      const srcId = e.net.from.split('.')[0], dstId = e.net.to.split('.')[0];
+      const all = [];
+      for (const s of e.sections ?? []) {
+        const pts = [s.startPoint, ...(s.bendPoints ?? []), s.endPoint];
+        for (let i = 0; i + 1 < pts.length; i++) {
+          const a = pts[i], b = pts[i + 1];
+          if (Math.hypot(b.x - a.x, b.y - a.y) >= 0.5) all.push([a, b]);
+        }
+      }
+      const runs = mergeRuns(all);
+      const rec = { e, nn, srcId, dstId, segs: all, runs, endKey: runs.length ? pk(runs.at(-1)[1]) : '' };
+      edgeSegs.push(rec);
+      edgeByKey.set(nn, rec);
+      for (const [a, b] of runs) segItems.push({ kind: 'seg', rec, a, b, ...boxOf(a, b, 0.5) });
+    }
+    const bubbles = new Set((audit.anchors ?? []).filter((a) => a.bubble).map((a) => pk(a)));
+    for (const { nn, runs } of edgeSegs) {
+      if (runs.length > 1 && bubbles.has(pk(runs[0][0]))) {
+        const [a, b] = runs[0], L = Math.hypot(b.x - a.x, b.y - a.y);
+        if (L < 4 && !seenStub.has(nn)) {
+          seenStub.add(nn);
+          issues.push({
+            code: 'short-bubble-stub', severity: 'warning',
+            message: `${nn} bends ${r1(L)}px after inversion bubble (min 4px)`,
+            at: { x: r1(b.x), y: r1(b.y) }, items: [nn], box: boxOf(a, b, 2),
+          });
+        }
+      }
+    }
+    // short-arrow-stem: measure the full collinear run entering the arrowhead (handles split straight runs)
+    const arrowItems = [];
+    for (const ar of audit.arrows ?? []) {
+      const rec = edgeByKey.get(ar.net);
+      const run = rec?.runs.length ? (ar.end === 'from' ? rec.runs[0] : rec.runs.at(-1)) : null;
+      const fromPt = run ? (ar.end === 'from' ? run[1] : run[0]) : ar.from;
+      const stemLen = run ? Math.hypot(run[1].x - run[0].x, run[1].y - run[0].y) : Math.hypot(ar.tip.x - ar.from.x, ar.tip.y - ar.from.y);
+      const hasBend = rec ? rec.runs.length > 1 : false;
+      const minStem = ar.arrowLen + 4;
+      if (hasBend && stemLen < minStem) {
+        const k = `${ar.net}|${ar.end}`;
+        if (!seenStem.has(k)) {
+          seenStem.add(k);
+          issues.push({
+            code: 'short-arrow-stem', severity: 'warning',
+            message: `${ar.net} (${ar.end}) bends ${r1(stemLen)}px before arrowhead (min ${r1(minStem)}px)`,
+            at: { x: r1(fromPt.x), y: r1(fromPt.y) }, items: [ar.net], box: boxOf(fromPt, ar.tip, 2),
+          });
+        }
+      }
+      arrowItems.push({ kind: 'arrow', ar, tipKey: pk(ar.tip), x0: ar.x0, y0: ar.y0, x1: ar.x1, y1: ar.y1 });
+    }
+    const blockItems = (g.children ?? []).filter((c) => !c.io).map((n) => ({ kind: 'node', n, x0: n.x, y0: n.y, x1: n.x + n.width, y1: n.y + n.height }));
+    const labelItems = (info.labels ?? []).map((lb, li) => ({ kind: 'label', lb, li, x0: lb.x0, y0: lb.y0, x1: lb.x1, y1: lb.y1 }));
+    // Single swept pass for wire-hits-arrow, wire-hits-node, wire-hits-label, and collinear-overlap
+    sweep([...segItems, ...arrowItems, ...blockItems, ...labelItems], (p, q) => {
+      if (p.kind === 'seg' && q.kind === 'seg') {
+        const A = p.rec, B = q.rec;
+        if (A.e.net.from === B.e.net.from) return;
+        const sharedTo = A.e.net.to === B.e.net.to && (pk(p.a) === A.endKey || pk(p.b) === A.endKey) && (pk(q.a) === B.endKey || pk(q.b) === B.endKey);
+        if (sharedTo) return;
+        const ck = A.nn < B.nn ? `${A.nn}|${B.nn}` : `${B.nn}|${A.nn}`;
+        if (seenCol.has(ck)) return;
+        for (const [ax, cross] of [['y', 'x'], ['x', 'y']]) {
+          if (Math.abs(p.a[ax] - p.b[ax]) < EPS && Math.abs(q.a[ax] - q.b[ax]) < EPS && Math.abs(p.a[ax] - q.a[ax]) < EPS) {
+            const lo = Math.max(Math.min(p.a[cross], p.b[cross]), Math.min(q.a[cross], q.b[cross]));
+            const hi = Math.min(Math.max(p.a[cross], p.b[cross]), Math.max(q.a[cross], q.b[cross]));
+            if (hi - lo > 2) {
+              seenCol.add(ck);
+              const cVal = p.a[ax], mid = (lo + hi) / 2;
+              issues.push({
+                code: 'collinear-overlap', severity: 'warning',
+                message: `${A.nn} and ${B.nn} overlap collinearly for ${r1(hi - lo)}px at ${ax}=${r1(cVal)}`,
+                at: ax === 'y' ? { x: r1(mid), y: r1(cVal) } : { x: r1(cVal), y: r1(mid) },
+                items: [A.nn, B.nn],
+                box: ax === 'y' ? { x0: lo, y0: cVal - 2, x1: hi, y1: cVal + 2 } : { x0: cVal - 2, y0: lo, x1: cVal + 2, y1: hi },
+              });
+            }
+            break;
+          }
+        }
+        return;
+      }
+      const seg = p.kind === 'seg' ? p : q.kind === 'seg' ? q : null;
+      const other = seg === p ? q : p;
+      if (!seg) return;
+      if (other.kind === 'arrow') {
+        const ar = other.ar, k = `${seg.rec.nn}|${ar.net}|${ar.end}`;
+        if (seenHit.has(k) || pk(seg.a) === other.tipKey || pk(seg.b) === other.tipKey) return;
+        const hit = segHitsBox(seg.a, seg.b, ar);
+        if (hit) {
+          seenHit.add(k);
+          issues.push({
+            code: 'wire-hits-arrow', severity: 'warning',
+            message: `${seg.rec.nn} crosses arrowhead of ${ar.net} (${ar.end}) at (${hit.x}, ${hit.y})`,
+            at: hit, items: [seg.rec.nn, ar.net], box: { x0: ar.x0, y0: ar.y0, x1: ar.x1, y1: ar.y1 },
+          });
+        }
+      } else if (other.kind === 'node') {
+        const n = other.n, k = `${seg.rec.nn}|${n.id}`;
+        if (n.id === seg.rec.srcId || n.id === seg.rec.dstId || seenNode.has(k)) return;
+        const hit = segHitsBox(seg.a, seg.b, other, 1);
+        if (hit) {
+          seenNode.add(k);
+          issues.push({
+            code: 'wire-hits-node', severity: 'warning',
+            message: `${seg.rec.nn} passes through block '${n.id}' at (${hit.x}, ${hit.y})`,
+            at: hit, items: [seg.rec.nn, n.id], box: { x0: other.x0, y0: other.y0, x1: other.x1, y1: other.y1 },
+          });
+        }
+      } else if (other.kind === 'label') {
+        const k = `${seg.rec.nn}|${other.li}`;
+        if (seenLbl.has(k)) return;
+        const hit = segHitsBox(seg.a, seg.b, other.lb, 1);
+        if (hit) {
+          seenLbl.add(k);
+          issues.push({
+            code: 'wire-hits-label', severity: 'warning',
+            message: `${seg.rec.nn} crosses label box at (${hit.x}, ${hit.y})`,
+            at: hit, items: [seg.rec.nn], box: other.lb,
+          });
+        }
+      }
+    });
+  }
+  // FSM: edge interior sample points entering a non-incident state shape
+  if (info.auditFsm) {
+    const { paths, nodes } = info.auditFsm;
+    const inState = (p, n) => {
+      const cx = n.x + n.width / 2, cy = n.y + n.height / 2, rx = n.width / 2 - 2, ry = n.height / 2 - 2;
+      if (rx <= 0 || ry <= 0) return false;
+      if (n.shape === 'rect' || n.shape === 'rounded') return Math.abs(p.x - cx) < rx && Math.abs(p.y - cy) < ry;
+      return ((p.x - cx) / rx) ** 2 + ((p.y - cy) / ry) ** 2 < 1;
+    };
+    const seenState = new Set();
+    for (const pl of paths) {
+      if (!pl.tr) continue;
+      const nm = `${pl.tr.from} -> ${pl.tr.to}`;
+      for (const n of nodes) {
+        if (n.id === pl.tr.from || n.id === pl.tr.to) continue;
+        const k = `${nm}|${n.id}`;
+        if (seenState.has(k)) continue;
+        const hit = pl.pts.slice(1, -1).find((p) => inState(p, n));
+        if (hit) {
+          seenState.add(k);
+          issues.push({
+            code: 'edge-hits-state', severity: 'warning',
+            message: `${nm} passes through state '${n.id}' at (${r1(hit.x)}, ${r1(hit.y)})`,
+            at: { x: r1(hit.x), y: r1(hit.y) }, items: [nm, n.id],
+            box: { x0: n.x, y0: n.y, x1: n.x + n.width, y1: n.y + n.height },
+          });
+        }
+      }
+    }
+  }
+  // text clipping against enclosing cell/block bounds or viewBox
+  for (const ck of info.clipChecks ?? []) {
+    const { box, bounds, name } = ck;
+    if (box.x0 < bounds.x0 - 0.5 || box.x1 > bounds.x1 + 0.5 || box.y0 < bounds.y0 - 0.5 || box.y1 > bounds.y1 + 0.5) {
+      issues.push({
+        code: 'text-clip', severity: 'warning',
+        message: `text '${name}' overflows its container bounds`,
+        at: { x: r1((box.x0 + box.x1) / 2), y: r1((box.y0 + box.y1) / 2) }, items: [name], box,
+      });
+    }
+  }
+  if (info.viewBox) {
+    const vb = info.viewBox;
+    for (const lb of info.labels ?? []) {
+      if (lb.x0 < vb.x0 - 0.5 || lb.x1 > vb.x1 + 0.5 || lb.y0 < vb.y0 - 0.5 || lb.y1 > vb.y1 + 0.5) {
+        issues.push({
+          code: 'text-clip', severity: 'warning',
+          message: `label extends outside viewBox at (${r1((lb.x0 + lb.x1) / 2)}, ${r1((lb.y0 + lb.y1) / 2)})`,
+          at: { x: r1((lb.x0 + lb.x1) / 2), y: r1((lb.y0 + lb.y1) / 2) }, items: [], box: lb,
+        });
+      }
+    }
+  }
+  if (info.transitionLabels) {
+    const seen = new Set();
+    for (const r of info.transitionLabels) {
+      for (const o of r.overlaps) {
+        if (!o.startsWith('state ') && !o.startsWith('label of ')) continue;
+        const k = o.startsWith('label of ') ? [r.edge, o.slice(9)].sort().join('|') : `${r.edge}|${o}`;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        issues.push({
+          code: 'label-collision', severity: 'warning',
+          message: `label '${r.label}' on ${r.edge} overlaps ${o}`,
+          at: { x: r1(r.x), y: r1(r.y) }, items: [r.edge, o],
+        });
+      }
+    }
+  } else {
+    const inter = (a, b) => ({ x0: Math.max(a.x0, b.x0), y0: Math.max(a.y0, b.y0), x1: Math.min(a.x1, b.x1), y1: Math.min(a.y1, b.y1) });
+    sweep([...(info.labels ?? []).map((b) => ({ ...b, l: true })), ...blockBoxes(g).map((b) => ({ ...b, l: false }))], (p, q) => {
+      if (!(p.l || q.l) || !overlap(p, q)) return;
+      const bx = inter(p, q), at = { x: r1((bx.x0 + bx.x1) / 2), y: r1((bx.y0 + bx.y1) / 2) };
+      issues.push({
+        code: 'label-collision', severity: 'warning',
+        message: p.l && q.l ? `labels overlap at (${at.x}, ${at.y})` : `label overlaps block at (${at.x}, ${at.y})`,
+        at, items: [], box: bx,
+      });
+    });
+  }
+  info.issues = issues;
+  return issues;
+}
+
 /** metrics of a laid-out ELK graph `g`; `info` is what renderSvg filled in */
 export function computeMetrics(g, info, direction = 'right') {
   const group = (e) => e.net?.from ?? e.transition?.from ?? e.id;
@@ -174,10 +431,12 @@ export function computeMetrics(g, info, direction = 'right') {
     ? [{ group: group(e), curved: true, loop: e.transition.from === e.transition.to, points: sampleCurve(e.curve, e.tip) }]
     : (e.sections ?? []).map((s) => ({ group: group(e), points: [s.startPoint, ...(s.bendPoints ?? []), s.endPoint] })));
   const nodes = g.children.map((c) => ({ id: c.id, x: c.x, y: c.y, width: c.width, height: c.height }));
+  const issues = auditGeometry(g, info);
   return {
     canvas: info.canvas, nodes,
     edgeCrossings: edgeCrossings(polylines), bendCount: bendCount(polylines),
     labelCollisions: info.transitionLabels ? fsmLabelCollisions(info.transitionLabels) : labelCollisions(info.labels, blockBoxes(g)), droppedLabels: info.dropped, backwardEdges: backwardEdges(polylines, direction),
+    issues,
     ...(info.transitionLabels && { transitionLabels: info.transitionLabels }),
   };
 }

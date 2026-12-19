@@ -77,16 +77,18 @@ function portMark(c, b, p, edge) {
   const t = horizontal ? p.py : p.px;
   const point = v => horizontal ? [v, t] : [t, v];
   let at = edge ? edge(t) : horizontal ? p.px : p.py;
+  let bubble = 0;
   let s = isClock(b, p) ? triangle(c, b, p.side, ...point(at)) : '';
   if (inverted(b, p) && !(invertedGates.has(b.type) && p.name === 'y' && p.side === 'E')) {
     const r = 3.2;
     const center = edge ? tangentCenter(edge, t, sign, r) : at + sign * r;
     const [cx, cy] = point(center);
     at = center + sign * r;
+    bubble = r;
     s += c.S`<circle cx="${cx}" cy="${cy}" r="${r}" fill="${c.t.bubble}" ${c.sw(1.3, { stroke: b.stroke })}/>`;
   }
   const [x, y] = point(at);
-  if (x !== p.px || y !== p.py) c.anchor(p, x, y);
+  if (x !== p.px || y !== p.py) c.anchor(p, x, y, bubble ? { bubble } : undefined);
   return s;
 }
 

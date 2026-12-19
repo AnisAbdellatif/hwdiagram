@@ -169,7 +169,7 @@ test('fix+feat(timing): pre-window init, /NEGATED and hyphenated signal expressi
   const csSig = r.model.timing.signals.find((s) => s.name === '/CS');
   assert.equal(csSig.segments[0].state, '0');
   // Renders overline for /CS, group bracket, highlight band, and zero label collisions
-  assert.ok(r.svg.includes('text-decoration="overline">CS</tspan>'));
+  assert.ok(r.svg.includes('class="hwdiagram-overline"') && r.svg.includes('>CS</text>'));
   assert.ok(r.svg.includes('hwdiagram-group'));
   assert.ok(r.svg.includes('hwdiagram-timing-highlights'));
   assert.equal(r.metrics.labelCollisions, 0);

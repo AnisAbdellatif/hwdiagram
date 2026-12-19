@@ -15,10 +15,12 @@ export function renderSvg(g, model, info = {}, opts = {}) {
   if (model.mode === 'bitfield') return renderBitfieldSvg(g, model, info, opts);
   const cx = svgContext(model, info), { S, esc, t, f, fs, bb, ext, sw, paint, text, el, marker } = cx;
   const line = (ax, ay, bx, by, w = t.wire, b) => (Math.hypot(bx - ax, by - ay) < 0.5 ? '' : S`<line x1="${ax}" y1="${ay}" x2="${bx}" y2="${by}" ${sw(w, b)}/>`);
-  const anchors = new Map();
+  const anchors = new Map(), anchorMeta = [];
   const pk = (p) => `${num(p.x)},${num(p.y)}`;
-  function anchor(p, x, y) {
-    anchors.set(pk({ x: p.px, y: p.py }), { x, y });
+  function anchor(p, x, y, meta) {
+    const raw = pk({ x: p.px, y: p.py });
+    anchors.set(raw, { x, y });
+    anchorMeta.push({ x, y, rawX: p.px, rawY: p.py, side: p.side, ...(meta?.bubble && { bubble: meta.bubble }) });
     ext(x, y);
   }
   const c = { anchor, S, sw, paint, text, line, t, f, fs };
@@ -73,6 +75,20 @@ export function renderSvg(g, model, info = {}, opts = {}) {
     };
   };
   const wires = [], hops = opts.hops ?? model.layout?.hops;   // every wire segment with its style, for hops
+  const auditArrows = [];
+  const addArrow = (netName, source, end, from, tip, size) => {
+    const dx = tip.x - from.x, dy = tip.y - from.y, L = Math.hypot(dx, dy);
+    if (L < 1e-6) return;
+    const ux = dx / L, uy = dy / L, sc = size / 9;
+    const arrowLen = 8 * sc, halfW = 3.5 * sc;
+    const bx = tip.x - ux * arrowLen, by = tip.y - uy * arrowLen;
+    const px = -uy * halfW, py = ux * halfW;
+    auditArrows.push({
+      net: netName, source, end, from, tip, size, arrowLen,
+      x0: Math.min(tip.x, bx + px, bx - px), y0: Math.min(tip.y, by + py, by - py),
+      x1: Math.max(tip.x, bx + px, bx - px), y1: Math.max(tip.y, by + py, by - py),
+    });
+  };
   for (const e of edges) {
     const bus = e.net.width > 1, segs = [], muted = !!e.net.role, st = e.net.style;
     const stKey = st ? `${st.color ?? ''}|${st.dashed ? 1 : 0}|${st.thick ? 1 : 0}|${st.bidir ? 1 : 0}` : '';
@@ -110,6 +126,15 @@ export function renderSvg(g, model, info = {}, opts = {}) {
     };
     reserveArrow(e.sections?.at(-1)?.endPoint);
     if (st?.bidir) reserveArrow(e.sections?.[0]?.startPoint);
+    const nonZero = segs.filter(([a, b]) => Math.hypot(b.x - a.x, b.y - a.y) >= 0.5);
+    if (nonZero.length) {
+      const [la, lb] = nonZero.at(-1);
+      addArrow(nn, e.net.from, 'to', la, lb, size);
+      if (st?.bidir) {
+        const [fa, fb] = nonZero[0];
+        addArrow(nn, e.net.from, 'from', fb, fa, size);
+      }
+    }
     if (bus || e.net.label) {
       const key = `${e.net.from}${e.net.fromSlice ?? ''}|${e.net.width}|${e.net.label ?? ''}`;
       (groups.get(key) ?? groups.set(key, { net: e.net, segs: [] }).get(key)).segs.push(...segs);
@@ -291,6 +316,7 @@ export function renderSvg(g, model, info = {}, opts = {}) {
     labels += text(best.tx, best.ty, str, { a: best.anchor, sz: f.bus, halo: bgAt((best.box.x0 + best.box.x1) / 2, (best.box.y0 + best.box.y1) / 2) });
   }
   body += slashes + labels + slices;
+  info.audit = { edges, anchors: anchorMeta, arrows: auditArrows, pk };
 
   return cx.finish(body, g, opts, 'hwdiagram diagram');
 }

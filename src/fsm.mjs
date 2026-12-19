@@ -222,6 +222,7 @@ export function renderFsmSvg(g, model, info = {}, opts = {}) {
     recordLabel(tr, r.x, r.y, r.angle);
   }
   info.transitionLabels = labelReport(recs.sort((a, b) => a.tr.index - b.tr.index), paths, fNodes, outlines);
+  info.auditFsm = { paths, nodes: nodes.map((n) => ({ id: n.id, shape: n.state?.shape ?? 'ellipse', x: n.x, y: n.y, width: n.width, height: n.height })) };
 
   body += labels;
 

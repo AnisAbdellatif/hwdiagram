@@ -1,0 +1,23 @@
+inputs:
+  clk: 1
+  rst: 1
+  set: 1
+  d: 8
+outputs:
+  q: 8
+  qn: 8
+blocks:
+  ff:
+    type: dff
+    label: FF
+    clk: true
+    rst: async
+    set: true
+    qn: true
+nets:
+  - clk -> ff.clk
+  - rst -> ff.rst
+  - set -> ff.set
+  - d -> ff.d
+  - ff.q -> q
+  - ff.qn -> qn

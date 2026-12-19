@@ -1,0 +1,23 @@
+inputs:
+  /RESET: 1
+  CLK: 1
+  +UB: 1
+outputs:
+  Q: 1
+blocks:
+  D-FF:
+    type: box
+    shape: rect
+    ports:
+      N: [R]
+      W: [D, CLK]
+      E: [Q, nQ]
+      S: [S]
+    invert: [R, nQ, S]
+    clocks: [CLK]
+nets:
+  - /RESET -> D-FF.R
+  - CLK -> D-FF.CLK
+  - +UB -> D-FF.S
+  - D-FF.Q -> Q
+  - D-FF.nQ -> D-FF.D

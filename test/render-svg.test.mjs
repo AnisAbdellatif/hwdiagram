@@ -240,7 +240,7 @@ test('same-colour wires and buses scale arrowheads at both ends', async () => {
   assert.ok(widths.get(3.5) > widths.get(3));
 });
 
-test('negated names render with overlines and keep their original wiring', async () => {
+test('negated names render with explicit overlines and keep their original wiring', async () => {
   const { svg, model, errors } = await render({
     inputs: { a: 8 },
     blocks: { g: { type: 'box', ports: { W: ['/EN'] }, label: '/RESET\nI/O & /X' } },
@@ -250,17 +250,20 @@ test('negated names render with overlines and keep their original wiring', async
   assert.equal(model.nets[0].to, 'g./EN');
   assert.equal(model.nets[0].label, '/CS');
   assert.match(svg, /data-name="a -&gt; g\.\/EN"/);
-  assert.match(svg, /I\/O &amp; <tspan text-decoration="overline">X<\/tspan>/);
-  assert.match(svg, /8 <tspan text-decoration="overline">CS<\/tspan>/);
-  for (const name of ['RESET', 'EN']) assert.ok(svg.includes(`<tspan text-decoration="overline">${name}</tspan>`));
+  assert.match(svg, />RESET<\/tspan><tspan[^>]*>I\/O &amp; X<\/tspan><\/text>/);
+  assert.match(svg, />8 CS<\/text>/);
+  assert.match(svg, />EN<\/text>/);
+  assert.equal((svg.match(/class="hwdiagram-overline"/g) ?? []).length, 4);
 });
 
 test('timing signals support overlines with and without a subtitle', async () => {
   const { svg, errors } = await render({ mode: 'timing', time: { duration: '20ns' },
     signals: { a: { label: '/CS', init: 1 }, b: { label: '/RST_2', sub: 'async', init: 0 } } });
   assert.deepEqual(errors, []);
-  assert.match(svg, /<tspan text-decoration="overline">CS<\/tspan>/);
-  assert.match(svg, /<tspan text-decoration="overline">RST_2<\/tspan><tspan dx="4"/);
+  assert.match(svg, />CS<\/text>/);
+  assert.match(svg, />RST_2<\/text>/);
+  assert.match(svg, />\(async\)<\/text>/);
+  assert.equal((svg.match(/class="hwdiagram-overline"/g) ?? []).length, 2);
 });
 
 test('measurement ignores only negation slashes and ordinary slashes remain literal', async () => {
@@ -269,5 +272,40 @@ test('measurement ignores only negation slashes and ordinary slashes remain lite
   assert.equal(measure('8 /DATA[7:0] (/CS)', 12), measure('8 DATA[7:0] (CS)', 12));
   const literal = 'I/O A/B /tmp/file /file.svg https://host/x 1/2 /';
   assert.equal(labelText(literal), literal);
-  assert.equal(labelText('/A < /B'), '<tspan text-decoration="overline">A</tspan> &lt; <tspan text-decoration="overline">B</tspan>');
+  assert.equal(labelText('/A < /B'), 'A &lt; B');
+});
+
+test('feedback loops and inverted ports keep arrowhead clearance and stem length before bends', async () => {
+  const { layout, renderSvg } = await import('../src/index.mjs');
+  const spec = {
+    inputs: { '/RESET': 1, CLK: 1, '+UB': 1 },
+    outputs: { Q: 1 },
+    blocks: {
+      'D-FF': {
+        type: 'box', shape: 'rect',
+        ports: { N: ['R'], W: ['D', 'CLK'], E: ['Q', 'nQ'], S: ['S'] },
+        invert: ['R', 'nQ', 'S'], clocks: ['CLK'],
+      },
+    },
+    nets: ['/RESET -> D-FF.R', 'CLK -> D-FF.CLK', '+UB -> D-FF.S', 'D-FF.Q -> Q', 'D-FF.nQ -> D-FF.D'],
+  };
+  const { model, errors } = await render(spec);
+  assert.deepEqual(errors, []);
+  const g = await layout(model);
+  const svg = renderSvg(g, model);
+  // Every net path segment entering its target arrowhead has >= 14px straight stem after any bend
+  const paths = [...svg.matchAll(/<path d="([^"]+)"[^>]*marker-end[^>]*data-name="([^"]+)"/g)];
+  assert.equal(paths.length, 5);
+  for (const [, d, name] of paths) {
+    const pts = [...d.matchAll(/[ML]([\d.-]+) ([\d.-]+)/g)].map((m) => ({ x: +m[1], y: +m[2] }));
+    const a = pts[pts.length - 2], b = pts[pts.length - 1];
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    assert.ok(len >= 14, `${name}: final segment ${len.toFixed(1)}px is too short before arrowhead`);
+  }
+  // Feedback net D-FF.nQ -> D-FF.D runs below +UB -> D-FF.S arrowhead (does not cross arrowhead triangle)
+  const sEdge = g.edges.find((e) => e.net.to === 'D-FF.S');
+  const fbEdge = g.edges.find((e) => e.net.from === 'D-FF.nQ' && e.net.to === 'D-FF.D');
+  const sTipY = sEdge.sections[0].endPoint.y + 6.4; // bubble outer edge
+  const fbHorizY = fbEdge.sections[0].bendPoints[1].y;
+  assert.ok(fbHorizY >= sTipY + 14, `feedback y=${fbHorizY} must clear S arrowhead ending at y=${sTipY + 8}`);
 });

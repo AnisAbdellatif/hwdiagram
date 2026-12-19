@@ -1,0 +1,10 @@
+mode: bitfield
+title: Negated 1-bit Fields
+theme: dark
+bits: 8
+legend: true
+fields:
+  - {bits: "7:3", name: CTRL, access: RW, reset: 0, type: box}
+  - {bits: "2", name: /IRQ_EN, access: RW, reset: 1, type: reg}
+  - {bits: "1", name: /RESET, access: RW, reset: 1, type: op}
+  - {bits: "0", name: /CS, access: RO, reset: 0, type: gate}

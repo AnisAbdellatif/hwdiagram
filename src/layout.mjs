@@ -15,9 +15,9 @@ const LC = { first: 'FIRST', last: 'LAST' };
 // first/last -> ELK layer constraint, integer stage -> ELK partition
 const layerOpts = (l) => (typeof l === 'number' ? { 'elk.partitioning.partition': String(l) } : { 'elk.layered.layering.layerConstraint': LC[l] });
 const DENSITY = {
-  compact: { between: 36, node: 18, ee: 8, en: 10 },
-  normal: { between: 56, node: 28, ee: 12, en: 14 },
-  wide: { between: 84, node: 42, ee: 16, en: 20 },
+  compact: { between: 36, node: 18, ee: 10, en: 16, sl: 20 },
+  normal: { between: 56, node: 28, ee: 12, en: 22, sl: 24 },
+  wide: { between: 84, node: 42, ee: 16, en: 28, sl: 30 },
 };
 // Measured: model order costs ~2x layout time at 200 nodes and ~4x at 400, so keep it for small graphs only.
 export const MODEL_ORDER_MAX_NODES = 100;
@@ -93,6 +93,8 @@ export async function layout(model) {
   const spacingOpts = {
     'elk.layered.spacing.nodeNodeBetweenLayers': String(lay.spacing ?? sp.between),
     'elk.spacing.nodeNode': String(sp.node), 'elk.spacing.edgeEdge': String(sp.ee), 'elk.spacing.edgeNode': String(sp.en),
+    'elk.layered.spacing.edgeEdgeBetweenLayers': String(sp.ee), 'elk.layered.spacing.edgeNodeBetweenLayers': String(sp.en),
+    'elk.spacing.nodeSelfLoop': String(sp.sl),
   };
 
   const nodeCount = Object.keys(model.states ?? {}).length + Object.keys(model.ios ?? {}).length + Object.keys(model.blocks ?? {}).length;

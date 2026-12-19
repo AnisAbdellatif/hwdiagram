@@ -1,7 +1,7 @@
 // Bitfield / register map diagram parser, deterministic layout, and textbook SVG renderer.
 import { REGISTER_KEYS, FIELD_KEYS, isObj, closest } from './grammar.mjs';
 import { measure, extraH, LINE } from './measure.mjs';
-import { svgContext, idOf, labelText } from './svg.mjs';
+import { svgContext, idOf } from './svg.mjs';
 
 const ORDERS = ['msb', 'lsb'];
 const FIELD_TYPES = ['box', 'reg', 'op', 'gate', 'muted'];
@@ -605,18 +605,25 @@ export function renderBitfieldSvg(g, model, info, opts) {
           const cxPos = c.x + c.w / 2;
           const cyPos = boxY + cellH / 2 + fieldSz * 0.35;
           const lw = measure(c.display, fieldSz);
-          const lh = fieldSz + extraH(c.display, fieldSz);
+          const cellBox = { x0: c.x, y0: boxY, x1: c.x + c.w, y1: boxY + cellH };
+          let usedSz = fieldSz, tw = lw, th = fieldSz;
           if (c.rotated) {
             if (lw <= cellH - 6 && fieldSz <= c.w - 2) {
               cellSvg += text(cxPos, cyPos, c.display, { a: 'middle', sz: fieldSz, bold: !f.reserved, rotate: -90 });
             } else {
               // Fall back to smaller font size if still tight
-              const fitSz = Math.max(7, Math.floor(fieldSz * Math.min((cellH - 6) / lw, (c.w - 2) / fieldSz) * 10) / 10);
-              cellSvg += text(cxPos, boxY + cellH / 2 + fitSz * 0.35, c.display, { a: 'middle', sz: fitSz, bold: !f.reserved, rotate: -90 });
+              usedSz = Math.max(7, Math.floor(fieldSz * Math.min((cellH - 6) / lw, (c.w - 2) / fieldSz) * 10) / 10);
+              tw = measure(c.display, usedSz); th = usedSz;
+              cellSvg += text(cxPos, boxY + cellH / 2 + usedSz * 0.35, c.display, { a: 'middle', sz: usedSz, bold: !f.reserved, rotate: -90 });
             }
+            const tBox = { x0: cxPos - th * 0.6, y0: boxY + cellH / 2 - tw / 2, x1: cxPos + th * 0.6, y1: boxY + cellH / 2 + tw / 2 };
+            (info.clipChecks ??= []).push({ name: `${rl.regId}:${f.name}`, box: tBox, bounds: cellBox });
           } else {
-            const fitSz = lw > c.w - 6 ? Math.max(7, Math.floor(fieldSz * ((c.w - 6) / lw) * 10) / 10) : fieldSz;
-            cellSvg += text(cxPos, boxY + cellH / 2 + fitSz * 0.35, c.display, { a: 'middle', sz: fitSz, bold: !f.reserved });
+            usedSz = lw > c.w - 6 ? Math.max(7, Math.floor(fieldSz * ((c.w - 6) / lw) * 10) / 10) : fieldSz;
+            tw = measure(c.display, usedSz); th = usedSz;
+            cellSvg += text(cxPos, boxY + cellH / 2 + usedSz * 0.35, c.display, { a: 'middle', sz: usedSz, bold: !f.reserved });
+            const tBox = { x0: cxPos - tw / 2, y0: boxY + cellH / 2 - th * 0.6, x1: cxPos + tw / 2, y1: boxY + cellH / 2 + th * 0.6 };
+            (info.clipChecks ??= []).push({ name: `${rl.regId}:${f.name}`, box: tBox, bounds: cellBox });
           }
         }
 
@@ -631,7 +638,7 @@ export function renderBitfieldSvg(g, model, info, opts) {
             ext(cxPos - fw / 2, ay + fitSz * 0.3);
             ext(cxPos + fw / 2, ay + fitSz * 0.3);
             info.labels.push({ x0: cxPos - fw / 2, x1: cxPos + fw / 2, y0: ay - fitSz, y1: ay + fitSz * 0.3 });
-            cellSvg += S`<text x="${cxPos}" y="${ay}" font-size="${fitSz}" text-anchor="middle" fill="${t.muted}">${labelText(line)}</text>`;
+            cellSvg += text(cxPos, ay, line, { a: 'middle', sz: fitSz, fill: t.muted });
           });
         }
 

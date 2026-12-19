@@ -23,8 +23,9 @@ import { fromWavedrom } from './wavedrom.mjs';
 
 const HELP = `usage: hwdiagram init     [file|-] [-o file] [--template|-t name] [--list] [--force|-f] [--json]
        hwdiagram validate <spec.yaml|-> [more.yaml ...] [--strict] [--fix] [--config file] [--theme name]
+       hwdiagram audit    <spec.yaml|-> [more.yaml ...] [--json] [--theme name] [--config file]   fail on parse errors or geometry issues
        hwdiagram fmt      <spec.yaml|-> [more.yaml ...] [--write|-w] [--check] [--fix] [--json]
-       hwdiagram render   <spec.yaml|-> [more.yaml ...] [-o out.svg|out.png|out.pdf|-] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug] [--scale n]
+       hwdiagram render   <spec.yaml|-> [more.yaml ...] [-o out.svg|out.png|out.pdf|-] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug] [--scale n] [--crop target] [--id-prefix str] [--stable-ids]
        hwdiagram watch    <spec.yaml> [-o out.svg|out.png|out.pdf] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug] [--scale n] [--debounce ms]
        hwdiagram inspect  <spec.yaml|-> [--strict] [--theme name] [--config file]   resolved model + layout metrics (JSON)
        hwdiagram import   <yosys.json|sim.vcd|wave.json|-> [-o out.yaml] [--format yosys|vcd|wavedrom] [--top name] [--signals a,b] [--from t] [--to t] [--radix auto|hex|bin|dec] [--period t] [--json]
@@ -52,6 +53,9 @@ const OPTIONS = {
   theme: { type: 'string' },
   config: { type: 'string' },
   debug: { type: 'boolean' },
+  crop: { type: 'string' },
+  'id-prefix': { type: 'string' },
+  'stable-ids': { type: 'boolean' },
   debounce: { type: 'string' },
   scale: { type: 'string' },
   template: { type: 'string', short: 't' },
@@ -69,12 +73,13 @@ const OPTIONS = {
 };
 
 const DEFAULT_CONFIG = 'hwdiagram.config.yaml';
-const renderFlags = ['output', 'png', 'pdf', 'json', 'strict', 'theme', 'config', 'debug', 'scale'];
+const renderFlags = ['output', 'png', 'pdf', 'json', 'strict', 'theme', 'config', 'debug', 'scale', 'crop', 'id-prefix', 'stable-ids'];
 const allowed = {
   init: ['template', 'list', 'force', 'json', 'output'],
   import: ['output', 'top', 'format', 'signals', 'from', 'to', 'radix', 'period', 'json'],
   fmt: ['write', 'check', 'fix', 'json'],
   validate: ['strict', 'fix', 'config', 'theme', 'json'],
+  audit: ['config', 'theme', 'json'],
   inspect: ['strict', 'theme', 'config', 'json'],
   render: renderFlags, watch: [...renderFlags, 'debounce'],
   types: ['json'], describe: ['json'], schema: ['json'], mcp: [],
@@ -174,8 +179,8 @@ function checkArgs(cmd, files, v) {
     if (files.length > 1) {
       if (cmd === 'fmt') {
         if ((!v.write && !v.check) || files.includes('-')) usage('multiple files for fmt require --write or --check without stdin');
-      } else if (!['render', 'validate'].includes(cmd) || v.output || files.includes('-')) {
-        usage('multiple inputs require render or validate without -o or stdin');
+      } else if (!['render', 'validate', 'audit'].includes(cmd) || v.output || files.includes('-')) {
+        usage('multiple inputs require render, validate, or audit without -o or stdin');
       }
     }
     if (v.write && (files.includes('-') || v.check)) usage('--write requires a file path and cannot be combined with --check');
@@ -380,6 +385,7 @@ export async function run(argv, deps = {}) {
     return exit;
   }
 
+  function idPrefixOf(v, file) { return v['id-prefix'] ?? (v['stable-ids'] && file !== '-' ? `${path.parse(file).name}-` : undefined); }
   async function processSpecs(cmd, files, v) {
     const opts = options(v);
     const plans = cmd === 'render' ? files.map((file) => planOutputs(file, v)) : [];
@@ -392,20 +398,35 @@ export async function run(argv, deps = {}) {
         const text = await read(file);
         let r;
         if (cmd === 'inspect') r = await inspect(text, opts);
-        else if (cmd === 'validate') {
+        else if (cmd === 'audit') {
+          const parsed = parse(text, opts);
+          if (parsed.errors.length) {
+            r = { ok: false, errors: parsed.errors, warnings: parsed.warnings, issues: [] };
+          } else {
+            const rendered = await renderModel(parsed.model, { metrics: true });
+            const issues = rendered.metrics?.issues ?? [];
+            const warnings = [...parsed.warnings, ...(rendered.warnings ?? [])];
+            r = { ok: !rendered.errors.length && issues.length === 0, errors: rendered.errors, warnings, issues };
+          }
+        } else if (cmd === 'validate') {
           r = validateWithFix(text, { ...opts, fix: v.fix });
           if (file !== '-') {
             if (r.fixed) replaceSpec(file, r.text);   // fixes are kept even when other errors remain
             delete r.text;
           }
-        } else r = await draw(text, opts, v, plans[i]);
-        if (v.strict && r.warnings.length) r.ok = false;
+        } else {
+          r = await draw(text, opts, { ...v, idPrefix: idPrefixOf(v, file) }, plans[i]);
+        }
+        if (v.strict && (r.warnings.length || (r.metrics?.issues?.length ?? 0) > 0)) r.ok = false;
         if (!r.ok) exit = Math.max(exit, 1);
         if (asJson) results.push({ ...r, ...(files.length > 1 && { file }) });
-        else {
+        else if (cmd === 'audit') {
+          await diagnostics(stderr, [...r.errors, ...r.issues].map((d) => ({ ...d, file: files.length > 1 ? file : undefined })));
+          if (!r.issues.length && !r.errors.length && files.length === 1) await out('ok (0 issues)\n');
+        } else {
           if (r.svg) await out(r.svg);
           for (const p of Object.values(r.outputs ?? {})) if (p) await out(p + '\n');
-          await diagnostics(stderr, [...r.errors, ...r.warnings]);
+          await diagnostics(stderr, [...r.errors, ...r.warnings, ...(v.strict ? r.metrics?.issues ?? [] : [])]);
         }
       } catch (e) {
         if (files.length === 1) throw e;
@@ -423,11 +444,14 @@ export async function run(argv, deps = {}) {
     const { model, errors, warnings } = parse(text, opts);
     const result = { ok: false, errors, warnings, ...(plan.stdout ? { svg: null, metrics: null } : { outputs: { svg: null, png: null, pdf: null } }) };
     if (errors.length || (v.strict && warnings.length)) return result;
-    const rendered = await renderModel(model, { debug: v.debug, scale: v.scale, metrics: !!(v.json || v.debug) });
+    const rendered = await renderModel(model, {
+      debug: v.debug, scale: v.scale, crop: v.crop, idPrefix: v.idPrefix,
+      metrics: !!(v.json || v.debug || v.strict || v.crop),
+    });
     signal?.throwIfAborted();
     if (rendered.errors.length) return { ...result, errors: rendered.errors };
     result.warnings = [...warnings, ...(rendered.warnings ?? [])];   // layout relaxations (dropped pins, stage order)
-    if (v.strict && result.warnings.length) return result;
+    if (v.strict && (result.warnings.length || (rendered.metrics?.issues?.length ?? 0) > 0)) return { ...result, metrics: rendered.metrics };
     const { svg, metrics } = rendered;
     if (plan.stdout) return { ...result, ok: true, svg, metrics };
 
@@ -499,7 +523,7 @@ export async function run(argv, deps = {}) {
         checkOutputs(inputs, outputs);
         const text = readFile(file), config = configText(v.config);
         if (previous?.text === text && previous.config === config && outputs.every((p) => exists(p))) return;
-        r = await draw(text, options(v, config), v, plan, signal);
+        r = await draw(text, options(v, config), { ...v, idPrefix: idPrefixOf(v, file) }, plan, signal);
         if (signal.aborted) return;
         previous = r.ok ? { text, config } : undefined;
       } catch (e) {
@@ -514,7 +538,7 @@ export async function run(argv, deps = {}) {
           const written = Object.values(r.outputs).filter(Boolean).join(', ');
           await writeTo(stderr, `[${new Date().toTimeString().slice(0, 8)}] rendered ${written}\n`, signal);
         }
-        if (!signal.aborted) await diagnostics(stderr, [...r.errors, ...r.warnings], signal);
+        if (!signal.aborted) await diagnostics(stderr, [...r.errors, ...r.warnings, ...(v.strict ? r.metrics?.issues ?? [] : [])], signal);
       }
     }
 
