@@ -279,4 +279,17 @@ test('wavedrom: review regressions — extreme phases, mixed clock continuations
   assert.ok(rendManyClk.warnings.some((w) => w.code === 'dense-clock'), '50 x 2000-cycle clocks must trigger aggregate dense-clock budget');
   const totalSegs = rendManyClk.model.timing.signals.reduce((n, s) => n + s.segments.length, 0);
   assert.ok(totalSegs <= 17000, `aggregate clock segments must stay capped (<=17000), got ${totalSegs}`);
+
+  // Round-20 #2: multiline WaveDrom edge label with 16,000 spaces does not backtrack quadratically (<100ms)
+  const tEdgeWs = Date.now();
+  const rEdgeWs = fromWavedrom({
+    signal: [
+      { name: 'a', wave: '01.', node: '.a.' },
+      { name: 'b', wave: '0.1', node: '..b' },
+    ],
+    edge: [`a->b${' '.repeat(16000)}x\ny`],
+  });
+  const dtEdgeWs = Date.now() - tEdgeWs;
+  assert.ok(dtEdgeWs < 100, `multiline edge label with 16k spaces must not backtrack (<100ms), took ${dtEdgeWs}ms`);
+  assert.equal(rEdgeWs.spec.arrows.length, 1);
 });

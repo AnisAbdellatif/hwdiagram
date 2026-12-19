@@ -734,17 +734,21 @@ test('review regressions: timing phase/groups/markers, grid 8 layers, schema con
   assert.equal(vUni.ok, false);
   assert.ok(dtUni < 200, `oversized Unicode candidate must skip toLowerCase (<200ms), took ${dtUni}ms`);
 
-  // Round-19 #2: malformed marker time expression with 36,000 spaces does not backtrack quadratically (<100ms)
+  // Round-19 #2 & Round-20 #1: malformed marker time expressions (36k spaces, multiline offsets) do not backtrack quadratically (<100ms)
   const tWsMarker = Date.now();
   const vWsMarker = validate({
     mode: 'timing',
     time: { duration: '10ns' },
     signals: { a: { init: 0 } },
-    markers: [{ at: `1${' '.repeat(36000)}!` }],
+    markers: [
+      { at: `1${' '.repeat(36000)}!` },
+      { at: `a.rise +${' '.repeat(16000)}x\ny` },
+      { at: `1ns +${' '.repeat(16000)}x\ny` },
+    ],
   });
   const dtWsMarker = Date.now() - tWsMarker;
   assert.equal(vWsMarker.ok, false);
-  assert.ok(dtWsMarker < 100, `malformed marker expression must not backtrack (<100ms), took ${dtWsMarker}ms`);
+  assert.ok(dtWsMarker < 100, `malformed marker expressions must not backtrack (<100ms), took ${dtWsMarker}ms`);
 
   // Round-10 #3 & Round-11 #1: 120-state FSM with 120 DISTINCT numeric layers uses O(n log C) Fenwick tree (<2500ms)
   const fsm120States = {};

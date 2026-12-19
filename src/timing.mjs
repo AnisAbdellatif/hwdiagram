@@ -268,10 +268,14 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
     if (typeof expr === 'number' && Number.isFinite(expr)) return ret(expr * UNIT_NS[defUnit]);
     if (typeof expr !== 'string') { err('bad-timing', `expected a time expression, got ${JSON.stringify(expr)}`, path); return null; }
     const trimmed = expr.trim();
+    if (/[\r\n]/.test(trimmed)) {
+      err('bad-timing', `invalid time expression '${expr}' (use e.g. '100ns', 'clk.rise[2]', or 'clk.fall[0] + 20ns')`, path);
+      return null;
+    }
     let refSig = null, baseNs = null, offSign = 0, offStr = null;
 
     // Match signal-edge base first so hyphenated ('cs-n') and negated ('/CS') names stay intact.
-    const em = /^([^\s.,:[\]\\]+)\.(rise|fall|change)(?:\[(-?\d+)\])?(?:\s*([+-])\s*(.+))?$/i.exec(trimmed);
+    const em = /^([^\s.,:[\]\\]+)\.(rise|fall|change)(?:\[(-?\d+)\])?(?:\s*([+-])\s*(\S.*))?$/i.exec(trimmed);
     if (em) {
       const [, sigName, edgeKindRaw, idxStr, sign, rest] = em;
       const edgeKind = edgeKindRaw.toLowerCase();
@@ -310,7 +314,7 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
       }
       if (sign) { offSign = sign === '+' ? 1 : -1; offStr = rest; }
     } else {
-      const tm = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?(?:\s*(?:ps|ns|us|ms|s))?)(?:\s*([+-])\s*(.+))?$/i.exec(trimmed);
+      const tm = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?(?:\s*(?:ps|ns|us|ms|s))?)(?:\s*([+-])\s*(\S.*))?$/i.exec(trimmed);
       if (tm) {
         const tv = parseTimeVal(tm[1], defUnit);
         if (tv !== null) {

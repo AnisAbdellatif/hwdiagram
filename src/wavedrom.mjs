@@ -412,7 +412,7 @@ function fromWavedromTiming(obj, opts, warnings) {
     for (const rawEdge of obj.edge) {
       if (typeof rawEdge !== 'string') continue;
       if (arrows.length + spans.length >= MAX_EDGES) { cappedEdges = true; break; }
-      const m = /^\s*(\S)\s*([<~|-]+>?|[-~]+>)\s*(\S)(?:\s+(.*))?$/.exec(rawEdge.trim());
+      const m = /^(\S)\s*([<~|-]+>?|[-~]+>)\s*(\S)(?:\s+(\S[\s\S]*))?$/.exec(rawEdge.trim());
       if (!m) { addWarn(`unrecognized WaveDrom edge '${shortName(rawEdge)}'; skipped`); continue; }
       const [, uCh, op, vCh, lblRaw = ''] = m;
       const u = nodes.get(uCh), v = nodes.get(vCh);
