@@ -722,6 +722,30 @@ test('review regressions: timing phase/groups/markers, grid 8 layers, schema con
   assert.equal(rExact16k.warnings.some((w) => w.code === 'dense-clock'), false, JSON.stringify(rExact16k.warnings));
   assert.equal(rExact16k.model.timing.signals.reduce((n, s) => n + s.segments.length, 0), 16000);
 
+  // Round-19 #1: oversized Unicode candidate ('İ'.repeat(40000)) is rejected before lowercasing (<150ms)
+  const tUni = Date.now();
+  const vUni = validate({
+    mode: 'timing',
+    time: { duration: '10ns' },
+    signals: { ['\u0130'.repeat(40000)]: { init: 0 } },
+    groups: { g: { members: Array.from({ length: 2000 }, (_, i) => `u_${i}`) } },
+  });
+  const dtUni = Date.now() - tUni;
+  assert.equal(vUni.ok, false);
+  assert.ok(dtUni < 200, `oversized Unicode candidate must skip toLowerCase (<200ms), took ${dtUni}ms`);
+
+  // Round-19 #2: malformed marker time expression with 36,000 spaces does not backtrack quadratically (<100ms)
+  const tWsMarker = Date.now();
+  const vWsMarker = validate({
+    mode: 'timing',
+    time: { duration: '10ns' },
+    signals: { a: { init: 0 } },
+    markers: [{ at: `1${' '.repeat(36000)}!` }],
+  });
+  const dtWsMarker = Date.now() - tWsMarker;
+  assert.equal(vWsMarker.ok, false);
+  assert.ok(dtWsMarker < 100, `malformed marker expression must not backtrack (<100ms), took ${dtWsMarker}ms`);
+
   // Round-10 #3 & Round-11 #1: 120-state FSM with 120 DISTINCT numeric layers uses O(n log C) Fenwick tree (<2500ms)
   const fsm120States = {};
   for (let i = 0; i < 120; i++) fsm120States[`S${i}`] = { layer: i };

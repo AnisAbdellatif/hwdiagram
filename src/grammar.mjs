@@ -91,12 +91,16 @@ function levBounded(a, b, maxD, budget) {
 /** closest candidate within distance 2 (and not a total rewrite), else undefined */
 export const closest = (s, list, budget) => {
   if (budget && budget.rem <= 0) return undefined;
-  s = String(s).toLowerCase();
-  if (!s || s.length > MAX_CLOSEST_LEN) return undefined;
+  const rawS = String(s);
+  if (!rawS || rawS.length > MAX_CLOSEST_LEN) return undefined;
+  s = rawS.toLowerCase();
+  if (s.length > MAX_CLOSEST_LEN) return undefined;
   let best, bd = 3;
   for (const v of list) {
     if (budget && --budget.rem <= 0) return best;
-    const vl = String(v).toLowerCase();
+    const rawV = String(v);
+    if (rawV.length > MAX_CLOSEST_LEN) continue;
+    const vl = rawV.toLowerCase();
     if (vl.length > MAX_CLOSEST_LEN || Math.abs(s.length - vl.length) >= bd) continue;
     const d = levBounded(s, vl, bd - 1, budget);
     if (d < bd && d < s.length) { bd = d; best = v; if (bd === 0) break; }

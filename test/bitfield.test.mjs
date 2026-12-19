@@ -256,4 +256,16 @@ test('bitfield: review regressions — empty registers, conflicting sizing, unba
   const tSweep = Date.now();
   assert.equal(labelCollisions(stacked, []), 0);
   assert.ok(Date.now() - tSweep < 150, '2,000 vertically stacked labels must sweep in O(n log n)');
+
+  // Round-19 #3: 2,000 duplicate register names assign unique IDs in O(1) amortized time (<500ms)
+  const tDupRegs = Date.now();
+  const rDupRegs = await render({
+    mode: 'bitfield',
+    bits: 8,
+    registers: Array.from({ length: 2000 }, () => ({ name: 'DUP', fields: [{ bits: '7:0', name: 'X' }] })),
+  }, { metrics: false });
+  const dtDupRegs = Date.now() - tDupRegs;
+  assert.equal(rDupRegs.ok, true, JSON.stringify(rDupRegs.errors));
+  assert.ok(dtDupRegs < 500, `2,000 duplicate register names must lay out linearly (<500ms), took ${dtDupRegs}ms`);
+  assert.ok(rDupRegs.svg.includes('-register-DUP-2000"'));
 });

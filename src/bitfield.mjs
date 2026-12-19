@@ -403,14 +403,20 @@ export function layoutBitfield(model) {
   const regLayouts = [];
   const children = [];
   const seenRegIds = new Set();
+  const nextRegSuffix = new Map();
 
   for (let ri = 0; ri < bf.registers.length; ri++) {
     const reg = bf.registers[ri];
     // Bound register SVG ID prefix to <= 64 chars so huge register names cannot amplify across 256 fields
     const rawRegId = reg.name ?? `reg-${ri}`;
     const baseRegId = rawRegId.length > 64 ? `reg-${ri}` : rawRegId;
-    let regId = baseRegId, rk = 2;
-    while (seenRegIds.has(regId)) regId = `${baseRegId}-${rk++}`;
+    let regId = baseRegId;
+    if (seenRegIds.has(regId)) {
+      let rk = nextRegSuffix.get(baseRegId) ?? 2;
+      while (seenRegIds.has(`${baseRegId}-${rk}`)) rk++;
+      regId = `${baseRegId}-${rk}`;
+      nextRegSuffix.set(baseRegId, rk + 1);
+    }
     seenRegIds.add(regId);
     const lanes = splitIntoLanes(reg);
     const laneLayouts = [];

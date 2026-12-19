@@ -310,7 +310,7 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
       }
       if (sign) { offSign = sign === '+' ? 1 : -1; offStr = rest; }
     } else {
-      const tm = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?\s*(?:ps|ns|us|ms|s)?)(?:\s*([+-])\s*(.+))?$/i.exec(trimmed);
+      const tm = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?(?:\s*(?:ps|ns|us|ms|s))?)(?:\s*([+-])\s*(.+))?$/i.exec(trimmed);
       if (tm) {
         const tv = parseTimeVal(tm[1], defUnit);
         if (tv !== null) {
