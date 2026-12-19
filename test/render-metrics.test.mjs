@@ -111,6 +111,7 @@ test('all examples and inverted-port D-FF stress fixture pass geometry audit wit
   for (const f of readdirSync(dir).filter((x) => x.endsWith('.yaml')).sort()) {
     const r = await render(readFileSync(new URL(f, dir), 'utf8'));
     assert.equal(r.ok, true, f);
+    assert.equal(r.metrics.labelCollisions, r.metrics.issues.filter((i) => i.code === 'label-collision').length, f);
     assert.deepEqual(r.metrics.issues, [], `${f}: ${JSON.stringify(r.metrics.issues)}`);
   }
   const dff = {

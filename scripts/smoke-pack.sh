@@ -34,12 +34,13 @@ grep -q '<svg ' "$tmp/out.svg"
 
 node --input-type=module -e '
 import assert from "node:assert/strict";
-import { render, validate, fromYosys, fromVcd, fromWavedrom } from "hwdiagram";
+import { render, validate, audit, fromYosys, fromVcd, fromWavedrom } from "hwdiagram";
 assert.equal(typeof fromYosys, "function");
 assert.equal(typeof fromVcd, "function");
 assert.equal(typeof fromWavedrom, "function");
 const spec = "inputs: {a: 8}\noutputs: {y: 8}\nnets: [\"a -> y\"]\n";
 assert.equal(validate(spec).ok, true);
+assert.equal((await audit(spec)).ok, true);
 const r = await render(spec);
 assert.equal(r.ok, true);
 assert.match(r.svg, /^<svg /);

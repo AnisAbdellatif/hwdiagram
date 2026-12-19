@@ -72,7 +72,7 @@ export const TOOLS = [
         svg: { type: 'boolean', description: 'default true; false omits inline SVG unless PNG conversion fails' },
         image: { type: 'boolean', description: 'default true; also return a PNG image content block, needs rsvg-convert' },
         scale: { type: 'number', exclusiveMinimum: 0, maximum: 20 },
-        crop: { type: 'string', description: 'zoom SVG/PNG viewBox to a block/state/group name or issue-1..N' },
+        crop: { type: 'string', description: 'zoom SVG/PNG viewBox to a block/state/group/register/signal name or issue-1..N' },
       },
     },
   },

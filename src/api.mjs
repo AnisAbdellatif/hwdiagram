@@ -21,13 +21,17 @@ function resolveCropBox(crop, g, metrics) {
     if (!b) return { error: `crop '${crop}' has no bounding box or position` };
     return { box: { x0: b.x0 - pad, y0: b.y0 - pad, x1: b.x1 + pad, y1: b.y1 + pad } };
   }
+  // Timing children cover only the labels for collision checks. Include the trace and half the 10px row gap.
+  const row = g.rows?.find((r) => r.id === crop);
+  if (row) return { box: { x0: -pad, y0: row.yTop - 5, x1: row.x + row.width + pad, y1: row.yBot + 5 } };
   const node = (g.children ?? []).find((n) => n.id === crop);
   if (node) return { box: { x0: node.x - pad, y0: node.y - pad, x1: node.x + node.width + pad, y1: node.y + node.height + pad } };
   const grp = (g.groups ?? []).find((gn) => gn.group?.name === crop);
   if (grp) return { box: { x0: grp.x - pad, y0: grp.y - pad, x1: grp.x + grp.width + pad, y1: grp.y + grp.height + pad } };
   const reg = (g.regLayouts ?? []).find((rl) => rl.reg?.name === crop || rl.regId === crop);
-  if (reg) return { box: { x0: (g.gridX ?? 0) - pad, y0: reg.y0 - pad, x1: (g.gridX ?? 0) + Math.max(0, ...reg.lanes.map((l) => l.width)) + pad, y1: reg.y1 + pad } };
-  return { error: `crop target '${crop}' not found (use a block/state/group/register name or issue-1..N)` };
+  // Include the name and offset left of gridX. Keep vertical padding clear of adjacent bit rulers.
+  if (reg) return { box: { x0: -pad, y0: reg.y0 - 3, x1: g.gridX + Math.max(...reg.lanes.map((l) => l.width)) + pad, y1: reg.y1 + 6 } };
+  return { error: `crop target '${crop}' not found (use a block/state/group/register/signal name or issue-1..N)` };
 }
 
 /** Lay out and draw a parsed model. Keep engine failures separate from I/O errors. */
@@ -37,7 +41,7 @@ export async function renderModel(model, opts = {}) {
     return { svg: null, metrics: null, errors: [{ code: 'bad-option', severity: 'error', message: `scale must be a finite number > 0 and <= 20 (got ${String(opts.scale)})`, path: 'opts.scale', line: null, col: null }] };
   }
   if (opts.crop !== undefined && (typeof opts.crop !== 'string' || !opts.crop.trim())) {
-    return { svg: null, metrics: null, errors: [{ code: 'bad-option', severity: 'error', message: `crop must be a non-empty block/state/group name or issue-N (got ${String(opts.crop)})`, path: 'opts.crop', line: null, col: null }] };
+    return { svg: null, metrics: null, errors: [{ code: 'bad-option', severity: 'error', message: `crop must be a non-empty block/state/group/register/signal name or issue-N (got ${String(opts.crop)})`, path: 'opts.crop', line: null, col: null }] };
   }
   try {
     const g = await layout(model), info = {};
@@ -61,6 +65,18 @@ export async function renderModel(model, opts = {}) {
 export function validate(spec, opts) {
   const { errors, warnings } = parse(spec, opts);
   return { ok: errors.length === 0, errors, warnings };
+}
+
+/** Audit the full diagram. Ordinary parse and layout warnings remain advisory. */
+export async function audit(spec, opts) {
+  const { model, errors, warnings } = parse(spec, opts);
+  if (errors.length) return { ok: false, errors, warnings, issues: [] };
+  const result = await renderModel(model);
+  const issues = result.metrics?.issues ?? [];
+  return {
+    ok: !result.errors.length && !issues.length,
+    errors: result.errors, warnings: [...warnings, ...(result.warnings ?? [])], issues,
+  };
 }
 
 // CLI and MCP repair only semantic mistakes. Formatting alone is opt-in via fmt.

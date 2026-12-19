@@ -5,7 +5,7 @@ import {
 } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { inspect, renderModel, validateWithFix, writeTo } from './api.mjs';
+import { audit, inspect, renderModel, validateWithFix, writeTo } from './api.mjs';
 import { convertSvg, ConvertError } from './convert.mjs';
 import { isObj } from './grammar.mjs';
 import { THEMES } from './themes.mjs';
@@ -26,7 +26,7 @@ const HELP = `usage: hwdiagram init     [file|-] [-o file] [--template|-t name] 
        hwdiagram audit    <spec.yaml|-> [more.yaml ...] [--json] [--theme name] [--config file]   fail on parse errors or geometry issues
        hwdiagram fmt      <spec.yaml|-> [more.yaml ...] [--write|-w] [--check] [--fix] [--json]
        hwdiagram render   <spec.yaml|-> [more.yaml ...] [-o out.svg|out.png|out.pdf|-] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug] [--scale n] [--crop target] [--id-prefix str] [--stable-ids]
-       hwdiagram watch    <spec.yaml> [-o out.svg|out.png|out.pdf] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug] [--scale n] [--debounce ms]
+       hwdiagram watch    <spec.yaml> [-o out.svg|out.png|out.pdf] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug] [--scale n] [--crop target] [--id-prefix str] [--stable-ids] [--debounce ms]
        hwdiagram inspect  <spec.yaml|-> [--strict] [--theme name] [--config file]   resolved model + layout metrics (JSON)
        hwdiagram import   <yosys.json|sim.vcd|wave.json|-> [-o out.yaml] [--format yosys|vcd|wavedrom] [--top name] [--signals a,b] [--from t] [--to t] [--radix auto|hex|bin|dec] [--period t] [--json]
        hwdiagram types | schema | describe [--json]   language reference (types/schema: JSON; describe: prompt-sized text)
@@ -34,7 +34,7 @@ const HELP = `usage: hwdiagram init     [file|-] [-o file] [--template|-t name] 
 
 --scale n multiplies the SVG width/height attrs (default 1.6, max 20); png/pdf are rasterised from them, so it also sets raster resolution
 
-batch: render, validate, and fmt (--write/--check) accept several files; -o requires one input
+batch: render, validate, audit, and fmt (--write/--check) accept several files; -o requires one input
 
 config: hwdiagram.config.yaml in the cwd (or --config) may hold 'types:' and 'theme:' defaults; the spec wins
 
@@ -398,17 +398,8 @@ export async function run(argv, deps = {}) {
         const text = await read(file);
         let r;
         if (cmd === 'inspect') r = await inspect(text, opts);
-        else if (cmd === 'audit') {
-          const parsed = parse(text, opts);
-          if (parsed.errors.length) {
-            r = { ok: false, errors: parsed.errors, warnings: parsed.warnings, issues: [] };
-          } else {
-            const rendered = await renderModel(parsed.model, { metrics: true });
-            const issues = rendered.metrics?.issues ?? [];
-            const warnings = [...parsed.warnings, ...(rendered.warnings ?? [])];
-            r = { ok: !rendered.errors.length && issues.length === 0, errors: rendered.errors, warnings, issues };
-          }
-        } else if (cmd === 'validate') {
+        else if (cmd === 'audit') r = await audit(text, opts);
+        else if (cmd === 'validate') {
           r = validateWithFix(text, { ...opts, fix: v.fix });
           if (file !== '-') {
             if (r.fixed) replaceSpec(file, r.text);   // fixes are kept even when other errors remain

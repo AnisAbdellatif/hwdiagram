@@ -50,6 +50,11 @@ test('describe() covers core datapath, FSM, layout, module, and block features',
   }
 });
 
+test('README covers CLI audit, crop and SVG ID options', () => {
+  const doc = readFileSync(new URL('README.md', ROOT), 'utf8');
+  for (const option of ['hwdiagram audit', '--crop', '--stable-ids', '--id-prefix']) assert.ok(doc.includes(option), option);
+});
+
 test('types/index.d.ts declares every runtime export from src/index.mjs', () => {
   const dts = readFileSync(new URL('types/index.d.ts', ROOT), 'utf8');
   for (const name of Object.keys(api)) {

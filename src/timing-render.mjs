@@ -214,6 +214,9 @@ export function renderTimingSvg(g, model, info, opts) {
             info.labels.push({ x0: tx - bw / 2, x1: tx + bw / 2, y0: ty - subSz, y1: ty + subSz * 0.3 });
           } else {
             info.dropped++;
+            (info.droppedBusLabels ??= []).push({
+              signal: sig.name, label: seg.label, box: { x0, x1, y0: row.yTop, y1: row.yBot },
+            });
           }
         }
       }

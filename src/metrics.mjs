@@ -199,6 +199,43 @@ const segHitsBox = (a, b, box, pad = EPS) => {
   return { x: r1(a.x + dx * tm), y: r1(a.y + dy * tm) };
 };
 
+// In unit-circle coordinates the closest point on the segment is inside iff it crosses the ellipse.
+function segHitsEllipse(a, b, cx, cy, rx, ry) {
+  const x = (a.x - cx) / rx, y = (a.y - cy) / ry;
+  const dx = (b.x - a.x) / rx, dy = (b.y - a.y) / ry;
+  const len2 = dx * dx + dy * dy;
+  const t = len2 ? Math.max(0, Math.min(1, -(x * dx + y * dy) / len2)) : 0;
+  if ((x + t * dx) ** 2 + (y + t * dy) ** 2 >= 1) return null;
+  return { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) };
+}
+
+function pathHitsState(pts, n) {
+  // Keep the 2px clearance at state outlines. Check every segment, including straight two-point paths.
+  const x0 = n.x + 2, y0 = n.y + 2, x1 = n.x + n.width - 2, y1 = n.y + n.height - 2;
+  if (x1 <= x0 || y1 <= y0) return null;
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+  const rx = (x1 - x0) / 2, ry = (y1 - y0) / 2;
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i];
+    if (Math.max(a.x, b.x) <= x0 || Math.min(a.x, b.x) >= x1 ||
+        Math.max(a.y, b.y) <= y0 || Math.min(a.y, b.y) >= y1) continue;
+    let hit;
+    if (n.shape === 'rect') hit = segHitsBox(a, b, { x0, y0, x1, y1 }, 0);
+    else if (n.shape === 'rounded') {
+      // The SVG uses a 10px corner radius. The inset leaves 8px arcs.
+      const r = Math.min(8, rx, ry);
+      hit = segHitsBox(a, b, { x0: x0 + r, y0, x1: x1 - r, y1 }, 0)
+        ?? segHitsBox(a, b, { x0, y0: y0 + r, x1, y1: y1 - r }, 0);
+      for (const x of [x0 + r, x1 - r]) for (const y of [y0 + r, y1 - r]) hit ??= segHitsEllipse(a, b, x, y, r, r);
+    } else if (n.shape === 'circle') {
+      const r = Math.min(rx, ry);
+      hit = segHitsEllipse(a, b, cx, cy, r, r);
+    } else hit = segHitsEllipse(a, b, cx, cy, rx, ry);
+    if (hit) return hit;
+  }
+  return null;
+}
+
 // Collapse consecutive collinear same-direction segments so bend checks measure full straight runs.
 const mergeRuns = (segs) => {
   const runs = [];
@@ -358,26 +395,16 @@ export function auditGeometry(g, info = {}) {
       }
     });
   }
-  // FSM: edge interior sample points entering a non-incident state shape
+  // FSM: transition segments entering a non-incident state shape
   if (info.auditFsm) {
     const { paths, nodes } = info.auditFsm;
-    const inState = (p, n) => {
-      const cx = n.x + n.width / 2, cy = n.y + n.height / 2, rx = n.width / 2 - 2, ry = n.height / 2 - 2;
-      if (rx <= 0 || ry <= 0) return false;
-      if (n.shape === 'rect' || n.shape === 'rounded') return Math.abs(p.x - cx) < rx && Math.abs(p.y - cy) < ry;
-      return ((p.x - cx) / rx) ** 2 + ((p.y - cy) / ry) ** 2 < 1;
-    };
-    const seenState = new Set();
     for (const pl of paths) {
       if (!pl.tr) continue;
       const nm = `${pl.tr.from} -> ${pl.tr.to}`;
       for (const n of nodes) {
         if (n.id === pl.tr.from || n.id === pl.tr.to) continue;
-        const k = `${nm}|${n.id}`;
-        if (seenState.has(k)) continue;
-        const hit = pl.pts.slice(1, -1).find((p) => inState(p, n));
+        const hit = pathHitsState(pl.pts, n);
         if (hit) {
-          seenState.add(k);
           issues.push({
             code: 'edge-hits-state', severity: 'warning',
             message: `${nm} passes through state '${n.id}' at (${r1(hit.x)}, ${r1(hit.y)})`,
@@ -387,6 +414,13 @@ export function auditGeometry(g, info = {}) {
         }
       }
     }
+  }
+  for (const { signal, label, box } of info.droppedBusLabels ?? []) {
+    issues.push({
+      code: 'dropped-label', severity: 'warning',
+      message: `bus label '${label}' on signal '${signal}' does not fit. Increase time.width, shorten the label or narrow the time window.`,
+      at: { x: r1((box.x0 + box.x1) / 2), y: r1((box.y0 + box.y1) / 2) }, items: [signal, label], box,
+    });
   }
   // text clipping against enclosing cell/block bounds or viewBox
   for (const ck of info.clipChecks ?? []) {
@@ -412,16 +446,14 @@ export function auditGeometry(g, info = {}) {
     }
   }
   if (info.transitionLabels) {
-    const seen = new Set();
     for (const r of info.transitionLabels) {
       for (const o of r.overlaps) {
-        if (!o.startsWith('state ') && !o.startsWith('label of ')) continue;
-        const k = o.startsWith('label of ') ? [r.edge, o.slice(9)].sort().join('|') : `${r.edge}|${o}`;
-        if (seen.has(k)) continue;
-        seen.add(k);
+        // labelReport lists both directions. Emit the pair only on the lower transition index.
+        const pair = /^label of transition #(\d+)$/.exec(o);
+        if (pair ? r.transition >= Number(pair[1]) : !o.startsWith('state ')) continue;
         issues.push({
           code: 'label-collision', severity: 'warning',
-          message: `label '${r.label}' on ${r.edge} overlaps ${o}`,
+          message: `label '${r.label}' on transition #${r.transition} (${r.edge}) overlaps ${o}`,
           at: { x: r1(r.x), y: r1(r.y) }, items: [r.edge, o],
         });
       }

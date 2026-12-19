@@ -117,9 +117,10 @@ Run `hwdiagram types` to print the live registry table with ports and options.
 ```text
 hwdiagram init     [file|-] [-o file] [--template|-t name] [--list] [--force|-f] [--json]
 hwdiagram validate <spec.yaml|-> [more.yaml ...] [--strict] [--fix] [--config file] [--theme name] [--json]
+hwdiagram audit    <spec.yaml|-> [more.yaml ...] [--config file] [--theme name] [--json]
 hwdiagram fmt      <spec.yaml|-> [more.yaml ...] [--write|-w] [--check] [--fix] [--json]
-hwdiagram render   <spec.yaml|-> [more.yaml ...] [-o out.svg|out.png|out.pdf|-] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug] [--scale n]
-hwdiagram watch    <spec.yaml> [-o out.svg|out.png|out.pdf] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug] [--scale n] [--debounce ms]
+hwdiagram render   <spec.yaml|-> [more.yaml ...] [-o out.svg|out.png|out.pdf|-] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug] [--scale n] [--crop target] [--id-prefix str] [--stable-ids]
+hwdiagram watch    <spec.yaml> [-o out.svg|out.png|out.pdf] [--png] [--pdf] [--json] [--strict] [--theme name] [--config file] [--debug] [--scale n] [--crop target] [--id-prefix str] [--stable-ids] [--debounce ms]
 hwdiagram inspect  <spec.yaml|-> [--strict] [--theme name] [--config file] [--json]
 hwdiagram import   <yosys.json|sim.vcd|wave.json|-> [-o out.yaml] [--format yosys|vcd|wavedrom] [--top name] [--signals a,b] [--from t] [--to t] [--radix auto|hex|bin|dec] [--period t] [--json]
 hwdiagram types | schema | describe [--json]
@@ -129,7 +130,20 @@ hwdiagram mcp
 - `fmt --fix` / `validate --fix` repairs unambiguous typos, aliases, endpoint casing, reversed slices, and YAML quoting while preserving comments.
 - `render --debug` overlays node/group/label bounding boxes, port pins, ELK bends, and `dot` Bezier control polygons.
 - `render --scale n` scales output SVG dimensions (default `1.6`, max `20`), which also controls raster DPI for `--png` and `--pdf`.
-- Exit codes: `0` ok, `1` invalid spec, `2` usage or I/O error, `3` `rsvg-convert` failure.
+- `--stable-ids` uses each input filename stem as the SVG ID prefix. For stdin or files with matching names, use `--id-prefix diagram1-` to set a distinct prefix. An explicit prefix takes precedence.
+- Exit codes are `0` for success, `1` for invalid specs, failed audits or strict checks, `2` for usage or I/O errors, and `3` for conversion failures.
+
+### Check a diagram before publishing
+
+`audit` lays out each diagram and exits with code 1 on errors or geometry issues. Other warnings are advisory. `render --strict` and `watch --strict` also treat warnings as failures and skip writing affected outputs. A `dropped-label` issue means a timing bus value did not fit. Increase `time.width`, shorten the value or show a shorter time window.
+
+```sh
+hwdiagram audit spec.yaml --json
+hwdiagram render spec.yaml --debug --crop issue-1 --scale 4 -o issue.png
+hwdiagram render examples/csr_bitfield.yaml --crop CTRL -o ctrl.svg
+```
+
+`--crop` accepts a block, state, group, register, timing signal or one-based issue number such as `issue-1`. The output zooms to that region. Metrics and audit checks still cover the whole diagram.
 
 ### Import from Yosys, VCD, or WaveDrom
 
@@ -150,12 +164,18 @@ hwdiagram import wave.json -o wave.yaml [--period 10ns]
 ## Library
 
 ```js
-import { render, validate, inspect, describe, schema, format } from 'hwdiagram';
+import { render, validate, audit, inspect, describe, schema, format } from 'hwdiagram';
 
 const { ok, svg, errors, warnings, model, metrics } = await render(yamlTextOrObject, {
   theme: 'dark',
   hops: true,
 });
+
+const report = await audit(yamlTextOrObject);
+if (report.issues.length) {
+  const detail = await render(yamlTextOrObject, { crop: 'issue-1', debug: true });
+  console.log(report.issues[0].message, detail.svg);
+}
 ```
 
 Exports include `parse`, `validate`, `render`, `inspect`, `layout`, `renderSvg`, `format`, `formatSpec`, `fromYosys`, `fromVcd`, `fromWavedrom`, `describe`, `schema`, `REGISTRY`, `TYPES`, `THEMES`, and `DEFAULT_THEME`. TypeScript declarations are in [types/index.d.ts](types/index.d.ts) and the Draft 2020-12 JSON Schema is in [schema/hwdiagram.schema.json](schema/hwdiagram.schema.json).

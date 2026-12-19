@@ -67,7 +67,7 @@ Entry points:
 | `reference.mjs` | Generates `types()` JSON and prompt-sized `describe()` text from the live registry. | `registry`, `themes`, `measure` |
 | `schema.mjs` | Generates Draft 2020-12 JSON Schema (`schema/hwdiagram.schema.json`). | `grammar`, `registry`, `themes`, `measure` |
 | `templates.mjs` | Starter YAML templates for `hwdiagram init`. Leaf module. | *(none)* |
-| `api.mjs` | Public `render`, `validate`, `inspect`, `layout`, `format`/`formatSpec`, plus internal `renderModel` (`crop` support), `validateWithFix`, `writeTo`. | `spec`, `format`, `measure` *(lazy: `layout`, `render`, `metrics`)* |
+| `api.mjs` | Public `render`, `validate`, `audit`, `inspect`, `layout`, `format`/`formatSpec`, plus internal `renderModel` (`crop` support), `validateWithFix`, `writeTo`. | `spec`, `format`, `measure` *(lazy: `layout`, `render`, `metrics`)* |
 | `cli.mjs` | CLI argument validation, batching, atomic writes, `watch`, `audit`, `--crop`, `--id-prefix`, `--stable-ids`, error/exit-code mapping. | `api`, `convert`, `grammar`, `themes`, `spec`, `reference`, `schema`, `format`, `templates`, `measure`, `yosys`, `vcd`, `wavedrom` *(lazy: `mcp`)* |
 | `mcp.mjs` | Stdio MCP server with schema-checked tool arguments, async render queue, `ping`/cancellation handling, `crop` and compact `summary`. | `api`, `convert`, `grammar`, `yosys`, `vcd`, `wavedrom`, `measure`, `format`, `reference`, `schema` |
 

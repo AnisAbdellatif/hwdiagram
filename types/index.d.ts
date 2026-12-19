@@ -113,7 +113,9 @@ export interface RenderSvgOptions {
 }
 
 export interface RenderOptions extends ParseOptions, RenderSvgOptions {
-  /** false skips layout metric computation and returns metrics: null */
+  /** Zoom to a block, state, group, register, timing signal or issue-N. Metrics cover the full diagram. */
+  crop?: string;
+  /** false returns metrics: null. Cropping may still compute metrics to resolve the target. */
   metrics?: boolean;
 }
 
@@ -291,7 +293,7 @@ export interface BitfieldModel extends ModelBase {
 export type Model = DatapathModel | FsmModel | TimingModel | BitfieldModel;
 
 export interface LayoutIssue {
-  code: 'wire-hits-arrow' | 'short-arrow-stem' | 'short-bubble-stub' | 'wire-hits-node' | 'collinear-overlap' | 'wire-hits-label' | 'edge-hits-state' | 'text-clip' | 'label-collision';
+  code: 'wire-hits-arrow' | 'short-arrow-stem' | 'short-bubble-stub' | 'wire-hits-node' | 'collinear-overlap' | 'wire-hits-label' | 'edge-hits-state' | 'text-clip' | 'label-collision' | 'dropped-label';
   severity: 'warning';
   message: string;
   at: { x: number; y: number };
@@ -345,6 +347,7 @@ export interface LayoutGraph {
 
 export interface ParseResult { model: Model | null; errors: Diagnostic[]; warnings: Diagnostic[] }
 export interface ValidateResult { ok: boolean; errors: Diagnostic[]; warnings: Diagnostic[] }
+export interface AuditResult extends ValidateResult { issues: LayoutIssue[] }
 export interface RenderResult { ok: boolean; svg: string | null; errors: Diagnostic[]; warnings: Diagnostic[]; model: Model | null; metrics: Metrics | null }
 
 export type Dir = 'in' | 'out' | null;
@@ -507,6 +510,8 @@ export function layout(model: Model): Promise<LayoutGraph>;
 export function renderSvg(laidOut: LayoutGraph, model: Model, info?: RenderInfo, opts?: RenderSvgOptions): string;
 export function render(spec: Spec, opts?: RenderOptions): Promise<RenderResult>;
 export function validate(spec: Spec, opts?: ParseOptions): ValidateResult;
+/** ok requires no errors and no geometry issues. Other warnings are advisory. */
+export function audit(spec: Spec, opts?: ParseOptions): Promise<AuditResult>;
 export function inspect(spec: Spec, opts?: InspectOptions): Promise<InspectResult>;
 /** compact plain-text language reference, for pasting in a prompt */
 export function describe(): string;
