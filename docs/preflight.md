@@ -5,11 +5,14 @@ Run the items for what you touched before every push. They are the commands `.gi
 ## Always
 
 ```sh
-scripts/check-version.sh           # package.json and package-lock.json agree
+scripts/check-version.sh                          # package.json and package-lock.json agree
 npm test
 npm run validate:examples
+node bin/hwdiagram.mjs render examples/*.yaml --png
+git diff --exit-code 'examples/*.svg'             # tracked example SVGs stay deterministic and up to date
 npm run typecheck
 npm pack --dry-run
+scripts/smoke-pack.sh                             # install packed tarball in temp dir and smoke-test CLI + ESM API
 ```
 
 ## Scripts and workflows
@@ -51,3 +54,5 @@ Every red CI or release run gets a row. If no item above would have caught it, a
 
 | Date | Run | Failed | Missed check / fix |
 | --- | --- | --- | --- |
+| 2026-12-18 | [50369418685](https://github.com/AnisAbdellatif/hwdiagram/actions/runs/50369418685) (and 50341651363, 50318309587, 50308063215) | `test (20)` failed `test/grid.test.mjs` (`dense 323–410 ms` > `300 ms`) | Dropped EOL Node 20 from CI matrix (`[22, 24]`) and relaxed shared-runner timing ceiling in `test/grid.test.mjs` |
+| 2026-12-18 | [50402850272](https://github.com/AnisAbdellatif/hwdiagram/actions/runs/50402850272) | `test (22)` / `test (24)` failed `git diff --exit-code examples/` on tracked `.png` binaries | Rasterized PNG bytes vary across host fonts/librsvg; scope diff check to deterministic `'examples/*.svg'` while still verifying non-empty `.png` output |

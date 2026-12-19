@@ -4,15 +4,20 @@ import { DEFAULT_THEME } from './measure.mjs';
 import { REGISTRY, TYPES, SHAPES } from './registry.mjs';
 import { THEMES } from './themes.mjs';
 import { expandModules, expandedOwner, EXPANSION } from './modules.mjs';
-import { COMMON_KEYS, TOP_KEYS, MODES, STATE_SHAPES, GROUP_SHAPES, STATE_KEYS, DATAPATH_KEYS, FSM_KEYS, TIMING_KEYS, LAYOUT, LAYOUT_KEYS, GROUP_KEYS, IO_KEYS, PORT_LIST_KEYS, MAX_LAYER, okLayer, NET_STYLES, SIDES, SIDE_ALIAS, sideOf, XML_BAD, isObj, okWidth, badName, BAD_NAME_HINT, closest, fmtPath as fmt } from './grammar.mjs';
+import { COMMON_KEYS, TOP_KEYS, MODES, STATE_SHAPES, GROUP_SHAPES, STATE_KEYS, DATAPATH_KEYS, FSM_KEYS, TIMING_KEYS, BITFIELD_KEYS, LAYOUT, LAYOUT_KEYS, GROUP_KEYS, IO_KEYS, PORT_LIST_KEYS, MAX_LAYER, okLayer, NET_STYLES, SIDES, SIDE_ALIAS, sideOf, XML_BAD, isObj, okWidth, badName, BAD_NAME_HINT, closest, fmtPath as fmt, splitTopLevelCommas } from './grammar.mjs';
 import { parseTiming } from './timing.mjs';
+import { parseBitfield } from './bitfield.mjs';
 
 export { TYPES };
 export { MODES, STATE_SHAPES, GROUP_SHAPES, LAYOUT } from './grammar.mjs';
 // Measured: compact (NETWORK_SIMPLEX) placement goes past ~1-2 s above ~60 nodes and up to 15 s at 120.
 export const COMPACT_MAX_NODES = 60;
 const nl = (s) => s.replace(/\\n/g, '\n');   // a literal backslash-n in a label is a line break too
-const okDash = (v) => (typeof v === 'number' ? v > 0 && Number.isFinite(v) : /^\d+(\.\d+)?([ ,]+\d+(\.\d+)?)*$/.test(String(v)));
+const okDash = (v) => {
+  if (typeof v === 'number') return v > 0 && Number.isFinite(v);
+  const s = String(v);
+  return s.length <= 128 && /^\d+(?:\.\d+)?(?:[ ,]+\d+(?:\.\d+)?)*$/.test(s);
+};
 // CSS colour syntax only: hex, a CSS named colour, or a colour function of 3-4 numeric arguments (no url() paints or markup)
 const NAMED = new Set(('aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue '
   + 'chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki '
@@ -25,9 +30,9 @@ const NAMED = new Set(('aliceblue antiquewhite aqua aquamarine azure beige bisqu
   + 'olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple '
   + 'rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow '
   + 'springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen transparent currentcolor none').split(' '));
-const CSS_ARG = /^(?:[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:%|deg|grad|rad|turn)?|none)$/;
+const CSS_ARG = /^(?:[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?(?:%|deg|grad|rad|turn)?|none)$/;
 const okColour = (v) => {
-  if (typeof v !== 'string') return false;
+  if (typeof v !== 'string' || v.length > 128) return false;
   const s = v.trim().toLowerCase(), fn = /^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(([^()]*)\)$/.exec(s), args = fn?.[1].split(/[\s,/]+/).filter(Boolean);
   return /^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/.test(s) || NAMED.has(s) || (!!args && args.length >= 3 && args.length <= 4 && args.every((a) => CSS_ARG.test(a)));
 };
@@ -84,19 +89,45 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
   };
   // cfg: the diagnostic is about the config defaults, not the spec text: no spec location, and `file` when known
   let xm = null;   // set once modules are expanded: diagnostics then go to their owner (see modules.mjs)
+  const MAX_DIAG_MSG = 300;
+  const MAX_VALID_CHARS = 512;
+  const MAX_SUGGESTION_LEN = 128;
+  const fitValid = (list) => {
+    if (!Array.isArray(list) || list.length > MAX_VALID) return undefined;
+    let chars = 0;
+    for (const item of list) {
+      chars += String(item).length + 2;
+      if (chars > MAX_VALID_CHARS) return undefined;
+    }
+    return list;
+  };
   const add = (severity, cfg) => (code, message, path, extra = {}) => {
     if (xm && !cfg && !(path = expandedOwner(xm, code, path))) return;
-    for (const k in extra) if (extra[k] === undefined) delete extra[k];
+    const ex = {};
+    for (const k in extra) {
+      let v = extra[k];
+      if (v === undefined) continue;
+      if (!nested) {
+        if (k === 'valid') { v = fitValid(v); if (v === undefined) continue; }
+        else if (k === 'suggestion' && typeof v === 'string' && v.length > MAX_SUGGESTION_LEN) continue;
+        else if (k === 'driver' && typeof v === 'string' && v.length > MAX_SUGGESTION_LEN) v = `${v.slice(0, MAX_SUGGESTION_LEN - 3)}...`;
+      }
+      ex[k] = v;
+    }
+    const msg = !nested && typeof message === 'string' && message.length > MAX_DIAG_MSG
+      ? `${message.slice(0, MAX_DIAG_MSG - 3)}...`
+      : message;
     // nested (internal) parses keep the structured path for modules.mjs
-    diags.push({ code, severity, message, path: fmt(path), ...(cfg ? { line: null, col: null, ...(defaultsFile && { file: defaultsFile }) } : where(path)), ...extra, ...(nested && { _p: [...path] }) });
+    diags.push({ code, severity, message: msg, path: fmt(path), ...(cfg ? { line: null, col: null, ...(defaultsFile && { file: defaultsFile }) } : where(path)), ...ex, ...(nested && { _p: [...path] }) });
   };
   const err = add('error'), warn = add('warning'), cfgErr = add('error', true), cfgWarn = add('warning', true);
-  const near = new WeakMap();   // list -> Map(name -> closest): one edit-distance scan per distinct unknown name
+  const near = new WeakMap();   // list -> { map: Map(name -> closest), valid }
+  const hintBudget = { rem: 250_000 };   // cumulative edit-distance work budget per parse
   const hint = (s, list) => {
-    let m = near.get(list);
-    if (!m) near.set(list, (m = new Map()));
-    if (!m.has(s)) m.set(s, closest(s, list));
-    return { valid: list.length <= MAX_VALID ? list : undefined, suggestion: m.get(s) };
+    let entry = near.get(list);
+    if (!entry) near.set(list, (entry = { map: new Map(), valid: fitValid(list) }));
+    if (!entry.map.has(s)) entry.map.set(s, closest(s, list, hintBudget));
+    return { valid: entry.valid, suggestion: entry.map.get(s) };
   };
   const fail = () => ({ model: null, errors: diags.filter((d) => d.severity === 'error'), warnings: [] });
 
@@ -119,17 +150,20 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
     return v;
   };
   let mode = root.states !== undefined || root.transitions !== undefined ? 'fsm'
-    : TIMING_KEYS.some((k) => root[k] !== undefined) ? 'timing' : 'datapath';
+    : TIMING_KEYS.some((k) => root[k] !== undefined) ? 'timing'
+      : BITFIELD_KEYS.some((k) => root[k] !== undefined) ? 'bitfield' : 'datapath';
   if (root.mode !== undefined) {
     if (MODES.includes(root.mode)) mode = root.mode;
     else err('bad-option', `mode must be one of ${MODES.join(', ')}, got ${JSON.stringify(root.mode)}`, ['mode'], { valid: MODES, suggestion: closest(root.mode, MODES) });
   }
   if (mode === 'fsm') {
-    for (const k of [...DATAPATH_KEYS, ...TIMING_KEYS]) if (root[k] !== undefined) err('mixed-mode', `'${k}' is not valid in fsm mode`, [k]);
+    for (const k of [...DATAPATH_KEYS, ...TIMING_KEYS, ...BITFIELD_KEYS]) if (root[k] !== undefined) err('mixed-mode', `'${k}' is not valid in fsm mode`, [k]);
   } else if (mode === 'timing') {
-    for (const k of [...DATAPATH_KEYS, ...FSM_KEYS]) if (root[k] !== undefined) err('mixed-mode', `'${k}' is not valid in timing mode`, [k]);
+    for (const k of [...DATAPATH_KEYS, ...FSM_KEYS, ...BITFIELD_KEYS]) if (root[k] !== undefined) err('mixed-mode', `'${k}' is not valid in timing mode`, [k]);
+  } else if (mode === 'bitfield') {
+    for (const k of [...DATAPATH_KEYS, ...FSM_KEYS, ...TIMING_KEYS]) if (root[k] !== undefined) err('mixed-mode', `'${k}' is not valid in bitfield mode`, [k]);
   } else {
-    for (const k of [...FSM_KEYS, ...TIMING_KEYS]) if (root[k] !== undefined) err('mixed-mode', `'${k}' is not valid in datapath mode`, [k]);
+    for (const k of [...FSM_KEYS, ...TIMING_KEYS, ...BITFIELD_KEYS]) if (root[k] !== undefined) err('mixed-mode', `'${k}' is not valid in datapath mode`, [k]);
   }
 
   if (root.title != null && typeof root.title !== 'string' && !Number.isFinite(root.title)) err('bad-option', 'title must be a string', ['title']);
@@ -166,7 +200,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
   const parseStyle = (str, who, path) => {
     let style = null;
     const line = String(str).replace(/\s*\{([^{}]*)\}\s*$/, (all, body, off, whole) => {
-      const items = body.split(/,(?![^()]*\))/).map((x) => x.trim()).filter(Boolean);   // commas inside rgb(...) stay
+      const items = splitTopLevelCommas(body).map((x) => x.trim()).filter(Boolean);   // commas inside rgb(...) stay
       // after a ': label', braces without any style word are label text (a Verilog concatenation like {hdr, data})
       if (whole.slice(0, off).replace(/\[[^\]]*\]/g, '').includes(':') && !items.some((it) => STYLE_WORDS.includes(it) || /^colou?r\s*=/.test(it))) return all;
       style = {};
@@ -201,9 +235,12 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
       }
     }
     const fsmEng = lay.engine ?? 'auto';
-    if (mode === 'fsm' && fsmEng !== 'elk') {
-      for (const k of ['placement', 'elk']) if (lay[k] !== undefined) warn('ignored-option', `layout.${k} only applies to the elk engine; this state machine uses ${fsmEng} (set layout.engine: elk to use it)`, ['layout', k]);
-      if (fsmEng === 'circular' && lay.direction !== undefined) warn('ignored-option', 'layout.direction does not apply to the circular engine', ['layout', 'direction']);
+    if (mode === 'fsm') {
+      if (lay.hops !== undefined) warn('ignored-option', 'layout.hops only applies to datapath mode', ['layout', 'hops']);
+      if (fsmEng !== 'elk') {
+        for (const k of ['placement', 'elk']) if (lay[k] !== undefined) warn('ignored-option', `layout.${k} only applies to the elk engine; this state machine uses ${fsmEng} (set layout.engine: elk to use it)`, ['layout', k]);
+        if (fsmEng === 'circular' && lay.direction !== undefined) warn('ignored-option', 'layout.direction does not apply to the circular engine', ['layout', 'direction']);
+      }
     }
     if (out.placement === 'compact' && nodeCount > COMPACT_MAX_NODES) {
       warn('slow-layout', `layout.placement 'compact' is slow above ${COMPACT_MAX_NODES} nodes (this diagram has ${nodeCount}); using 'straight'`, ['layout', 'placement'], { suggestion: 'straight' });
@@ -216,47 +253,74 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
     const memberSet = new Set(memberNames), groupNames = Object.keys(gdefs), names = [...memberNames, ...groupNames];
     for (const [gn, g] of Object.entries(gdefs)) {
       const gp = ['groups', gn];
-      if (badName(gn)) err('bad-name', `'${gn}' is not a valid group name (${BAD_NAME_HINT})`, gp);
-      if (memberSet.has(gn) || Object.hasOwn(rawNames, gn)) err('duplicate', `group '${gn}' has the same name as a ${dupLabel}`, gp);
-      if (!isObj(g)) { err('bad-structure', `group '${gn}' must be a mapping like {label: Control, members: [a, b]}`, gp); continue; }
-      for (const k of Object.keys(g)) if (!GROUP_KEYS.includes(k)) warn('unknown-key', `group '${gn}': unknown key '${k}'`, [...gp, k], { valid: GROUP_KEYS, suggestion: closest(k, GROUP_KEYS) });
-      if (g.label !== undefined && typeof g.label !== 'string') err('bad-option', `group '${gn}': label must be a string`, [...gp, 'label']);
-      if (g.shape !== undefined && !GROUP_SHAPES.includes(g.shape)) err('bad-option', `group '${gn}': shape must be one of ${GROUP_SHAPES.join(', ')}, got ${JSON.stringify(g.shape)}`, [...gp, 'shape'], { valid: GROUP_SHAPES, suggestion: closest(g.shape, GROUP_SHAPES) });
-      for (const k of ['fill', 'stroke']) if (g[k] !== undefined && !okColour(g[k])) err('bad-option', `group '${gn}': ${k} must be ${COLOUR}`, [...gp, k]);
-      if (g.dash !== undefined && !okDash(g.dash)) err('bad-option', `group '${gn}': dash must be a positive number or a list like '4 2'`, [...gp, 'dash']);
-      if (g.layer !== undefined && !okLayer(g.layer)) err('bad-layout', `group '${gn}': ${LAYER_MSG}`, [...gp, 'layer'], { valid: LAYOUT.layer, suggestion: closest(g.layer, LAYOUT.layer) });
+      const gd = gn.length > 48 ? `${gn.slice(0, 45)}...` : gn;
+      if (badName(gn)) err('bad-name', `'${gd}' is not a valid group name (${BAD_NAME_HINT})`, gp);
+      if (memberSet.has(gn) || Object.hasOwn(rawNames, gn)) err('duplicate', `group '${gd}' has the same name as a ${dupLabel}`, gp);
+      if (!isObj(g)) { err('bad-structure', `group '${gd}' must be a mapping like {label: Control, members: [a, b]}`, gp); continue; }
+      for (const k of Object.keys(g)) if (!GROUP_KEYS.includes(k)) warn('unknown-key', `group '${gd}': unknown key '${k}'`, [...gp, k], { valid: GROUP_KEYS, suggestion: closest(k, GROUP_KEYS) });
+      if (g.label !== undefined && typeof g.label !== 'string') err('bad-option', `group '${gd}': label must be a string`, [...gp, 'label']);
+      if (g.shape !== undefined && !GROUP_SHAPES.includes(g.shape)) err('bad-option', `group '${gd}': shape must be one of ${GROUP_SHAPES.join(', ')}, got ${JSON.stringify(g.shape)}`, [...gp, 'shape'], { valid: GROUP_SHAPES, suggestion: closest(g.shape, GROUP_SHAPES) });
+      for (const k of ['fill', 'stroke']) if (g[k] !== undefined && !okColour(g[k])) err('bad-option', `group '${gd}': ${k} must be ${COLOUR}`, [...gp, k]);
+      if (g.dash !== undefined && !okDash(g.dash)) err('bad-option', `group '${gd}': dash must be a positive number or a list like '4 2'`, [...gp, 'dash']);
+      if (g.layer !== undefined && !okLayer(g.layer)) err('bad-layout', `group '${gd}': ${LAYER_MSG}`, [...gp, 'layer'], { valid: LAYOUT.layer, suggestion: closest(g.layer, LAYOUT.layer) });
       const members = [];
       for (const k of ['members', 'groups']) {
         if (g[k] === undefined) continue;
-        if (!Array.isArray(g[k])) { err('bad-structure', `group '${gn}': ${k} must be a list of names`, [...gp, k]); continue; }
+        if (!Array.isArray(g[k])) { err('bad-structure', `group '${gd}': ${k} must be a list of names`, [...gp, k]); continue; }
         g[k].forEach((m, j) => {
           const mp = [...gp, k, j];
           const ok = typeof m === 'string' && (k === 'groups' ? Object.hasOwn(gdefs, m) : memberSet.has(m) || Object.hasOwn(gdefs, m));
-          if (!ok) { if (!(typeof m === 'string' && Object.hasOwn(rawNames, m))) err('unknown-member', `group '${gn}': ${JSON.stringify(m)} is not a ${k === 'groups' ? 'group' : memberKind} name`, mp, hint(m, k === 'groups' ? groupNames : names)); return; }
-          if (m === gn) { err('bad-group', `group '${gn}' cannot contain itself`, mp); return; }
-          if (parent.has(m)) { if (parent.get(m) !== gn) err('member-in-two-groups', `'${m}' is a member of both '${parent.get(m)}' and '${gn}'`, mp); return; }
+          if (!ok) { if (!(typeof m === 'string' && Object.hasOwn(rawNames, m))) err('unknown-member', `group '${gd}': ${JSON.stringify(typeof m === 'string' && m.length > 48 ? `${m.slice(0, 45)}...` : m)} is not a ${k === 'groups' ? 'group' : memberKind} name`, mp, hint(m, k === 'groups' ? groupNames : names)); return; }
+          if (m === gn) { err('bad-group', `group '${gd}' cannot contain itself`, mp); return; }
+          if (parent.has(m)) { if (parent.get(m) !== gn) err('member-in-two-groups', `'${m}' is a member of both '${parent.get(m)}' and '${gd}'`, mp); return; }
           parent.set(m, gn); members.push(m);
         });
       }
       groups[gn] = { name: gn, label: typeof g.label === 'string' ? nl(g.label) : gn, members, ...(GROUP_SHAPES.includes(g.shape) && { shape: g.shape }), ...Object.fromEntries(['fill', 'stroke', 'dash'].filter((k) => g[k] !== undefined).map((k) => [k, g[k]])), ...(okLayer(g.layer) && { layer: g.layer }) };
     }
-    for (const gn of Object.keys(groups)) {   // nesting cycles: a -> b -> a
-      const seen = [gn];
-      for (let p = parent.get(gn); p; p = parent.get(p)) {
-        if (seen.includes(p)) { if (p === gn) err('bad-group', `group nesting cycle ${[...seen, p].join(' -> ')}`, ['groups', gn]); break; }
-        seen.push(p);
+    // O(G) 3-color cycle detection over the group parent pointers (0/undefined = unvisited, 1 = active, 2 = done)
+    const visitState = new Map();
+    for (const gn of Object.keys(groups)) {
+      if (visitState.get(gn) === 2) continue;
+      const chain = [];
+      const chainIdx = new Map();
+      let cur = gn;
+      while (cur && visitState.get(cur) !== 2) {
+        if (chainIdx.has(cur)) {
+          const cycle = chain.slice(chainIdx.get(cur));
+          err('bad-group', `group nesting cycle ${[...cycle, cur].join(' -> ')}`, ['groups', cur]);
+          break;
+        }
+        chainIdx.set(cur, chain.length);
+        chain.push(cur);
+        visitState.set(cur, 1);
+        cur = parent.get(cur);
       }
+      for (const node of chain) visitState.set(node, 2);
     }
     for (const gn of Object.keys(groups)) if (!groups[gn].members.length) warn('empty-group', `group '${gn}' has no members`, ['groups', gn]);
     return { groups, parent };
   };
 
+  if (mode === 'bitfield') {
+    if (root.layout !== undefined) warn('ignored-option', 'layout does not apply to bitfield mode; use bitWidth or lanes', ['layout']);
+    if (root.groups !== undefined) warn('ignored-option', 'groups do not apply to bitfield mode; use registers: to stack multiple registers', ['groups']);
+    const bitfield = parseBitfield(root, { err, warn, okColour, okDash, nl });
+    return {
+      model: { mode: 'bitfield', title, caption, ...notes, bitfield, ios: {}, blocks: {}, nets: [], theme, layout: {}, groups: {}, parent: {} },
+      errors: diags.filter((d) => d.severity === 'error'),
+      warnings: diags.filter((d) => d.severity === 'warning'),
+    };
+  }
+
   if (mode === 'timing') {
     if (root.layout !== undefined) warn('ignored-option', 'layout only applies to datapath and fsm modes; use time.width in timing mode', ['layout']);
-    if (root.groups !== undefined) warn('ignored-option', 'groups only apply to datapath and fsm modes', ['groups']);
     const timing = parseTiming(root, { section, err, warn, hint, okColour, okDash, nl });
+    const sigNames = timing.signals.map((s) => s.name);
+    const rawSigs = isObj(root.signals) ? root.signals : {};
+    const { groups, parent } = parseGroups(sigNames, rawSigs, 'signal', 'signal or group');
     return {
-      model: { mode: 'timing', title, caption, ...notes, timing, ios: {}, blocks: {}, nets: [], theme, layout: {}, groups: {}, parent: {} },
+      model: { mode: 'timing', title, caption, ...notes, timing, ios: {}, blocks: {}, nets: [], theme, layout: {}, groups, parent: Object.fromEntries(parent) },
       errors: diags.filter((d) => d.severity === 'error'),
       warnings: diags.filter((d) => d.severity === 'warning'),
     };
@@ -496,7 +560,7 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
     // a rejected n or parts never sizes port lists, and the made-up ports stay out of width inference and port warnings
     if ((b.n !== undefined && n === undefined) || (b.parts !== undefined && !okParts(b.parts))) badShape.add(name);
     if (n === undefined) delete b.n;
-    const clk = 'clk' in ent.options && (clock === 'implicit' ? false : clockName ? b.clk !== false : !!b.clk);
+    const clk = 'clk' in ent.options && (clock === 'implicit' ? false : clockName ? b.clk !== false : ent.clocks?.includes('clk') ? b.clk !== false : !!b.clk);
     const custom = b.ports !== undefined, args = { ...b, n, clk };
     let raw = custom ? b.ports : ent.ports(args);
     const dm = ut?.dirs && b0.ports === undefined ? ut.dirs : custom ? null : ent.dirs(raw);

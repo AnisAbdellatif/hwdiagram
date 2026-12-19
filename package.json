@@ -1,7 +1,7 @@
 {
   "name": "hwdiagram",
   "version": "0.1.0",
-  "description": "Textbook-style hardware block diagrams, state machines, and timing diagrams from YAML (ELK/Graphviz -> SVG/PNG/PDF). CLI, library, and MCP server.",
+  "description": "Textbook-style hardware block diagrams, state machines, timing diagrams, and bitfield/register maps from YAML (ELK/Graphviz -> SVG/PNG/PDF). CLI, library, and MCP server.",
   "type": "module",
   "main": "./src/index.mjs",
   "types": "./types/index.d.ts",
@@ -18,7 +18,7 @@
     "test": "node --test test/*.test.mjs",
     "schema": "node bin/hwdiagram.mjs schema > schema/hwdiagram.schema.json",
     "validate:examples": "node bin/hwdiagram.mjs validate --strict examples/*.yaml",
-    "typecheck": "npx --yes -p typescript tsc --noEmit --strict types/index.d.ts",
+    "typecheck": "npx --yes -p typescript@7.1.2 tsc --noEmit --strict types/index.d.ts",
     "prepublishOnly": "npm test && npm run validate:examples && npm run typecheck"
   },
   "repository": {
@@ -35,7 +35,7 @@
     "access": "public"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "dependencies": {
     "@hpcc-js/wasm-graphviz": "^1.32.1",
@@ -61,6 +61,10 @@
     "verilog",
     "fsm",
     "timing-diagram",
+    "bitfield",
+    "register-map",
+    "vcd",
+    "wavedrom",
     "svg",
     "yaml",
     "elk",

@@ -64,8 +64,9 @@ export function svgContext(model, info) {
     const str = String(s), w = measure(str, sz) * (bold ? 1.1 : 1), l = a === 'middle' ? x - w / 2 : a === 'end' ? x - w : x;
     const deg = Math.abs(rotate) >= 0.5 ? rotate : 0;
     const px = x, py = y - sz * 0.35;
+    const haloCol = typeof halo === 'string' ? halo : halo ? t.bg : null;
     const attrs = S` font-size="${sz}" text-anchor="${a}" fill="${t.text}"${bold ? ' font-weight="bold"' : ''}`
-      + (halo ? S` stroke="${t.bg}" stroke-width="4" stroke-linejoin="round" paint-order="stroke"` : '')
+      + (haloCol && haloCol !== 'none' && haloCol !== 'transparent' ? S` stroke="${haloCol}" stroke-width="4" stroke-linejoin="round" paint-order="stroke"` : '')
       + (deg ? S` transform="rotate(${deg} ${px} ${py})"` : '');
     const mark = (y0, y1) => {
       if (deg) { const b = rotBounds(l, y0, l + w, y1, deg, px, py); ext(b.x0, b.y0); ext(b.x1, b.y1); }
@@ -83,15 +84,22 @@ export function svgContext(model, info) {
   const el = (kind, name, inner, tip = name, attrs = '') => `<g id="${idOf(kind, name)}" class="hwdiagram-${kind}" data-name="${esc(name)}"${attrs}><title>${esc(tip)}</title>${inner}</g>`;
 
   // arrowhead markers, emitted only when used: theme stroke 'arr', muted 'arrm', other colours 'arrcN'; '_s' = start marker
-  const bases = new Map([[t.stroke, 'arr'], [t.muted, 'arrm']]), used = new Map();
+  const bases = new Map([[t.stroke, 'arr'], [t.muted, 'arrm']]), baseSize = new Map(), used = new Map(), extraDefs = new Map();
   let nc = 1;
+  const def = (name, markup) => {
+    const id = ID + name;
+    if (!extraDefs.has(name)) extraDefs.set(name, markup(id));
+    return id;
+  };
   const marker = (color, rev = false, size = 9) => {
+    const sz = Math.round(size * 10) / 10;
     let base = bases.get(color);
     if (!base) bases.set(color, base = `arrc${nc++}`);
     // A single colour can be shared by control wires and several bus widths.
-    if (used.has(base) && used.get(base).size !== size) base += '_' + String(size).replace('.', '_');
+    if (!baseSize.has(base)) baseSize.set(base, sz);
+    else if (baseSize.get(base) !== sz) base += '_' + String(sz).replace('.', '_');
     const id = rev ? `${base}_s` : base;
-    if (!used.has(id)) used.set(id, { fill: color, rev, size });
+    if (!used.has(id)) used.set(id, { fill: color, rev, size: sz });
     return ID + id;
   };
 
@@ -135,15 +143,17 @@ export function svgContext(model, info) {
     const minX = bb.x0 - 16, minY = bb.y0 - 16, W = bb.x1 - bb.x0 + 32, H = bb.y1 - bb.y0 + 32;
     const sc = scaleOf(opts);
     info.canvas = { width: W, height: H };
-    const defs = [...used].map(([id, m]) => S`<marker id="${ID}${id}" markerUnits="userSpaceOnUse" markerWidth="${m.size}" markerHeight="${m.size}" viewBox="0 0 9 9" refX="8" refY="4.5" orient="${m.rev ? 'auto-start-reverse' : 'auto'}"><path d="M0,1 L8,4.5 L0,8" fill="${m.fill}"/></marker>`).join('');
+    const defs = [...used].map(([id, m]) => S`<marker id="${ID}${id}" markerUnits="userSpaceOnUse" markerWidth="${m.size}" markerHeight="${m.size}" viewBox="0 0 9 9" refX="8" refY="4.5" orient="${m.rev ? 'auto-start-reverse' : 'auto'}"><path d="M0,1 L8,4.5 L0,8" fill="${m.fill}"/></marker>`).join('')
+      + [...extraDefs.values()].join('');
     // tiny scales must not round the root size to 0 (an invisible image)
+    const bgRect = t.bg === 'none' || t.bg === 'transparent' ? '' : S`<rect x="${minX}" y="${minY}" width="${W}" height="${H}" fill="${t.bg}"/>`;
     const svg = S`<svg xmlns="http://www.w3.org/2000/svg" width="${Math.max(W * sc, 0.1)}" height="${Math.max(H * sc, 0.1)}" viewBox="${minX} ${minY} ${W} ${H}" font-family="${t.font}" role="img" aria-labelledby="${ID}hwdiagram-title">`
       + `<title id="${ID}hwdiagram-title">${esc(model.title || fallbackTitle)}</title>`
       + `<defs>${defs}</defs>`
-      + S`<rect x="${minX}" y="${minY}" width="${W}" height="${H}" fill="${t.bg}"/>${title}${body}${caption}${debugOverlay(g, info, opts, S, esc)}</svg>`;
+      + `${bgRect}${title}${body}${caption}${debugOverlay(g, info, opts, S, esc)}</svg>`;
     const pre = opts?.idPrefix != null ? enc(opts.idPrefix) : `r${digest(svg)}-`;   // encoded like names: injective
     return svg.replaceAll(ID, pre);
   };
 
-  return { S, esc, t, f, fs, bb, ext, sw, paint, text, el, marker, groups, finish };
+  return { S, esc, t, f, fs, bb, ext, sw, paint, text, el, marker, def, groups, finish };
 }

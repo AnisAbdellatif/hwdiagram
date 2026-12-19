@@ -53,20 +53,38 @@ export async function render(spec, opts) {
 export async function inspect(spec, opts) {
   const { model, errors, warnings } = parse(spec, opts);
   if (errors.length) return { ok: false, errors, warnings };
-  let metrics = null;
+  let metrics = null, allWarnings = warnings;
   if (opts?.metrics !== false) {
     const result = await renderModel(model, opts);
     if (result.errors.length) return { ok: false, errors: result.errors, warnings };
     metrics = result.metrics;
+    if (result.warnings?.length) allWarnings = [...warnings, ...result.warnings];
   }
   const groupList = Object.values(model.groups ?? {}).map((g) => ({ name: g.name, label: g.label, members: g.members }));
+  if (model.mode === 'bitfield') {
+    const registers = model.bitfield.registers.map((r) => ({
+      ...(r.name && { name: r.name }),
+      ...(r.label && { label: r.label }),
+      ...(r.offset && { offset: r.offset }),
+      bits: r.bits, lanes: r.lanes, msbFirst: r.msbFirst,
+      fields: r.fields.map((f) => ({
+        name: f.reserved ? null : f.name,
+        hi: f.hi, lo: f.lo, width: f.width,
+        ...(f.reserved && { reserved: true }),
+        ...(f.access && { access: f.access }),
+        ...(f.reset !== null && { reset: f.reset }),
+        ...(f.desc && { desc: f.desc }),
+      })),
+    }));
+    return { ok: true, mode: 'bitfield', errors, warnings: allWarnings, title: model.title, ...(model.caption != null && { caption: model.caption }), registers, metrics };
+  }
   if (model.mode === 'timing') {
     const signals = model.timing.signals.map((s) => ({
       name: s.name, label: s.label, ...(s.sub && { sub: s.sub }), kind: s.kind,
       ...(s.periodNs && { periodNs: s.periodNs }),
       segments: s.segments.length,
     }));
-    return { ok: true, mode: 'timing', errors, warnings, title: model.title, ...(model.caption != null && { caption: model.caption }), time: model.timing.time, signals, markers: model.timing.markers, spans: model.timing.spans, arrows: model.timing.arrows, metrics };
+    return { ok: true, mode: 'timing', errors, warnings: allWarnings, title: model.title, ...(model.caption != null && { caption: model.caption }), time: model.timing.time, signals, markers: model.timing.markers, spans: model.timing.spans, arrows: model.timing.arrows, ...(groupList.length && { groups: groupList }), metrics };
   }
   if (model.mode === 'fsm') {
     const states = Object.values(model.states).map((s) => ({
@@ -79,7 +97,7 @@ export async function inspect(spec, opts) {
       from: tr.from, to: tr.to, label: tr.label,
       ...(tr.style && { style: tr.style }),
     }));
-    return { ok: true, mode: 'fsm', errors, warnings, title: model.title, ...(model.caption != null && { caption: model.caption }), states, transitions, ...(groupList.length && { groups: groupList }), metrics };
+    return { ok: true, mode: 'fsm', errors, warnings: allWarnings, title: model.title, ...(model.caption != null && { caption: model.caption }), states, transitions, ...(groupList.length && { groups: groupList }), metrics };
   }
   const from = new Set(model.nets.map((n) => n.from)), to = new Set(model.nets.map((n) => n.to));
   const dir = (b, p) => b.portDirs?.[p] ?? (from.has(`${b.name}.${p}`) ? 'out' : to.has(`${b.name}.${p}`) ? 'in' : null);
@@ -94,10 +112,11 @@ export async function inspect(spec, opts) {
     (groups.get(k) ?? groups.set(k, { from, to: [], width: n.width, label: n.label, ...(n.role && { role: n.role }), ...(n.style && { style: n.style }) }).get(k)).to.push(n.to + (n.toSlice ?? ''));
   }
   const nets = [...groups.values()].map((n) => ({ ...n, fanout: n.to.length }));
-  const unconnected = Object.values(model.blocks).flatMap((b) => Object.values(b.ports).flat().map((p) => `${b.name}.${p}`))
+  const unconnected = Object.values(model.blocks)
+    .flatMap((b) => Object.values(b.ports).flat().filter((p) => !b.nc?.includes(p)).map((p) => `${b.name}.${p}`))
     .concat(Object.keys(model.ios)).filter((r) => !from.has(r) && !to.has(r));
   const ios = Object.entries(model.ios).map(([name, io]) => ({ name, ...io }));
-  return { ok: true, errors, warnings, title: model.title, ...(model.caption != null && { caption: model.caption }), ios, blocks, nets, ...(groupList.length && { groups: groupList }), unconnected, metrics };
+  return { ok: true, errors, warnings: allWarnings, title: model.title, ...(model.caption != null && { caption: model.caption }), ios, blocks, nets, ...(groupList.length && { groups: groupList }), unconnected, metrics };
 }
 
 

@@ -24,7 +24,7 @@ function harness(files = {}) {
 
 test('every diagram template parses with 0 errors and 0 warnings and renders valid SVG', async () => {
   const diagramNames = TEMPLATE_NAMES.filter((n) => n !== 'config');
-  assert.deepEqual(diagramNames.sort(), ['datapath', 'fsm', 'pipeline', 'system', 'timing']);
+  assert.deepEqual(diagramNames.sort(), ['bitfield', 'datapath', 'fsm', 'pipeline', 'system', 'timing']);
 
   for (const name of diagramNames) {
     const tpl = TEMPLATES[name];

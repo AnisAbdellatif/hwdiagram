@@ -1,5 +1,5 @@
 export type Side = 'W' | 'E' | 'N' | 'S';
-export type Mode = 'datapath' | 'fsm' | 'timing';
+export type Mode = 'datapath' | 'fsm' | 'timing' | 'bitfield';
 export type Layer = 'first' | 'last' | number;
 export type StateShape = 'ellipse' | 'circle' | 'rounded' | 'rect';
 export type GroupShape = 'rect' | 'ellipse' | 'circle';
@@ -35,7 +35,7 @@ export interface Diagnostic {
   /** config file path for diagnostics originating in defaults */
   file?: string;
   /** valid alternatives (omitted when > 40 names) */
-  valid?: string[];
+  valid?: (string | number | boolean)[];
   suggestion?: string;
   /** existing driver ref on multi-driver errors */
   driver?: string;
@@ -68,6 +68,14 @@ export interface SpecObject {
   markers?: Record<string, unknown>[];
   spans?: Record<string, unknown>[];
   arrows?: Record<string, unknown>[];
+  bits?: number;
+  lanes?: number;
+  msbFirst?: boolean;
+  order?: 'msb' | 'lsb';
+  bitWidth?: number;
+  legend?: boolean;
+  fields?: Record<string, unknown>[];
+  registers?: Record<string, unknown>[] | Record<string, Record<string, unknown>>;
   layout?: LayoutConfig;
   groups?: Record<string, unknown>;
   clock?: string;
@@ -230,7 +238,37 @@ export interface FsmModel extends ModelBase {
   nets: never[];
 }
 
-export type Model = DatapathModel | FsmModel;
+export interface TimingModel extends ModelBase {
+  mode: 'timing';
+  timing: {
+    time: Record<string, unknown>;
+    signals: Record<string, unknown>[];
+    markers: Record<string, unknown>[];
+    spans: Record<string, unknown>[];
+    arrows: Record<string, unknown>[];
+  };
+  ios: Record<string, never>;
+  blocks: Record<string, never>;
+  nets: never[];
+}
+
+export interface BitfieldModel extends ModelBase {
+  mode: 'bitfield';
+  bitfield: {
+    bits: number | null;
+    lanes: number;
+    msbFirst: boolean;
+    order: 'msb' | 'lsb';
+    bitWidth: number | null;
+    legend: boolean;
+    registers: Record<string, unknown>[];
+  };
+  ios: Record<string, never>;
+  blocks: Record<string, never>;
+  nets: never[];
+}
+
+export type Model = DatapathModel | FsmModel | TimingModel | BitfieldModel;
 
 export interface Metrics {
   canvas: { width: number; height: number };
@@ -347,7 +385,55 @@ export interface InspectFsmResult {
   metrics: Metrics | null;
 }
 
-export type InspectResult = InspectErrorResult | InspectDatapathResult | InspectFsmResult;
+export interface InspectTimingResult {
+  ok: true;
+  mode: 'timing';
+  errors: Diagnostic[];
+  warnings: Diagnostic[];
+  title: string | null;
+  caption?: string;
+  time: Record<string, unknown>;
+  signals: { name: string; label: string; sub?: string; kind: string; periodNs?: number; segments: number }[];
+  markers: Record<string, unknown>[];
+  spans: Record<string, unknown>[];
+  arrows: Record<string, unknown>[];
+  groups?: InspectGroup[];
+  metrics: Metrics | null;
+}
+
+export interface InspectBitfieldField {
+  name: string | null;
+  hi: number;
+  lo: number;
+  width: number;
+  reserved?: true;
+  access?: string;
+  reset?: string;
+  desc?: string;
+}
+
+export interface InspectBitfieldRegister {
+  name?: string;
+  label?: string;
+  offset?: string;
+  bits: number;
+  lanes: number;
+  msbFirst: boolean;
+  fields: InspectBitfieldField[];
+}
+
+export interface InspectBitfieldResult {
+  ok: true;
+  mode: 'bitfield';
+  errors: Diagnostic[];
+  warnings: Diagnostic[];
+  title: string | null;
+  caption?: string;
+  registers: InspectBitfieldRegister[];
+  metrics: Metrics | null;
+}
+
+export type InspectResult = InspectErrorResult | InspectDatapathResult | InspectFsmResult | InspectTimingResult | InspectBitfieldResult;
 
 export interface FormatFix { code: string; path: string; message: string }
 export interface FormatResult { ok: boolean; text: string; changed: boolean; fixes: FormatFix[]; errors?: Diagnostic[] }
@@ -379,8 +465,28 @@ export function inspect(spec: Spec, opts?: InspectOptions): Promise<InspectResul
 export function describe(): string;
 /** JSON Schema (Draft 2020-12) of the spec */
 export function schema(): Record<string, unknown>;
+export interface VcdOptions {
+  signals?: string | string[];
+  from?: string | number;
+  to?: string | number;
+  radix?: 'auto' | 'hex' | 'bin' | 'dec';
+  maxSignals?: number;
+  maxEvents?: number;
+  detectClocks?: boolean;
+  title?: string;
+}
+
+export interface WavedromOptions {
+  period?: string | number;
+  title?: string;
+}
+
 /** Yosys write_json netlist -> hwdiagram spec object (throws if no top module can be picked) */
 export function fromYosys(json: unknown, opts?: { top?: string }): { spec: Record<string, unknown>; warnings: string[] };
+/** IEEE 1364 VCD waveform dump -> hwdiagram timing spec object */
+export function fromVcd(vcdText: string, opts?: VcdOptions): { spec: Record<string, unknown>; warnings: string[] };
+/** WaveDrom JSON (timing `signal:` or bitfield `reg:`) -> hwdiagram spec object */
+export function fromWavedrom(input: unknown, opts?: WavedromOptions): { spec: Record<string, unknown>; warnings: string[] };
 export const REGISTRY: Record<string, RegistryEntry>;
 export const TYPES: string[];
 export const THEMES: Record<ThemePreset, Theme>;

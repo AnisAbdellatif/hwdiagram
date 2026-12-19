@@ -26,9 +26,10 @@
       "enum": [
         "datapath",
         "fsm",
-        "timing"
+        "timing",
+        "bitfield"
       ],
-      "description": "diagram mode (auto-detected as fsm when states/transitions are present, or timing when time/signals/markers are present)"
+      "description": "diagram mode (auto-detected as fsm when states/transitions are present, timing when time/signals/markers are present, or bitfield when fields/registers are present)"
     },
     "inputs": {
       "type": "object",
@@ -231,10 +232,12 @@
             }
           },
           "fill": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 128
           },
           "stroke": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 128
           },
           "dash": {
             "oneOf": [
@@ -243,7 +246,8 @@
                 "exclusiveMinimum": 0
               },
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 128
               }
             ]
           },
@@ -1208,10 +1212,12 @@
                 ]
               },
               "fill": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 128
               },
               "stroke": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 128
               },
               "dash": {
                 "oneOf": [
@@ -1220,7 +1226,8 @@
                     "exclusiveMinimum": 0
                   },
                   {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 128
                   }
                 ]
               },
@@ -1347,10 +1354,12 @@
             "description": "group outline shape: rect (default rounded rectangle), ellipse, or circle"
           },
           "fill": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 128
           },
           "stroke": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 128
           },
           "dash": {
             "oneOf": [
@@ -1359,7 +1368,8 @@
                 "exclusiveMinimum": 0
               },
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 128
               }
             ]
           },
@@ -1413,37 +1423,48 @@
               "type": "string"
             },
             "stroke": {
-              "type": "string"
+              "type": "string",
+              "maxLength": 128
             },
             "bg": {
-              "type": "string"
+              "type": "string",
+              "maxLength": 128
             },
             "text": {
-              "type": "string"
+              "type": "string",
+              "maxLength": 128
             },
             "bubble": {
-              "type": "string"
+              "type": "string",
+              "maxLength": 128
             },
             "box": {
-              "type": "string"
+              "type": "string",
+              "maxLength": 128
             },
             "reg": {
-              "type": "string"
+              "type": "string",
+              "maxLength": 128
             },
             "op": {
-              "type": "string"
+              "type": "string",
+              "maxLength": 128
             },
             "gate": {
-              "type": "string"
+              "type": "string",
+              "maxLength": 128
             },
             "muted": {
-              "type": "string"
+              "type": "string",
+              "maxLength": 128
             },
             "groupFill": {
-              "type": "string"
+              "type": "string",
+              "maxLength": 128
             },
             "groupStroke": {
-              "type": "string"
+              "type": "string",
+              "maxLength": 128
             },
             "fontSize": {
               "type": "number",
@@ -1531,10 +1552,12 @@
             }
           },
           "fill": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 128
           },
           "stroke": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 128
           },
           "dash": {
             "oneOf": [
@@ -1543,7 +1566,8 @@
                 "exclusiveMinimum": 0
               },
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 128
               }
             ]
           },
@@ -1737,7 +1761,14 @@
           "type": "boolean"
         },
         "ticks": {
-          "type": "boolean"
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "cycles"
+            }
+          ]
         },
         "width": {
           "type": "number",
@@ -1791,11 +1822,41 @@
                 "type": "boolean"
               },
               "init": {
-                "type": [
-                  "string",
-                  "number",
-                  "boolean",
-                  "object"
+                "anyOf": [
+                  {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "bus": {
+                        "type": [
+                          "string",
+                          "number"
+                        ]
+                      },
+                      "val": {
+                        "type": [
+                          "string",
+                          "number"
+                        ]
+                      },
+                      "label": {
+                        "type": [
+                          "string",
+                          "number"
+                        ]
+                      },
+                      "fill": {
+                        "type": "string",
+                        "maxLength": 128
+                      }
+                    }
+                  }
                 ]
               },
               "clock": {
@@ -1817,31 +1878,199 @@
                 "type": "string"
               },
               "seq": {
-                "type": "array"
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "bus": {
+                          "type": [
+                            "string",
+                            "number"
+                          ]
+                        },
+                        "val": {
+                          "type": [
+                            "string",
+                            "number"
+                          ]
+                        },
+                        "label": {
+                          "type": [
+                            "string",
+                            "number"
+                          ]
+                        },
+                        "fill": {
+                          "type": "string",
+                          "maxLength": 128
+                        }
+                      }
+                    }
+                  ]
+                }
               },
               "end": {
-                "type": [
-                  "string",
-                  "number",
-                  "boolean",
-                  "object"
+                "anyOf": [
+                  {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "bus": {
+                        "type": [
+                          "string",
+                          "number"
+                        ]
+                      },
+                      "val": {
+                        "type": [
+                          "string",
+                          "number"
+                        ]
+                      },
+                      "label": {
+                        "type": [
+                          "string",
+                          "number"
+                        ]
+                      },
+                      "fill": {
+                        "type": "string",
+                        "maxLength": 128
+                      }
+                    }
+                  }
                 ]
               },
               "at": {
                 "oneOf": [
                   {
-                    "type": "array"
+                    "type": "array",
+                    "items": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "at": {
+                              "type": [
+                                "number",
+                                "string"
+                              ]
+                            },
+                            "fill": {
+                              "type": "string",
+                              "maxLength": 128
+                            }
+                          },
+                          "additionalProperties": {
+                            "anyOf": [
+                              {
+                                "type": [
+                                  "string",
+                                  "number",
+                                  "boolean"
+                                ]
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "bus": {
+                                    "type": [
+                                      "string",
+                                      "number"
+                                    ]
+                                  },
+                                  "val": {
+                                    "type": [
+                                      "string",
+                                      "number"
+                                    ]
+                                  },
+                                  "label": {
+                                    "type": [
+                                      "string",
+                                      "number"
+                                    ]
+                                  },
+                                  "fill": {
+                                    "type": "string",
+                                    "maxLength": 128
+                                  }
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
                   },
                   {
-                    "type": "object"
+                    "type": "object",
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": [
+                            "string",
+                            "number",
+                            "boolean"
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "bus": {
+                              "type": [
+                                "string",
+                                "number"
+                              ]
+                            },
+                            "val": {
+                              "type": [
+                                "string",
+                                "number"
+                              ]
+                            },
+                            "label": {
+                              "type": [
+                                "string",
+                                "number"
+                              ]
+                            },
+                            "fill": {
+                              "type": "string",
+                              "maxLength": 128
+                            }
+                          }
+                        }
+                      ]
+                    }
                   }
                 ]
               },
               "fill": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 128
               },
               "stroke": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 128
               }
             }
           }
@@ -1882,7 +2111,8 @@
             "type": "string"
           },
           "color": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 128
           },
           "dash": {
             "oneOf": [
@@ -1891,7 +2121,8 @@
                 "exclusiveMinimum": 0
               },
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 128
               }
             ]
           }
@@ -1930,7 +2161,13 @@
             "type": "string"
           },
           "color": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 128
+          },
+          "fill": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "optional translucent vertical highlight fill across the span window"
           }
         }
       }
@@ -1958,7 +2195,8 @@
             ]
           },
           "color": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 128
           },
           "dash": {
             "oneOf": [
@@ -1967,12 +2205,397 @@
                 "exclusiveMinimum": 0
               },
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 128
               }
             ]
           }
         }
       }
+    },
+    "bits": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 256,
+      "description": "bitfield mode: register width in bits (1..256)"
+    },
+    "lanes": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 16,
+      "description": "bitfield mode: number of stacked rows per register (1..16)"
+    },
+    "msbFirst": {
+      "type": "boolean",
+      "description": "bitfield mode: MSB on the left (default true) or LSB on the left (false)"
+    },
+    "order": {
+      "enum": [
+        "msb",
+        "lsb"
+      ],
+      "description": "bitfield mode: packing order for sequential width fields (default msb)"
+    },
+    "bitWidth": {
+      "type": "number",
+      "minimum": 10,
+      "maximum": 80,
+      "description": "bitfield mode: column width per bit in px (10..80)"
+    },
+    "legend": {
+      "type": "boolean",
+      "description": "bitfield mode: render a field description table below the diagram"
+    },
+    "fields": {
+      "type": "array",
+      "minItems": 1,
+      "description": "bitfield mode: field list for a single register (all explicit range or all sequential width)",
+      "oneOf": [
+        {
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "oneOf": [
+              {
+                "required": [
+                  "range"
+                ]
+              },
+              {
+                "required": [
+                  "bits"
+                ]
+              }
+            ],
+            "properties": {
+              "name": {
+                "type": [
+                  "string",
+                  "number",
+                  "null"
+                ]
+              },
+              "label": {
+                "type": [
+                  "string",
+                  "number",
+                  "null"
+                ]
+              },
+              "access": {
+                "type": "string",
+                "description": "access mode badge (e.g. RW, RO, WO, W1C)"
+              },
+              "reset": {
+                "type": [
+                  "string",
+                  "number"
+                ],
+                "description": "reset value annotation"
+              },
+              "attr": {
+                "oneOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": [
+                        "string",
+                        "number"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "desc": {
+                "type": "string",
+                "description": "field description (shown in hover tooltip and optional legend)"
+              },
+              "reserved": {
+                "type": "boolean"
+              },
+              "type": {
+                "enum": [
+                  "box",
+                  "reg",
+                  "op",
+                  "gate",
+                  "muted"
+                ]
+              },
+              "fill": {
+                "type": "string",
+                "maxLength": 128
+              },
+              "stroke": {
+                "type": "string",
+                "maxLength": 128
+              },
+              "dash": {
+                "oneOf": [
+                  {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  {
+                    "type": "string",
+                    "maxLength": 128
+                  }
+                ]
+              },
+              "rotate": {
+                "type": "boolean",
+                "description": "rotate narrow field label vertically by -90 deg"
+              },
+              "bits": {
+                "type": "string",
+                "pattern": "^\\s*(?:\\[\\s*\\d+(?:\\s*:\\s*\\d+)?\\s*\\]|\\d+(?:\\s*:\\s*\\d+)?)\\s*$",
+                "description": "explicit bit range like '31:24' or '0'"
+              },
+              "range": {
+                "oneOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 255
+                  },
+                  {
+                    "type": "string",
+                    "pattern": "^\\s*(?:\\[\\s*\\d+(?:\\s*:\\s*\\d+)?\\s*\\]|\\d+(?:\\s*:\\s*\\d+)?)\\s*$"
+                  }
+                ],
+                "description": "explicit bit range like '31:24' or bit index 0..255"
+              }
+            }
+          }
+        },
+        {
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "oneOf": [
+              {
+                "required": [
+                  "width"
+                ]
+              },
+              {
+                "required": [
+                  "bits"
+                ]
+              }
+            ],
+            "properties": {
+              "name": {
+                "type": [
+                  "string",
+                  "number",
+                  "null"
+                ]
+              },
+              "label": {
+                "type": [
+                  "string",
+                  "number",
+                  "null"
+                ]
+              },
+              "access": {
+                "type": "string",
+                "description": "access mode badge (e.g. RW, RO, WO, W1C)"
+              },
+              "reset": {
+                "type": [
+                  "string",
+                  "number"
+                ],
+                "description": "reset value annotation"
+              },
+              "attr": {
+                "oneOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": [
+                        "string",
+                        "number"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "desc": {
+                "type": "string",
+                "description": "field description (shown in hover tooltip and optional legend)"
+              },
+              "reserved": {
+                "type": "boolean"
+              },
+              "type": {
+                "enum": [
+                  "box",
+                  "reg",
+                  "op",
+                  "gate",
+                  "muted"
+                ]
+              },
+              "fill": {
+                "type": "string",
+                "maxLength": 128
+              },
+              "stroke": {
+                "type": "string",
+                "maxLength": 128
+              },
+              "dash": {
+                "oneOf": [
+                  {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  {
+                    "type": "string",
+                    "maxLength": 128
+                  }
+                ]
+              },
+              "rotate": {
+                "type": "boolean",
+                "description": "rotate narrow field label vertically by -90 deg"
+              },
+              "bits": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 256,
+                "description": "sequential field width in bits (1..256)"
+              },
+              "width": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 256,
+                "description": "sequential field width in bits (1..256)"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "registers": {
+      "description": "bitfield mode: list or mapping of stacked registers",
+      "oneOf": [
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "fields"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "label": {
+                "type": [
+                  "string",
+                  "number"
+                ]
+              },
+              "offset": {
+                "type": [
+                  "string",
+                  "number"
+                ]
+              },
+              "bits": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 256
+              },
+              "lanes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 16
+              },
+              "msbFirst": {
+                "type": "boolean"
+              },
+              "order": {
+                "enum": [
+                  "msb",
+                  "lsb"
+                ]
+              },
+              "fields": {
+                "$ref": "#/properties/fields"
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "fields"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "label": {
+                "type": [
+                  "string",
+                  "number"
+                ]
+              },
+              "offset": {
+                "type": [
+                  "string",
+                  "number"
+                ]
+              },
+              "bits": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 256
+              },
+              "lanes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 16
+              },
+              "msbFirst": {
+                "type": "boolean"
+              },
+              "order": {
+                "enum": [
+                  "msb",
+                  "lsb"
+                ]
+              },
+              "fields": {
+                "$ref": "#/properties/fields"
+              }
+            }
+          }
+        }
+      ]
     },
     "modules": {
       "type": "object",
@@ -2091,6 +2714,46 @@
               "required": [
                 "arrows"
               ]
+            },
+            {
+              "required": [
+                "bits"
+              ]
+            },
+            {
+              "required": [
+                "lanes"
+              ]
+            },
+            {
+              "required": [
+                "msbFirst"
+              ]
+            },
+            {
+              "required": [
+                "order"
+              ]
+            },
+            {
+              "required": [
+                "bitWidth"
+              ]
+            },
+            {
+              "required": [
+                "legend"
+              ]
+            },
+            {
+              "required": [
+                "fields"
+              ]
+            },
+            {
+              "required": [
+                "registers"
+              ]
             }
           ]
         }
@@ -2182,6 +2845,46 @@
             {
               "required": [
                 "arrows"
+              ]
+            },
+            {
+              "required": [
+                "bits"
+              ]
+            },
+            {
+              "required": [
+                "lanes"
+              ]
+            },
+            {
+              "required": [
+                "msbFirst"
+              ]
+            },
+            {
+              "required": [
+                "order"
+              ]
+            },
+            {
+              "required": [
+                "bitWidth"
+              ]
+            },
+            {
+              "required": [
+                "legend"
+              ]
+            },
+            {
+              "required": [
+                "fields"
+              ]
+            },
+            {
+              "required": [
+                "registers"
               ]
             }
           ]
@@ -2275,9 +2978,205 @@
               "required": [
                 "transitions"
               ]
+            },
+            {
+              "required": [
+                "bits"
+              ]
+            },
+            {
+              "required": [
+                "lanes"
+              ]
+            },
+            {
+              "required": [
+                "msbFirst"
+              ]
+            },
+            {
+              "required": [
+                "order"
+              ]
+            },
+            {
+              "required": [
+                "bitWidth"
+              ]
+            },
+            {
+              "required": [
+                "legend"
+              ]
+            },
+            {
+              "required": [
+                "fields"
+              ]
+            },
+            {
+              "required": [
+                "registers"
+              ]
             }
           ]
         }
+      }
+    },
+    {
+      "if": {
+        "anyOf": [
+          {
+            "properties": {
+              "mode": {
+                "const": "bitfield"
+              }
+            },
+            "required": [
+              "mode"
+            ]
+          },
+          {
+            "required": [
+              "bits"
+            ]
+          },
+          {
+            "required": [
+              "lanes"
+            ]
+          },
+          {
+            "required": [
+              "msbFirst"
+            ]
+          },
+          {
+            "required": [
+              "order"
+            ]
+          },
+          {
+            "required": [
+              "bitWidth"
+            ]
+          },
+          {
+            "required": [
+              "legend"
+            ]
+          },
+          {
+            "required": [
+              "fields"
+            ]
+          },
+          {
+            "required": [
+              "registers"
+            ]
+          }
+        ]
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "inputs"
+              ]
+            },
+            {
+              "required": [
+                "outputs"
+              ]
+            },
+            {
+              "required": [
+                "blocks"
+              ]
+            },
+            {
+              "required": [
+                "nets"
+              ]
+            },
+            {
+              "required": [
+                "types"
+              ]
+            },
+            {
+              "required": [
+                "clock"
+              ]
+            },
+            {
+              "required": [
+                "modules"
+              ]
+            },
+            {
+              "required": [
+                "states"
+              ]
+            },
+            {
+              "required": [
+                "transitions"
+              ]
+            },
+            {
+              "required": [
+                "time"
+              ]
+            },
+            {
+              "required": [
+                "signals"
+              ]
+            },
+            {
+              "required": [
+                "markers"
+              ]
+            },
+            {
+              "required": [
+                "spans"
+              ]
+            },
+            {
+              "required": [
+                "arrows"
+              ]
+            }
+          ]
+        },
+        "allOf": [
+          {
+            "anyOf": [
+              {
+                "required": [
+                  "fields"
+                ]
+              },
+              {
+                "required": [
+                  "registers"
+                ]
+              }
+            ]
+          },
+          {
+            "not": {
+              "required": [
+                "fields",
+                "registers"
+              ]
+            }
+          }
+        ]
       }
     }
   ]

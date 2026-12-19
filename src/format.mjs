@@ -3,9 +3,10 @@
 import YAML from 'yaml';
 import { REGISTRY } from './registry.mjs';
 import {
-  TOP_ORDER, DATAPATH_KEYS, FSM_KEYS, TIMING_KEYS, TIME_KEYS, SIGNAL_KEYS, MARKER_KEYS, SPAN_KEYS, ARROW_KEYS,
+  TOP_ORDER, DATAPATH_KEYS, FSM_KEYS, TIMING_KEYS, BITFIELD_KEYS, REGISTER_KEYS, FIELD_KEYS,
+  TIME_KEYS, SIGNAL_KEYS, MARKER_KEYS, SPAN_KEYS, ARROW_KEYS,
   MODULE_KEYS, LAYOUT_KEYS, GROUP_KEYS, STATE_KEYS,
-  COMMON_KEYS, TYPE_COMMON_KEYS, SIDES, sideOf, lev, fmtPath, badName, okWidth,
+  COMMON_KEYS, TYPE_COMMON_KEYS, SIDES, sideOf, lev, fmtPath, badName, okWidth, splitTopLevelCommas,
 } from './grammar.mjs';
 
 const scalarKey = (pair) => (YAML.isScalar(pair.key) && typeof pair.key.value === 'string' ? pair.key.value : null);
@@ -184,7 +185,8 @@ function endpointIndex(root, resolve, modules, transition) {
       } else if (YAML.isMap(modules.get(type))) ios(modules.get(type), prefix);
       else if (resolved) {
         const entry = REGISTRY[resolved.base];
-        if (clock && clock !== 'implicit' && args.clk !== false && entry.options.clk) args.clk = true;
+        if (clock === 'implicit' && entry.options.clk) args.clk = false;
+        else if (clock && clock !== 'implicit' && args.clk !== false && entry.options.clk) args.clk = true;
         for (const name of Object.values(entry.ports(args)).flat()) add(prefix + name);
       }
     }
@@ -228,9 +230,10 @@ function objectNet(item) {
   return `${src} -> ${targets.join(', ')}${tail ? ' : ' + tail : ''}`;
 }
 
+const STYLE_WORDS = ['dashed', 'bidir', 'thick'];
+
 function normalizeStyle(body) {
-  return body
-    .split(',')
+  return splitTopLevelCommas(body)
     .map((x) => x.trim().replace(/\s*=\s*/, '='))
     .filter(Boolean)
     .join(', ');
@@ -240,7 +243,11 @@ function normalizeConnectionString(str, isTransition, lookup, report) {
   const alternate = lookup && !str.includes('->') && str.split('=>').length === 2;
   const endpoint = ref => lookup ? repairEndpoint(ref, lookup, report) : ref;
   let style = null;
-  const stripped = (alternate ? str.replace('=>', '->') : str).replace(/\s*\{([^{}]*)\}\s*$/, (_, body) => {
+  const stripped = (alternate ? str.replace('=>', '->') : str).replace(/\s*\{([^{}]*)\}\s*$/, (all, body, off, whole) => {
+    const items = splitTopLevelCommas(body).map((x) => x.trim()).filter(Boolean);
+    // Match spec.mjs: after ': label', braces without style words are label text (e.g. Verilog {hdr, data}).
+    if (whole.slice(0, off).replace(/\[[^\]]*\]/g, '').includes(':')
+      && !items.some((it) => STYLE_WORDS.includes(it) || /^colou?r\s*=/.test(it))) return all;
     style = normalizeStyle(body);
     return '';
   });
@@ -295,10 +302,13 @@ function normalizeConnections(seq, sectionName, path, fixes, lookup) {
 
 function rootKeys(root) {
   const mode = string(value(root, 'mode'));
-  const timing = mode === 'timing' || (mode !== 'datapath' && mode !== 'fsm' && TIMING_KEYS.some(k => getPair(root, k)));
-  if (timing) return TOP_ORDER.filter(k => !DATAPATH_KEYS.includes(k) && !FSM_KEYS.includes(k));
-  const fsm = mode === 'fsm' || (mode !== 'datapath' && FSM_KEYS.some(k => getPair(root, k)));
-  return TOP_ORDER.filter(k => !TIMING_KEYS.includes(k) && !(fsm ? DATAPATH_KEYS : FSM_KEYS).includes(k));
+  const fsm = mode === 'fsm' || (!mode && FSM_KEYS.some(k => getPair(root, k)));
+  if (fsm) return TOP_ORDER.filter(k => !DATAPATH_KEYS.includes(k) && !TIMING_KEYS.includes(k) && !BITFIELD_KEYS.includes(k));
+  const timing = mode === 'timing' || (!mode && TIMING_KEYS.some(k => getPair(root, k)));
+  if (timing) return TOP_ORDER.filter(k => !DATAPATH_KEYS.includes(k) && !FSM_KEYS.includes(k) && !BITFIELD_KEYS.includes(k));
+  const bitfield = mode === 'bitfield' || (!mode && BITFIELD_KEYS.some(k => getPair(root, k)));
+  if (bitfield) return TOP_ORDER.filter(k => !DATAPATH_KEYS.includes(k) && !FSM_KEYS.includes(k) && !TIMING_KEYS.includes(k));
+  return TOP_ORDER.filter(k => !FSM_KEYS.includes(k) && !TIMING_KEYS.includes(k) && !BITFIELD_KEYS.includes(k));
 }
 
 function formatScope(root, path, fix, fixes, parentTypes = new Map(), modules = new Map()) {
@@ -359,11 +369,25 @@ function formatScope(root, path, fix, fixes, parentTypes = new Map(), modules = 
     }
     const timeMap = value(root, 'time');
     if (!path.length && YAML.isMap(timeMap)) fixKeyTypos(timeMap, TIME_KEYS, ['time'], fixes);
-    for (const [section, valid] of [['markers', MARKER_KEYS], ['spans', SPAN_KEYS], ['arrows', ARROW_KEYS]]) {
+    for (const [section, valid] of [['markers', MARKER_KEYS], ['spans', SPAN_KEYS], ['arrows', ARROW_KEYS], ['fields', FIELD_KEYS]]) {
       const seq = value(root, section);
       if (!path.length && YAML.isSeq(seq)) seq.items.forEach((it, idx) => {
         if (YAML.isMap(it)) fixKeyTypos(it, valid, [section, idx], fixes);
       });
+    }
+    const regs = value(root, 'registers');
+    if (!path.length && (YAML.isSeq(regs) || YAML.isMap(regs))) {
+      const regItems = YAML.isSeq(regs)
+        ? regs.items.map((it, idx) => [idx, it])
+        : entries(regs).map((p) => [scalarKey(p), p.value]);
+      for (const [rk, rv] of regItems) {
+        if (!YAML.isMap(rv)) continue;
+        fixKeyTypos(rv, REGISTER_KEYS, ['registers', rk], fixes);
+        const fseq = value(rv, 'fields');
+        if (YAML.isSeq(fseq)) fseq.items.forEach((it, idx) => {
+          if (YAML.isMap(it)) fixKeyTypos(it, FIELD_KEYS, ['registers', rk, 'fields', idx], fixes);
+        });
+      }
     }
   }
   for (const section of ['nets', 'transitions']) {

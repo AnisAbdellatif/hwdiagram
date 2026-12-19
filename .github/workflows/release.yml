@@ -40,7 +40,8 @@ jobs:
           set -euo pipefail
           if [ "$REF_TYPE" = tag ]; then
             tag=$REF_NAME
-            [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::bad tag $tag" >&2; exit 1; }
+            semver='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+            [[ $tag =~ $semver ]] || { echo "::error::bad tag $tag" >&2; exit 1; }
             version=$(scripts/check-version.sh "$tag")
           else
             version=$(scripts/check-version.sh)   # dry run: the manifests are the truth
@@ -79,11 +80,18 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run validate:examples
-      - run: npm run typecheck
-      - name: Pack npm tarball
+      - name: Render all examples (SVG + PNG) and verify tracked outputs
         run: |
+          set -euo pipefail
+          node bin/hwdiagram.mjs render examples/*.yaml --png
+          git diff --exit-code 'examples/*.svg'
+      - run: npm run typecheck
+      - name: Pack and smoke-test npm tarball
+        run: |
+          set -euo pipefail
           mkdir -p dist
           npm pack --pack-destination dist
+          scripts/smoke-pack.sh dist/*.tgz
           npm publish dist/*.tgz --dry-run --tag dry-run
       - uses: actions/upload-artifact@v7
         with:
@@ -93,7 +101,7 @@ jobs:
 
   publish:
     # Only a pushed tag publishes; workflow_dispatch stops after the build.
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: [plan, build]
     runs-on: ubuntu-latest
     permissions:
@@ -129,7 +137,7 @@ jobs:
           gh release edit "$TAG" --draft=false
 
   npm:
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: [plan, publish]
     runs-on: ubuntu-latest
     environment: npm
@@ -160,10 +168,29 @@ jobs:
           else
             pre=${VERSION#*-}
             dist_tag=${pre%%.*}
-            [[ $dist_tag =~ ^[0-9]+$ ]] && dist_tag=next
+            # Reject empty, reserved `latest`, and SemVer-range-compatible tags (digits, `x`/`X`, `v<digit|x>`)
+            if [[ ! $dist_tag =~ ^[A-Za-z][A-Za-z0-9-]*$ || ${dist_tag,,} == latest || ${dist_tag,,} == x || $dist_tag =~ ^[vV]([0-9]|[xX]) ]]; then
+              dist_tag=next
+            fi
           fi
           npm publish dist/*.tgz --tag "$dist_tag" --access public
+          tags_json=""
+          published=""
+          latest=""
+          for _ in 1 2 3; do
+            tags_json=$(npm view hwdiagram dist-tags --json 2>/dev/null || true)
+            if [ -n "$tags_json" ]; then
+              published=$(TAGS_JSON="$tags_json" DIST_TAG="$dist_tag" node -e 'const t = JSON.parse(process.env.TAGS_JSON); console.log(t[process.env.DIST_TAG] ?? "");' 2>/dev/null || true)
+              latest=$(TAGS_JSON="$tags_json" node -e 'const t = JSON.parse(process.env.TAGS_JSON); console.log(t.latest ?? "");' 2>/dev/null || true)
+              if [ "$published" = "$VERSION" ]; then break; fi
+            fi
+            sleep 3
+          done
+          echo "npm dist-tags.$dist_tag=$published latest=$latest"
+          [ -n "$tags_json" ] || { echo "::error::failed to query npm dist-tags after publish" >&2; exit 1; }
+          [ "$published" = "$VERSION" ] || { echo "::error::expected npm dist-tags.$dist_tag=$VERSION, got '$published'" >&2; exit 1; }
           if [ "$PRERELEASE" = false ]; then
-            latest=$(npm view hwdiagram dist-tags.latest || true)
-            echo "npm dist-tags.latest=$latest"
+            [ "$latest" = "$VERSION" ] || { echo "::error::expected npm dist-tags.latest=$VERSION, got '$latest'" >&2; exit 1; }
+          else
+            [ "$latest" != "$VERSION" ] || { echo "::error::prerelease $VERSION became npm dist-tags.latest" >&2; exit 1; }
           fi

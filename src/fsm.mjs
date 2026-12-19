@@ -1,5 +1,5 @@
 // Draw an ELK-laid-out FSM graph as a textbook-style state diagram SVG.
-import { measure, extraH } from './measure.mjs';
+import { DEFAULT_THEME, measure, extraH } from './measure.mjs';
 import { svgContext, idOf, rotBounds } from './svg.mjs';
 
 // Normalize tangent vector to a readable angle in [-90, 90) degrees (never upside-down; vertical reads bottom-to-top).
@@ -140,9 +140,10 @@ export function renderFsmSvg(g, model, info = {}, opts = {}) {
     const st = tr.style, nm = `${tr.from} -> ${tr.to}${tr.label ? `: ${tr.label}` : ''}`;
     const col = st?.color ? esc(st.color) : t.stroke;
     const wd = st?.thick ? t.bus : t.wire;
+    const size = 9 + 1.5 * Math.max(0, Number(wd) - DEFAULT_THEME.wire);
     const dash = st?.dashed ? ' stroke-dasharray="4 3"' : '';
-    const mStart = st?.bidir ? ` marker-start="url(#${marker(col, true)})"` : '';
-    return S`stroke="${col}" stroke-width="${Number(wd)}"${dash} stroke-linejoin="round"${mStart} marker-end="url(#${marker(col)})"`
+    const mStart = st?.bidir ? ` marker-start="url(#${marker(col, true, size)})"` : '';
+    return S`stroke="${col}" stroke-width="${Number(wd)}"${dash} stroke-linejoin="round"${mStart} marker-end="url(#${marker(col, false, size)})"`
       + ` id="${idOf('transition', tr.index)}" class="hwdiagram-transition" data-name="${esc(nm)}"><title>${esc(nm)}</title></path>`;
   };
   const len = ([a, b]) => Math.hypot(b.x - a.x, b.y - a.y);

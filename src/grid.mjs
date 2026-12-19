@@ -1,6 +1,7 @@
 // FSM layout (layout.engine: grid): states on grid cells placed by seeded simulated annealing, transitions as
 // straight lines or arcs, self-loops on the freest side, labels placed greedily. Returns layoutDot's graph shape.
 import { measure, extraH } from './measure.mjs';
+import { stateLayer } from './dot.mjs';
 
 const rng = (seed) => () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 const cross = (a, b, c, d) => {   // proper segment intersection
@@ -17,7 +18,10 @@ const THRU = Q(8), CROSS = Q(5), OUTSIDER = Q(12);
  * final drawing = 1); vert: columns become rows in the final drawing. full: recompute the whole cost every move (test hook).
  */
 function place(n, links, initial, groups, layer, { ux, uy, vert }, full) {
-  const C = Math.ceil(Math.sqrt(2 * n)) + 1;
+  const distinctStages = new Set(layer.filter((l) => typeof l === 'number')).size;
+  const hasFirst = layer.includes('first'), hasLast = layer.includes('last');
+  const minCols = distinctStages + (hasFirst ? 1 : 0) + (hasLast ? 1 : 0);
+  const C = Math.max(Math.ceil(Math.sqrt(2 * n)) + 1, minCols + 1);
   const pairs = [...new Set(links.map(([a, b]) => (a < b ? `${a}|${b}` : `${b}|${a}`)))].map((k) => k.split('|').map(Number));
   const np = pairs.length, PA = pairs.map((p) => p[0]), PB = pairs.map((p) => p[1]);
   const pairsOf = Array.from({ length: n }, () => []), linksOf = Array.from({ length: n }, () => []);
@@ -48,13 +52,50 @@ function place(n, links, initial, groups, layer, { ux, uy, vert }, full) {
     return o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0 ? CROSS : 0;
   };
   const fwdT = ([a, b]) => { const d = X[b] - X[a]; return Q(d < 0 ? 0.25 : -0.3 * d / (1 + Math.min(depth[a], 9))); };   // early edges read forward
-  const glob = () => {   // O(n) terms: extent, aspect, area, initial at the reading start, layer hints, group contiguity
+  // Pre-bucket numeric layers once so glob() computes exact inter-layer violation cost in O(n + K*C) instead of O(n^2)
+  const numLayerBuckets = (() => {
+    const byVal = new Map();
+    for (let i = 0; i < n; i++) {
+      if (typeof layer[i] !== 'number') continue;
+      let list = byVal.get(layer[i]);
+      if (!list) byVal.set(layer[i], list = []);
+      list.push(i);
+    }
+    return [...byVal.entries()].sort((a, b) => a[0] - b[0]).map(([, list]) => list);
+  })();
+  const bitCnt = new Int32Array(C + 1);
+  const bitSum = new Int32Array(C + 1);
+  const glob = () => {   // O(n log C) terms: extent, aspect, area, initial at the reading start, layer hints, group contiguity
     let c0 = 1e9, c1 = -1e9, r0 = 1e9, r1 = -1e9;
     for (let i = 0; i < n; i++) { c0 = Math.min(c0, col[i]); c1 = Math.max(c1, col[i]); r0 = Math.min(r0, row[i]); r1 = Math.max(r1, row[i]); }
     const W = (c1 - c0) * ux + ux, H = (r1 - r0) * uy + uy, ar = vert ? H / W : W / H;
     let s = Q(0.15 * W * H + 4 * Math.max(0, Math.log(ar / 1.9), Math.log(1.2 / ar)));
     if (initial >= 0) s += Q(3 * ((col[initial] - c0) + 0.3 * (row[initial] - r0)));
-    for (let i = 0; i < n; i++) if (layer[i]) s += Q(6 * (layer[i] === 'first' ? col[i] - c0 : c1 - col[i]));
+    for (let i = 0; i < n; i++) {
+      if (layer[i] === 'first') s += Q(6 * (col[i] - c0));
+      else if (layer[i] === 'last') s += Q(6 * (c1 - col[i]));
+    }
+    if (numLayerBuckets.length >= 2) {
+      bitCnt.fill(0);
+      bitSum.fill(0);
+      let violSum = 0;
+      for (let b = 0; b < numLayerBuckets.length; b++) {
+        const bucket = numLayerBuckets[b];
+        if (b > 0) {
+          for (let k = 0; k < bucket.length; k++) {
+            const cj = col[bucket[k]];
+            let geCnt = 0, geSum = 0;
+            for (let x = C - cj; x > 0; x -= x & -x) { geCnt += bitCnt[x]; geSum += bitSum[x]; }
+            violSum += geSum + (1 - cj) * geCnt;
+          }
+        }
+        for (let k = 0; k < bucket.length; k++) {
+          const ci = col[bucket[k]];
+          for (let x = C - ci; x <= C; x += x & -x) { bitCnt[x]++; bitSum[x] += ci; }
+        }
+      }
+      if (violSum > 0) s += Q(6 * violSum);
+    }
     groups.forEach((g, k) => {   // contiguous groups: no outsider inside the members' bbox
       let gx0 = 1e9, gx1 = -1e9, gy0 = 1e9, gy1 = -1e9;
       for (const m of g) { gx0 = Math.min(gx0, col[m]); gx1 = Math.max(gx1, col[m]); gy0 = Math.min(gy0, row[m]); gy1 = Math.max(gy1, row[m]); }
@@ -159,11 +200,26 @@ export function layoutGrid(model, size, f, dir, test = {}) {
 
   // ---------- 1. placement (canonical frame), then map cells to the drawing direction ----------
   const vert = dir === 'DOWN' || dir === 'UP', flip = dir === 'LEFT' || dir === 'UP';
-  const HG = 90, VG = 80;   // minimum gaps between cells (room for labels / loops)
+  const lay = model.layout ?? {};
+  const DENS = { compact: [64, 58], normal: [90, 80], wide: [124, 108] };
+  const [dHG, dVG] = DENS[lay.density] ?? DENS.normal;
+  const HG = lay.spacing != null ? Math.max(40, Math.round(lay.spacing * 1.5)) : dHG;
+  const VG = lay.spacing != null ? Math.max(36, Math.round(lay.spacing * 1.35)) : dVG;   // minimum gaps between cells (room for labels / loops)
   const avg = (k) => sizes.reduce((s, z) => s + z[k], 0) / n, ratio = (avg(0) + HG) / (avg(1) + VG);
-  const layer = names.map((nm) => model.states[nm].layer);
+  const layer = names.map((nm) => stateLayer(model, model.states[nm]));
   const cells = place(n, links, names.findIndex((nm) => model.states[nm].initial), groupList.map((G) => G.mem), layer,
     vert ? { ux: 1, uy: ratio, vert } : { ux: ratio, uy: 1, vert }, test.fullCost);
+  const warnings = [];
+  for (let i = 0; i < n; i++) {
+    if (typeof layer[i] !== 'number') continue;
+    for (let j = 0; j < n; j++) {
+      if (typeof layer[j] === 'number' && layer[i] < layer[j] && cells[i][0] >= cells[j][0]) {
+        warnings.push({ code: 'layout-relaxed', severity: 'warning', message: `layer ${layer[j]} is not laid out after layer ${layer[i]} in grid layout`, path: 'layout', line: null, col: null });
+        break;
+      }
+    }
+    if (warnings.length) break;
+  }
   const maxC = Math.max(...cells.map((p) => p[0]));
   const pos = cells.map(([c, r]) => { const fc = flip ? maxC - c : c; return vert ? [r, fc] : [fc, r]; });
 
@@ -277,7 +333,7 @@ export function layoutGrid(model, size, f, dir, test = {}) {
     let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
     const add = (b) => { x0 = Math.min(x0, b.x0); x1 = Math.max(x1, b.x1); y0 = Math.min(y0, b.y0); y1 = Math.max(y1, b.y1); };
     for (const m of G.mem) add(box(nodes[m]));
-    for (const l of loops) if (G.mem.includes(idx.get(l.nd.name))) { add(l.lab); for (const p of l.pts) add({ x0: p.x, x1: p.x, y0: p.y, y1: p.y }); }
+    for (const l of loops) if (G.mem.includes(idx.get(l.nd.name))) { if (l.tr.label) add(l.lab); for (const p of l.pts) add({ x0: p.x, x1: p.x, y0: p.y, y1: p.y }); }
     for (const [h, b] of boxes) if (up(h).includes(G.g)) add({ x0: b.x, x1: b.x + b.width, y0: b.y, y1: b.y + b.height });
     const top = padTop(G.g);
     boxes.set(G.g, { id: G.g, x: x0 - 18, y: y0 - top, width: x1 - x0 + 36, height: y1 - y0 + 18 + top, group: model.groups[G.g] });
@@ -311,7 +367,7 @@ export function layoutGrid(model, size, f, dir, test = {}) {
 
   const center = (b) => ({ x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2, width: 0, height: 0 });
   return {
-    id: 'root', mode: 'fsm',
+    id: 'root', mode: 'fsm', engine: 'grid', warnings,
     children: nodes.map((nd) => ({ id: nd.name, x: nd.cx - nd.w / 2, y: nd.cy - nd.h / 2, width: nd.w, height: nd.h, state: nd.s })),
     groups,
     edges: [...routed.map((e) => ({ id: `t${e.i}`, transition: e.tr, curve: e.P, ...(labOf.get(e) && { labels: [center(labOf.get(e))] }) })),

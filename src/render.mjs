@@ -3,6 +3,7 @@ import { DEFAULT_THEME, measure, extraH } from './measure.mjs';
 import { REGISTRY } from './registry.mjs';
 import { renderFsmSvg } from './fsm.mjs';
 import { renderTimingSvg } from './timing.mjs';
+import { renderBitfieldSvg } from './bitfield.mjs';
 import { svgContext, idOf, num } from './svg.mjs';
 
 export { DEFAULT_THEME };
@@ -11,8 +12,9 @@ export { DEFAULT_THEME };
 export function renderSvg(g, model, info = {}, opts = {}) {
   if (model.mode === 'fsm') return renderFsmSvg(g, model, info, opts);
   if (model.mode === 'timing') return renderTimingSvg(g, model, info, opts);
+  if (model.mode === 'bitfield') return renderBitfieldSvg(g, model, info, opts);
   const cx = svgContext(model, info), { S, esc, t, f, fs, bb, ext, sw, paint, text, el, marker } = cx;
-  const line = (ax, ay, bx, by, w = t.wire) => (Math.hypot(bx - ax, by - ay) < 0.5 ? '' : S`<line x1="${ax}" y1="${ay}" x2="${bx}" y2="${by}" ${sw(w)}/>`);
+  const line = (ax, ay, bx, by, w = t.wire, b) => (Math.hypot(bx - ax, by - ay) < 0.5 ? '' : S`<line x1="${ax}" y1="${ay}" x2="${bx}" y2="${by}" ${sw(w, b)}/>`);
   const anchors = new Map();
   const pk = (p) => `${num(p.x)},${num(p.y)}`;
   function anchor(p, x, y) {
@@ -99,7 +101,7 @@ export function renderSvg(g, model, info = {}, opts = {}) {
     // Keep the standard wire marker and grow both dimensions for wider strokes.
     const size = 9 + 1.5 * Math.max(0, wd - DEFAULT_THEME.wire);
     const mStart = st?.bidir ? ` marker-start="url(#${marker(col, true, size)})"` : '';
-    if (hops) for (const [a, b] of segs) wires.push({ a, b, col, wd: Number(wd), dash, src: e.net.from });
+    if (hops) for (const [a, b] of segs) wires.push({ a, b, col, wd: Number(wd), dash, src: `${e.net.from}${e.net.fromSlice ?? ''}` });
     const nn = `${e.net.from}${e.net.fromSlice ?? ''} -> ${e.net.to}${e.net.toSlice ?? ''}`;
     if (d) body += `<path d="${d}" fill="none" ${style}${mStart} marker-end="url(#${marker(col, false, size)})" id="${idOf('net', e.id)}" class="hwdiagram-net" data-name="${esc(nn)}"><title>${esc(nn)}</title></path>`;
     for (const j of e.junctionPoints ?? []) if (!dots.has(pk(j))) { dots.add(pk(j)); body += S`<circle cx="${j.x}" cy="${j.y}" r="3.2" fill="${col}"/>`; }
@@ -113,6 +115,29 @@ export function renderSvg(g, model, info = {}, opts = {}) {
       (groups.get(key) ?? groups.set(key, { net: e.net, segs: [] }).get(key)).segs.push(...segs);
     }
   }
+
+  // Effective painted background at (x, y): innermost enclosing opaque group fill, else canvas background.
+  const gs = g.groups ?? [];
+  const bgAt = (x, y) => {
+    for (let i = gs.length - 1; i >= 0; i--) {
+      const gn = gs[i], sh = gn.group.shape ?? 'rect';
+      let hit = false;
+      if (sh === 'circle' || sh === 'ellipse') {
+        const gcx = gn.x + gn.width / 2, gcy = gn.y + gn.height / 2;
+        const rx = sh === 'circle' ? Math.hypot(gn.width, gn.height) / 2 + 6 : gn.width / Math.SQRT2;
+        const ry = sh === 'circle' ? rx : gn.height / Math.SQRT2;
+        hit = ((x - gcx) / rx) ** 2 + ((y - gcy) / ry) ** 2 <= 1;
+      } else {
+        hit = x >= gn.x && x <= gn.x + gn.width && y >= gn.y && y <= gn.y + gn.height;
+      }
+      if (hit) {
+        const gf = gn.group.fill;
+        if (gf == null) return t.groupFill;
+        if (gf !== 'none' && gf !== 'transparent') return esc(gf);
+      }
+    }
+    return t.bg;
+  };
 
   // slice labels: one per bus endpoint, slice and end (source/sink), at the net's tap, where it leaves the wires it
   // shares with the endpoint's other slices. A label that still collides moves away from its tap and keeps a leader to it.
@@ -186,7 +211,7 @@ export function renderSvg(g, model, info = {}, opts = {}) {
       while (sliceBoxes.some((o) => overlaps(o, box)) || nodeBoxes.some((o) => overlaps(o, box))) { y += step; box = { ...box, y0: box.y0 + step, y1: box.y1 + step }; }
       resume.set(at, y);
       if (y !== y0) slices += line(pt.x, pt.y, a === 'end' ? box.x1 + 1 : box.x0 - 1, (box.y0 + box.y1) / 2, 0.6);
-      sliceBoxes.push(box); info.labels.push(box); slices += text(x, y, sl, { a, sz: f.mux, halo: true });
+      sliceBoxes.push(box); info.labels.push(box); slices += text(x, y, sl, { a, sz: f.mux, halo: bgAt((box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2) });
     }
   }
 
@@ -201,7 +226,7 @@ export function renderSvg(g, model, info = {}, opts = {}) {
       const x = v.a.x, y = h.a.y, key = pk({ x, y });
       if (h.src === v.src || !inside(x, h.a.x, h.b.x) || !inside(y, v.a.y, v.b.y) || hopAt.has(key) || dots.has(key)) continue;
       hopAt.add(key);
-      body += S`<line x1="${x - r}" y1="${y}" x2="${x + r}" y2="${y}" stroke="${t.bg}" stroke-width="${h.wd + 2}"/>`
+      body += S`<line x1="${x - r}" y1="${y}" x2="${x + r}" y2="${y}" stroke="${bgAt(x, y)}" stroke-width="${h.wd + 2}"/>`
         + S`<line x1="${x}" y1="${y - r - 1}" x2="${x}" y2="${y + r + 1}" stroke="${v.col}" stroke-width="${v.wd}"${v.dash}/>`
         + S`<path class="hwdiagram-hop" d="M${x - r} ${y}A${r} ${r} 0 0 1 ${x + r} ${y}" fill="none" stroke="${h.col}" stroke-width="${h.wd}"${h.dash}/>`;
     }
@@ -261,8 +286,9 @@ export function renderSvg(g, model, info = {}, opts = {}) {
       }
     }
     info.labels.push(best.box); labelGrid.add(best.box);
-    if (net.width > 1) slashes += best.horiz ? line(best.mx - 3, best.my + 6, best.mx + 3, best.my - 6, 1.2) : line(best.mx - 6, best.my + 3, best.mx + 6, best.my - 3, 1.2);
-    labels += text(best.tx, best.ty, str, { a: best.anchor, sz: f.bus, halo: true });
+    const slashStyle = net.style?.color ? { stroke: net.style.color } : net.role ? { stroke: t.muted } : undefined;
+    if (net.width > 1) slashes += best.horiz ? line(best.mx - 3, best.my + 6, best.mx + 3, best.my - 6, 1.2, slashStyle) : line(best.mx - 6, best.my + 3, best.mx + 6, best.my - 3, 1.2, slashStyle);
+    labels += text(best.tx, best.ty, str, { a: best.anchor, sz: f.bus, halo: bgAt((best.box.x0 + best.box.x1) / 2, (best.box.y0 + best.box.y1) / 2) });
   }
   body += slashes + labels + slices;
 

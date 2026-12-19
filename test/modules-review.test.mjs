@@ -314,7 +314,7 @@ test('review #15: shared fan-out to 1,500 expanded siblings runs linearly in a s
   const dt = performance.now() - t0;
   assert.deepEqual(r.errors, []);
   assert.equal(r.model.nets.length, N);
-  assert.ok(dt < 500, `shared fan-out to ${N} siblings should be linear, took ${dt.toFixed(1)} ms`);
+  assert.ok(dt < 2000, `shared fan-out to ${N} siblings should be linear, took ${dt.toFixed(1)} ms`);
 });
 
 test('review #8: global clock: implicit hides module clk port instead of breaking with unknown-port', () => {

@@ -1,0 +1,24 @@
+# yaml-language-server: $schema=../schema/hwdiagram.schema.json
+title: UART Peripheral Register Map
+caption: "32-bit CSR register layouts with explicit bit ranges, reserved hatches, access modes, and reset values"
+bits: 32
+legend: true
+registers:
+  - name: CTRL
+    offset: "0x00"
+    fields:
+      - {bits: "31:16", name: BAUD_DIV, access: RW, reset: "0x01B2", type: box, desc: "Baud rate clock divisor"}
+      - {bits: "11:8", name: FIFO_LVL, access: RW, reset: "0x4", type: op, desc: "RX FIFO interrupt watermark"}
+      - {bits: "3", name: IRQ_EN, access: RW, reset: 0, type: reg, desc: "Global interrupt enable"}
+      - {bits: "2", name: PARITY, access: RW, reset: 0, type: reg, desc: "Even parity enable"}
+      - {bits: "1", name: /RESET, access: RW, reset: 1, type: reg, desc: "Active-low peripheral reset"}
+      - {bits: "0", name: EN, access: RW, reset: 0, type: reg, desc: "UART transceiver enable"}
+  - name: STATUS
+    offset: "0x04"
+    fields:
+      - {bits: "31:24", name: VERSION, access: RO, reset: "0x12", type: op, desc: "IP core major/minor revision"}
+      - {bits: "15:8", name: RX_CNT, access: RO, reset: "0x00", type: box, desc: "Bytes queued in RX FIFO"}
+      - {bits: "3", name: OVF, access: W1C, reset: 0, type: gate, desc: "RX FIFO overflow (write 1 to clear)"}
+      - {bits: "2", name: TX_FULL, access: RO, reset: 0, type: op, desc: "TX FIFO full flag"}
+      - {bits: "1", name: RX_RDY, access: RO, reset: 0, type: op, desc: "RX FIFO non-empty flag"}
+      - {bits: "0", name: BUSY, access: RO, reset: 0, type: op, desc: "Transmitter active"}

@@ -2,7 +2,7 @@
 import { REGISTRY, SHAPES } from './registry.mjs';
 import { THEMES } from './themes.mjs';
 import { DEFAULT_THEME } from './measure.mjs';
-import { DATAPATH_KEYS, FSM_KEYS, TIMING_KEYS, TIME_UNITS, GROUP_SHAPES, LAYOUT, MAX_LAYER, MODES, MODULE_KEYS, SIDES, STATE_SHAPES } from './grammar.mjs';
+import { DATAPATH_KEYS, FSM_KEYS, TIMING_KEYS, BITFIELD_KEYS, TIME_UNITS, GROUP_SHAPES, LAYOUT, MAX_LAYER, MODES, MODULE_KEYS, SIDES, STATE_SHAPES } from './grammar.mjs';
 
 const width = { type: 'integer', minimum: 1 };
 const optSchema = (kind) => ({
@@ -44,7 +44,23 @@ const layerSchema = {
   ],
   description: `first, last, or a stage index 0..${MAX_LAYER}`,
 };
-const dashSchema = { oneOf: [{ type: 'number', exclusiveMinimum: 0 }, { type: 'string' }] };
+const colourSchema = { type: 'string', maxLength: 128 };
+const dashSchema = { oneOf: [{ type: 'number', exclusiveMinimum: 0 }, { type: 'string', maxLength: 128 }] };
+const busValObjSchema = {
+  type: 'object',
+  properties: {
+    bus: { type: ['string', 'number'] },
+    val: { type: ['string', 'number'] },
+    label: { type: ['string', 'number'] },
+    fill: colourSchema,
+  },
+};
+const stateValSchema = {
+  anyOf: [
+    { type: ['string', 'number', 'boolean'] },
+    busValObjSchema,
+  ],
+};
 const ioEntry = {
   oneOf: [
     width,
@@ -73,8 +89,8 @@ export function schema() {
   const common = {
     label: { type: 'string' },
     ports: { type: 'object', propertyNames: sideSchema, additionalProperties: portList },
-    fill: { type: 'string' },
-    stroke: { type: 'string' },
+    fill: colourSchema,
+    stroke: colourSchema,
     dash: dashSchema,
     size: { type: 'array', items: { type: 'number', exclusiveMinimum: 0, maximum: 4000 }, minItems: 2, maxItems: 2 },
     layer: layerSchema,
@@ -83,7 +99,7 @@ export function schema() {
     nc: { ...portNameList, description: 'port names intentionally left unconnected (suppresses unconnected-port warning)' },
     notes: { type: 'string', description: 'free text kept in the model (not drawn)' },
   };
-  const themeProps = Object.fromEntries(Object.entries(DEFAULT_THEME).map(([k, v]) => [k, typeof v === 'number' ? THEME_LIMITS[k] ?? { type: 'number', exclusiveMinimum: 0 } : { type: 'string' }]));
+  const themeProps = Object.fromEntries(Object.entries(DEFAULT_THEME).map(([k, v]) => [k, typeof v === 'number' ? THEME_LIMITS[k] ?? { type: 'number', exclusiveMinimum: 0 } : k === 'font' ? { type: 'string' } : colourSchema]));
   const presets = { enum: Object.keys(THEMES) };
   const s = {
     $schema: 'https://json-schema.org/draft/2020-12/schema',
@@ -95,7 +111,7 @@ export function schema() {
       title: { type: ['string', 'number'] },
       caption: { type: ['string', 'number'], description: 'label or text rendered underneath the diagram' },
       notes: { type: 'string', description: 'free text kept in the model (not drawn)' },
-      mode: { enum: MODES, description: 'diagram mode (auto-detected as fsm when states/transitions are present, or timing when time/signals/markers are present)' },
+      mode: { enum: MODES, description: 'diagram mode (auto-detected as fsm when states/transitions are present, timing when time/signals/markers are present, or bitfield when fields/registers are present)' },
       inputs: { type: 'object', additionalProperties: ioEntry, description: 'name: bit width or {width, label?, side?}' },
       outputs: { type: 'object', additionalProperties: ioEntry, description: 'name: bit width or {width, label?, side?}' },
       blocks: {
@@ -135,8 +151,8 @@ export function schema() {
                 initial: { type: 'boolean' },
                 accepting: { type: 'boolean' },
                 shape: { enum: STATE_SHAPES },
-                fill: { type: 'string' },
-                stroke: { type: 'string' },
+                fill: colourSchema,
+                stroke: colourSchema,
                 dash: dashSchema,
                 layer: layerSchema,
               },
@@ -173,8 +189,8 @@ export function schema() {
             members: { type: 'array', items: { type: 'string' } },
             groups: { type: 'array', items: { type: 'string' } },
             shape: { enum: GROUP_SHAPES, description: 'group outline shape: rect (default rounded rectangle), ellipse, or circle' },
-            fill: { type: 'string' },
-            stroke: { type: 'string' },
+            fill: colourSchema,
+            stroke: colourSchema,
             dash: dashSchema,
             layer: layerSchema,
           },
@@ -199,7 +215,7 @@ export function schema() {
           grid: { type: ['string', 'number', 'boolean'] },
           bands: { type: 'boolean' },
           lines: { type: 'boolean' },
-          ticks: { type: 'boolean' },
+          ticks: { oneOf: [{ type: 'boolean' }, { const: 'cycles' }] },
           width: { type: 'number', minimum: 100, maximum: 4000 },
         },
       },
@@ -219,16 +235,39 @@ export function schema() {
                 phase: { type: ['number', 'string'] },
                 duty: { type: 'number', exclusiveMinimum: 0, exclusiveMaximum: 1 },
                 invert: { type: 'boolean' },
-                init: { type: ['string', 'number', 'boolean', 'object'] },
+                init: stateValSchema,
                 clock: { type: 'string' },
                 edge: { enum: ['rise', 'fall'] },
                 start: { type: ['number', 'string'] },
                 bits: { type: 'string' },
-                seq: { type: 'array' },
-                end: { type: ['string', 'number', 'boolean', 'object'] },
-                at: { oneOf: [{ type: 'array' }, { type: 'object' }] },
-                fill: { type: 'string' },
-                stroke: { type: 'string' },
+                seq: { type: 'array', items: stateValSchema },
+                end: stateValSchema,
+                at: {
+                  oneOf: [
+                    {
+                      type: 'array',
+                      items: {
+                        anyOf: [
+                          { type: 'string' },
+                          {
+                            type: 'object',
+                            properties: {
+                              at: { type: ['number', 'string'] },
+                              fill: colourSchema,
+                            },
+                            additionalProperties: stateValSchema,
+                          },
+                        ],
+                      },
+                    },
+                    {
+                      type: 'object',
+                      additionalProperties: stateValSchema,
+                    },
+                  ],
+                },
+                fill: colourSchema,
+                stroke: colourSchema,
               },
             },
           ],
@@ -246,7 +285,7 @@ export function schema() {
             pos: { enum: ['top', 'bottom'] },
             from: { type: 'string' },
             to: { type: 'string' },
-            color: { type: 'string' },
+            color: colourSchema,
             dash: dashSchema,
           },
         },
@@ -262,7 +301,8 @@ export function schema() {
             to: { type: ['number', 'string'] },
             label: { type: ['string', 'number'] },
             pos: { type: 'string' },
-            color: { type: 'string' },
+            color: colourSchema,
+            fill: { ...colourSchema, description: 'optional translucent vertical highlight fill across the span window' },
           },
         },
       },
@@ -276,24 +316,132 @@ export function schema() {
             from: { type: 'string' },
             to: { type: 'string' },
             label: { type: ['string', 'number'] },
-            color: { type: 'string' },
+            color: colourSchema,
             dash: dashSchema,
           },
         },
+      },
+      bits: { type: 'integer', minimum: 1, maximum: 256, description: 'bitfield mode: register width in bits (1..256)' },
+      lanes: { type: 'integer', minimum: 1, maximum: 16, description: 'bitfield mode: number of stacked rows per register (1..16)' },
+      msbFirst: { type: 'boolean', description: 'bitfield mode: MSB on the left (default true) or LSB on the left (false)' },
+      order: { enum: ['msb', 'lsb'], description: 'bitfield mode: packing order for sequential width fields (default msb)' },
+      bitWidth: { type: 'number', minimum: 10, maximum: 80, description: 'bitfield mode: column width per bit in px (10..80)' },
+      legend: { type: 'boolean', description: 'bitfield mode: render a field description table below the diagram' },
+      fields: (() => {
+        const rangeStr = {
+          type: 'string',
+          pattern: '^\\s*(?:\\[\\s*\\d+(?:\\s*:\\s*\\d+)?\\s*\\]|\\d+(?:\\s*:\\s*\\d+)?)\\s*$',
+        };
+        const common = {
+          name: { type: ['string', 'number', 'null'] },
+          label: { type: ['string', 'number', 'null'] },
+          access: { type: 'string', description: 'access mode badge (e.g. RW, RO, WO, W1C)' },
+          reset: { type: ['string', 'number'], description: 'reset value annotation' },
+          attr: { oneOf: [{ type: 'string' }, { type: 'number' }, { type: 'array', items: { type: ['string', 'number'] } }] },
+          desc: { type: 'string', description: 'field description (shown in hover tooltip and optional legend)' },
+          reserved: { type: 'boolean' },
+          type: { enum: ['box', 'reg', 'op', 'gate', 'muted'] },
+          fill: colourSchema,
+          stroke: colourSchema,
+          dash: dashSchema,
+          rotate: { type: 'boolean', description: 'rotate narrow field label vertically by -90 deg' },
+        };
+        const rangeItem = {
+          type: 'object',
+          additionalProperties: false,
+          oneOf: [{ required: ['range'] }, { required: ['bits'] }],
+          properties: {
+            ...common,
+            bits: { ...rangeStr, description: "explicit bit range like '31:24' or '0'" },
+            range: { oneOf: [{ type: 'integer', minimum: 0, maximum: 255 }, rangeStr], description: "explicit bit range like '31:24' or bit index 0..255" },
+          },
+        };
+        const widthItem = {
+          type: 'object',
+          additionalProperties: false,
+          oneOf: [{ required: ['width'] }, { required: ['bits'] }],
+          properties: {
+            ...common,
+            bits: { type: 'integer', minimum: 1, maximum: 256, description: 'sequential field width in bits (1..256)' },
+            width: { type: 'integer', minimum: 1, maximum: 256, description: 'sequential field width in bits (1..256)' },
+          },
+        };
+        return {
+          type: 'array',
+          minItems: 1,
+          description: 'bitfield mode: field list for a single register (all explicit range or all sequential width)',
+          oneOf: [
+            { items: rangeItem },
+            { items: widthItem },
+          ],
+        };
+      })(),
+      registers: {
+        description: 'bitfield mode: list or mapping of stacked registers',
+        oneOf: [
+          {
+            type: 'array',
+            minItems: 1,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['fields'],
+              properties: {
+                name: { type: 'string' },
+                label: { type: ['string', 'number'] },
+                offset: { type: ['string', 'number'] },
+                bits: { type: 'integer', minimum: 1, maximum: 256 },
+                lanes: { type: 'integer', minimum: 1, maximum: 16 },
+                msbFirst: { type: 'boolean' },
+                order: { enum: ['msb', 'lsb'] },
+                fields: { $ref: '#/properties/fields' },
+              },
+            },
+          },
+          {
+            type: 'object',
+            minProperties: 1,
+            additionalProperties: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['fields'],
+              properties: {
+                name: { type: 'string' },
+                label: { type: ['string', 'number'] },
+                offset: { type: ['string', 'number'] },
+                bits: { type: 'integer', minimum: 1, maximum: 256 },
+                lanes: { type: 'integer', minimum: 1, maximum: 16 },
+                msbFirst: { type: 'boolean' },
+                order: { enum: ['msb', 'lsb'] },
+                fields: { $ref: '#/properties/fields' },
+              },
+            },
+          },
+        ],
       },
     },
     allOf: [
       {
         if: { anyOf: [{ properties: { mode: { const: 'fsm' } }, required: ['mode'] }, { required: ['states'] }, { required: ['transitions'] }] },
-        then: { not: { anyOf: [...DATAPATH_KEYS, ...TIMING_KEYS].map((k) => ({ required: [k] })) } },
+        then: { not: { anyOf: [...DATAPATH_KEYS, ...TIMING_KEYS, ...BITFIELD_KEYS].map((k) => ({ required: [k] })) } },
       },
       {
         if: { anyOf: [{ properties: { mode: { const: 'datapath' } }, required: ['mode'] }, ...DATAPATH_KEYS.map((k) => ({ required: [k] }))] },
-        then: { not: { anyOf: [...FSM_KEYS, ...TIMING_KEYS].map((k) => ({ required: [k] })) } },
+        then: { not: { anyOf: [...FSM_KEYS, ...TIMING_KEYS, ...BITFIELD_KEYS].map((k) => ({ required: [k] })) } },
       },
       {
         if: { anyOf: [{ properties: { mode: { const: 'timing' } }, required: ['mode'] }, ...TIMING_KEYS.map((k) => ({ required: [k] }))] },
-        then: { not: { anyOf: [...DATAPATH_KEYS, ...FSM_KEYS].map((k) => ({ required: [k] })) } },
+        then: { not: { anyOf: [...DATAPATH_KEYS, ...FSM_KEYS, ...BITFIELD_KEYS].map((k) => ({ required: [k] })) } },
+      },
+      {
+        if: { anyOf: [{ properties: { mode: { const: 'bitfield' } }, required: ['mode'] }, ...BITFIELD_KEYS.map((k) => ({ required: [k] }))] },
+        then: {
+          not: { anyOf: [...DATAPATH_KEYS, ...FSM_KEYS, ...TIMING_KEYS].map((k) => ({ required: [k] })) },
+          allOf: [
+            { anyOf: [{ required: ['fields'] }, { required: ['registers'] }] },
+            { not: { required: ['fields', 'registers'] } },
+          ],
+        },
       },
     ],
   };

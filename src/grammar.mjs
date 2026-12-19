@@ -1,7 +1,7 @@
 // Single source of the spec grammar shared by the parser (spec.mjs), formatter/fixer (format.mjs), modules and schema.
 // Leaf module: imports nothing from src/, so any module may import it without cycles.
 
-export const MODES = ['datapath', 'fsm', 'timing'];
+export const MODES = ['datapath', 'fsm', 'timing', 'bitfield'];
 export const STATE_SHAPES = ['ellipse', 'circle', 'rounded', 'rect'];
 export const GROUP_SHAPES = ['rect', 'ellipse', 'circle'];
 // layer: also a stage index 0..MAX_LAYER on blocks, states and groups (checked by okLayer)
@@ -16,16 +16,19 @@ export const LAYOUT_KEYS = ['direction', 'spacing', 'density', 'placement', 'eng
 export const COMMON_KEYS = ['type', 'label', 'ports', 'fill', 'stroke', 'dash', 'size', 'layer', 'invert', 'clocks', 'nc', 'notes'];
 export const PORT_LIST_KEYS = ['invert', 'clocks', 'nc'];
 export const TYPE_COMMON_KEYS = ['extends', ...COMMON_KEYS.slice(1)];
-export const TOP_KEYS = ['title', 'caption', 'notes', 'mode', 'inputs', 'outputs', 'blocks', 'nets', 'states', 'transitions', 'time', 'signals', 'markers', 'spans', 'arrows', 'theme', 'types', 'clock', 'layout', 'groups', 'modules'];
+export const TOP_KEYS = ['title', 'caption', 'notes', 'mode', 'inputs', 'outputs', 'blocks', 'nets', 'states', 'transitions', 'time', 'signals', 'markers', 'spans', 'arrows', 'bits', 'lanes', 'msbFirst', 'order', 'bitWidth', 'legend', 'fields', 'registers', 'theme', 'types', 'clock', 'layout', 'groups', 'modules'];
 // canonical key order used by `fmt`
-export const TOP_ORDER = ['title', 'caption', 'notes', 'mode', 'theme', 'clock', 'layout', 'types', 'modules', 'inputs', 'outputs', 'blocks', 'nets', 'states', 'transitions', 'time', 'signals', 'markers', 'spans', 'arrows', 'groups'];
+export const TOP_ORDER = ['title', 'caption', 'notes', 'mode', 'theme', 'clock', 'layout', 'types', 'modules', 'inputs', 'outputs', 'blocks', 'nets', 'states', 'transitions', 'time', 'signals', 'markers', 'spans', 'arrows', 'bits', 'lanes', 'msbFirst', 'order', 'bitWidth', 'legend', 'fields', 'registers', 'groups'];
 export const DATAPATH_KEYS = ['inputs', 'outputs', 'blocks', 'nets', 'types', 'clock', 'modules'];
 export const FSM_KEYS = ['states', 'transitions'];
 export const TIMING_KEYS = ['time', 'signals', 'markers', 'spans', 'arrows'];
+export const BITFIELD_KEYS = ['bits', 'lanes', 'msbFirst', 'order', 'bitWidth', 'legend', 'fields', 'registers'];
+export const REGISTER_KEYS = ['name', 'label', 'offset', 'bits', 'lanes', 'msbFirst', 'order', 'fields'];
+export const FIELD_KEYS = ['name', 'label', 'bits', 'width', 'range', 'access', 'reset', 'attr', 'desc', 'reserved', 'type', 'fill', 'stroke', 'dash', 'rotate'];
 export const TIME_KEYS = ['unit', 'start', 'duration', 'grid', 'bands', 'lines', 'ticks', 'width'];
 export const SIGNAL_KEYS = ['label', 'sub', 'freq', 'period', 'phase', 'duty', 'invert', 'init', 'clock', 'edge', 'start', 'bits', 'seq', 'end', 'at', 'fill', 'stroke'];
 export const MARKER_KEYS = ['at', 'label', 'pos', 'from', 'to', 'color', 'dash'];
-export const SPAN_KEYS = ['from', 'to', 'label', 'pos', 'color'];
+export const SPAN_KEYS = ['from', 'to', 'label', 'pos', 'color', 'fill'];
 export const ARROW_KEYS = ['from', 'to', 'label', 'color', 'dash'];
 export const TIME_UNITS = ['ps', 'ns', 'us', 'ms', 's'];
 export const STATE_KEYS = ['label', 'outputs', 'initial', 'accepting', 'shape', 'fill', 'stroke', 'dash', 'layer'];
@@ -58,11 +61,77 @@ export const lev = (a, b) => {
   }
   return p[b.length];
 };
+const MAX_CLOSEST_LEN = 128;
+function levBounded(a, b, maxD, budget) {
+  const m = a.length, n = b.length;
+  if (Math.abs(m - n) > maxD) return maxD + 1;
+  let prev = new Int32Array(n + 1);
+  let curr = new Int32Array(n + 1);
+  for (let j = 0; j <= Math.min(n, maxD); j++) prev[j] = j;
+  for (let i = 1; i <= m; i++) {
+    const lo = Math.max(1, i - maxD);
+    const hi = Math.min(n, i + maxD);
+    if (budget && (budget.rem -= (hi - lo + 1)) <= 0) return maxD + 1;
+    curr[0] = i;
+    if (lo > 1) curr[lo - 1] = maxD + 1;
+    let rowMin = lo === 1 ? i : maxD + 1;
+    for (let j = lo; j <= hi; j++) {
+      const above = j <= i - 1 + maxD ? prev[j] + 1 : maxD + 1;
+      const left = curr[j - 1] + 1;
+      const diag = prev[j - 1] + (a.charCodeAt(i - 1) === b.charCodeAt(j - 1) ? 0 : 1);
+      const v = above < left ? (above < diag ? above : diag) : (left < diag ? left : diag);
+      curr[j] = v;
+      if (v < rowMin) rowMin = v;
+    }
+    if (rowMin > maxD) return maxD + 1;
+    const tmp = prev; prev = curr; curr = tmp;
+  }
+  return prev[n];
+}
 /** closest candidate within distance 2 (and not a total rewrite), else undefined */
-export const closest = (s, list) => {
-  s = String(s).toLowerCase();
+export const closest = (s, list, budget) => {
+  if (budget && budget.rem <= 0) return undefined;
+  const rawS = String(s);
+  if (!rawS || rawS.length > MAX_CLOSEST_LEN) return undefined;
+  s = rawS.toLowerCase();
+  if (s.length > MAX_CLOSEST_LEN) return undefined;
   let best, bd = 3;
-  for (const v of list) { const d = lev(s, String(v).toLowerCase()); if (d < bd && d < s.length) { bd = d; best = v; } }
+  for (const v of list) {
+    if (budget && --budget.rem <= 0) return best;
+    const rawV = String(v);
+    if (rawV.length > MAX_CLOSEST_LEN) continue;
+    const vl = rawV.toLowerCase();
+    if (vl.length > MAX_CLOSEST_LEN || Math.abs(s.length - vl.length) >= bd) continue;
+    const d = levBounded(s, vl, bd - 1, budget);
+    if (d < bd && d < s.length) { bd = d; best = v; if (bd === 0) break; }
+  }
   return best;
 };
-export const fmtPath = (p) => p.map((k, i) => (typeof k === 'number' ? `[${k}]` : i ? `.${k}` : k)).join('');
+const MAX_PATH_SEG = 64;
+const MAX_PATH_LEN = 256;
+export const fmtPath = (p) => {
+  const s = p.map((k, i) => {
+    if (typeof k === 'number') return `[${k}]`;
+    const seg = String(k);
+    const short = seg.length > MAX_PATH_SEG ? `${seg.slice(0, MAX_PATH_SEG - 3)}...` : seg;
+    return i ? `.${short}` : short;
+  }).join('');
+  return s.length > MAX_PATH_LEN ? `${s.slice(0, MAX_PATH_LEN - 3)}...` : s;
+};
+
+/** Single-pass O(N) split on commas outside parentheses (e.g. keeps rgb(1, 2, 3) intact without regex lookahead). */
+export function splitTopLevelCommas(body) {
+  const out = [];
+  let depth = 0, start = 0;
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    if (ch === '(') depth++;
+    else if (ch === ')' && depth > 0) depth--;
+    else if (ch === ',' && depth === 0) {
+      out.push(body.slice(start, i));
+      start = i + 1;
+    }
+  }
+  out.push(body.slice(start));
+  return out;
+}
