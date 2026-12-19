@@ -11,7 +11,7 @@ const EDGES = ['rise', 'fall'];
 const MAX_CLOCK_CYCLES = 2000;
 const MAX_TOTAL_CLOCK_SEGMENTS = 16000;
 const CYCLE_TOL = 1e-9;
-export const timeEps = (a, b = a) => Math.max(1e-15, 64 * Number.EPSILON * Math.max(Math.abs(a), Math.abs(b)));
+export const timeEps = (a, b = a) => Math.max(1e-15, 4 * Number.EPSILON * Math.max(Math.abs(a), Math.abs(b)));
 export const normPhase = (p) => { const m = ((p % 1) + 1) % 1; return m >= 1 - 1e-12 ? 0 : m; };
 
 export function parseTimeVal(v, defaultUnit = 'ns') {

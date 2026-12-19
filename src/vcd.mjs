@@ -200,8 +200,6 @@ function detectPeriodicClock(initVal, events, startNs, endNs, unitInfo, effDurat
   const cycles = Math.max(1, durationNs / period);
   if (!Number.isFinite(cycles) || cycles > MAX_CLOCK_CYCLES + CYCLE_TOL || cycles > edges.length + 4) return null;
 
-  const tol = Math.max(1e-9, period * 1e-4);
-
   // Build exact observed segments using the same local timeEps semantics as timing.mjs
   const obsSegs = [];
   let curState = initVal, curT = startNs;
@@ -234,7 +232,8 @@ function detectPeriodicClock(initVal, events, startNs, endNs, unitInfo, effDurat
     if (synth.length !== obsSegs.length) return false;
     for (let i = 0; i < synth.length; i++) {
       if (synth[i].state !== obsSegs[i].state) return false;
-      if (i < synth.length - 1 && Math.abs(synth[i].t1 - obsSegs[i].t1) > tol) return false;
+      const edgeTol = Math.max(1e-12, 16 * Number.EPSILON * Math.max(Math.abs(synth[i].t1), Math.abs(obsSegs[i].t1), durationNs));
+      if (i < synth.length - 1 && Math.abs(synth[i].t1 - obsSegs[i].t1) > edgeTol) return false;
     }
     return true;
   };

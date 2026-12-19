@@ -516,4 +516,36 @@ test('vcd: review regressions — bounds, initial interval, precision, late wind
   assert.equal(Object.keys(rAlias.spec.signals).length, 32);
   assert.ok(rAlias.warnings.some((w) => w.includes('truncated')));
   assert.ok(dtAlias < 500, `32 aliased 4096-bit vectors across 12k changes must stay fast (<500ms), took ${dtAlias}ms`);
+
+  // Round-21 #1: clock detection must not snap a drifting clock edge (250.005ns vs 250ns) past a data edge (250.002ns)
+  const driftOrderVcd = [
+    '$timescale 1ps $end',
+    '$var wire 1 ! clk $end',
+    '$var wire 1 " dat $end',
+    '$enddefinitions $end',
+    '#0 0! 0"',
+    '#50000 1!',
+    '#100000 0!',
+    '#150000 1!',
+    '#200000 0!',
+    '#250002 1"',
+    '#250005 1!',
+    '#300000 0!',
+  ].join('\n');
+  const rDriftOrd = fromVcd(driftOrderVcd);
+  const rendDriftOrd = await render(rDriftOrd.spec);
+  assert.equal(rendDriftOrd.ok, true, JSON.stringify(rendDriftOrd.errors));
+  const clkSegs = rendDriftOrd.model.timing.signals.find((s) => s.name === 'clk').segments;
+  const datSegs = rendDriftOrd.model.timing.signals.find((s) => s.name === 'dat').segments;
+  const datRiseT = datSegs.find((s) => s.state === '1').t0;
+  const thirdClkRiseT = clkSegs.filter((s) => s.state === '1')[2].t0;
+  assert.ok(datRiseT < thirdClkRiseT, `data rise (${datRiseT}ns) must stay strictly before drifting clk rise (${thirdClkRiseT}ns)`);
+
+  // Round-21 #2: 1fs pulse at 100000000000001..100000000000002 (from=0, no slicing) preserves all 3 segments with 0 warnings
+  const fullLateFs = `$timescale 1fs $end\n$var wire 1 ! p $end\n$enddefinitions $end\n#0 0!\n#100000000000001 1!\n#100000000000002 0!\n#100000000000010\n`;
+  const rFullLate = fromVcd(fullLateFs, { detectClocks: false });
+  const rendFullLate = await render(rFullLate.spec);
+  assert.equal(rendFullLate.ok, true, JSON.stringify(rendFullLate.errors));
+  assert.deepEqual(rendFullLate.warnings, []);
+  assert.deepEqual(rendFullLate.model.timing.signals[0].segments.map((s) => s.state), ['0', '1', '0']);
 });
