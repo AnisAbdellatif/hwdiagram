@@ -671,6 +671,22 @@ test('review regressions: timing phase/groups/markers, grid 8 layers, schema con
   assert.equal(sigProps.at.oneOf[0].items.anyOf[1].properties.fill.maxLength, 128, 'at array entry fill schema must enforce maxLength 128');
   assert.equal(sigProps.at.oneOf[1].additionalProperties.anyOf[1].properties.fill.maxLength, 128, 'at mapping bus fill schema must enforce maxLength 128');
 
+  // Round-17 #1: 30,000-char group name with 250 unknown members (including near-equal 29,999-char names) stays bounded & fast
+  const hugeGrp = 'G'.repeat(30000);
+  const tHugeGrp = Date.now();
+  const vHugeGrp = validate({
+    mode: 'timing',
+    time: { duration: '10ns' },
+    signals: { a: { init: 0 } },
+    groups: { [hugeGrp]: { members: ['G'.repeat(29999), ...Array.from({ length: 249 }, (_, i) => `missing_${i}`)] } },
+  });
+  const dtHugeGrp = Date.now() - tHugeGrp;
+  assert.equal(vHugeGrp.ok, false);
+  assert.equal(vHugeGrp.errors.length, 250);
+  assert.ok(dtHugeGrp < 300, `huge near-equal unknown member suggestions must skip quadratic lev (<300ms), took ${dtHugeGrp}ms`);
+  const hugeGrpBytes = JSON.stringify(vHugeGrp).length;
+  assert.ok(hugeGrpBytes < 100 * 1024, `huge group valid metadata must stay bounded (<100KB), got ${hugeGrpBytes} bytes`);
+
   // Round-10 #3 & Round-11 #1: 120-state FSM with 120 DISTINCT numeric layers uses O(n log C) Fenwick tree (<2500ms)
   const fsm120States = {};
   for (let i = 0; i < 120; i++) fsm120States[`S${i}`] = { layer: i };

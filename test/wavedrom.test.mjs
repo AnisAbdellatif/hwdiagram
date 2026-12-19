@@ -266,4 +266,17 @@ test('wavedrom: review regressions — extreme phases, mixed clock continuations
   assert.throws(() => fromWavedrom({ signal: [{ name: 's', wave: '01' }] }, { period: `${'1'.repeat(16000)}!` }), /invalid period/i);
   assert.throws(() => fromWavedrom({ signal: [{ name: 's', wave: '01' }] }, { period: `1${' '.repeat(32000)}!` }), /invalid period/i);
   assert.ok(Date.now() - tBadPeriod < 50, 'malformed period option must not backtrack quadratically');
+
+  // Round-17 #2: diagram-wide aggregate clock-segment budget prevents 50 x 2000-cycle clocks from materializing 200k segments
+  const rManyClk = fromWavedrom({
+    signal: [
+      { wave: '0', period: 2000 },
+      ...Array.from({ length: 50 }, () => ({ wave: 'p' })),
+    ],
+  });
+  const rendManyClk = await render(rManyClk.spec);
+  assert.equal(rendManyClk.ok, true, JSON.stringify(rendManyClk.errors));
+  assert.ok(rendManyClk.warnings.some((w) => w.code === 'dense-clock'), '50 x 2000-cycle clocks must trigger aggregate dense-clock budget');
+  const totalSegs = rendManyClk.model.timing.signals.reduce((n, s) => n + s.segments.length, 0);
+  assert.ok(totalSegs <= 17000, `aggregate clock segments must stay capped (<=17000), got ${totalSegs}`);
 });

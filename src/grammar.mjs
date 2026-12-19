@@ -61,13 +61,15 @@ export const lev = (a, b) => {
   }
   return p[b.length];
 };
+const MAX_CLOSEST_LEN = 128;
 /** closest candidate within distance 2 (and not a total rewrite), else undefined */
 export const closest = (s, list) => {
   s = String(s).toLowerCase();
+  if (!s || s.length > MAX_CLOSEST_LEN) return undefined;
   let best, bd = 3;
   for (const v of list) {
     const vl = String(v).toLowerCase();
-    if (Math.abs(s.length - vl.length) >= bd) continue;
+    if (vl.length > MAX_CLOSEST_LEN || Math.abs(s.length - vl.length) >= bd) continue;
     const d = lev(s, vl);
     if (d < bd && d < s.length) { bd = d; best = v; }
   }

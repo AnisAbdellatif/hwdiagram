@@ -90,22 +90,43 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
   // cfg: the diagnostic is about the config defaults, not the spec text: no spec location, and `file` when known
   let xm = null;   // set once modules are expanded: diagnostics then go to their owner (see modules.mjs)
   const MAX_DIAG_MSG = 300;
+  const MAX_VALID_CHARS = 512;
+  const MAX_SUGGESTION_LEN = 128;
+  const fitValid = (list) => {
+    if (!Array.isArray(list) || list.length > MAX_VALID) return undefined;
+    let chars = 0;
+    for (const item of list) {
+      chars += String(item).length + 2;
+      if (chars > MAX_VALID_CHARS) return undefined;
+    }
+    return list;
+  };
   const add = (severity, cfg) => (code, message, path, extra = {}) => {
     if (xm && !cfg && !(path = expandedOwner(xm, code, path))) return;
-    for (const k in extra) if (extra[k] === undefined) delete extra[k];
+    const ex = {};
+    for (const k in extra) {
+      let v = extra[k];
+      if (v === undefined) continue;
+      if (!nested) {
+        if (k === 'valid') { v = fitValid(v); if (v === undefined) continue; }
+        else if (k === 'suggestion' && typeof v === 'string' && v.length > MAX_SUGGESTION_LEN) continue;
+        else if (k === 'driver' && typeof v === 'string' && v.length > MAX_SUGGESTION_LEN) v = `${v.slice(0, MAX_SUGGESTION_LEN - 3)}...`;
+      }
+      ex[k] = v;
+    }
     const msg = !nested && typeof message === 'string' && message.length > MAX_DIAG_MSG
       ? `${message.slice(0, MAX_DIAG_MSG - 3)}...`
       : message;
     // nested (internal) parses keep the structured path for modules.mjs
-    diags.push({ code, severity, message: msg, path: fmt(path), ...(cfg ? { line: null, col: null, ...(defaultsFile && { file: defaultsFile }) } : where(path)), ...extra, ...(nested && { _p: [...path] }) });
+    diags.push({ code, severity, message: msg, path: fmt(path), ...(cfg ? { line: null, col: null, ...(defaultsFile && { file: defaultsFile }) } : where(path)), ...ex, ...(nested && { _p: [...path] }) });
   };
   const err = add('error'), warn = add('warning'), cfgErr = add('error', true), cfgWarn = add('warning', true);
-  const near = new WeakMap();   // list -> Map(name -> closest): one edit-distance scan per distinct unknown name
+  const near = new WeakMap();   // list -> { map: Map(name -> closest), valid }
   const hint = (s, list) => {
-    let m = near.get(list);
-    if (!m) near.set(list, (m = new Map()));
-    if (!m.has(s)) m.set(s, closest(s, list));
-    return { valid: list.length <= MAX_VALID ? list : undefined, suggestion: m.get(s) };
+    let entry = near.get(list);
+    if (!entry) near.set(list, (entry = { map: new Map(), valid: fitValid(list) }));
+    if (!entry.map.has(s)) entry.map.set(s, closest(s, list));
+    return { valid: entry.valid, suggestion: entry.map.get(s) };
   };
   const fail = () => ({ model: null, errors: diags.filter((d) => d.severity === 'error'), warnings: [] });
 
@@ -231,25 +252,26 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
     const memberSet = new Set(memberNames), groupNames = Object.keys(gdefs), names = [...memberNames, ...groupNames];
     for (const [gn, g] of Object.entries(gdefs)) {
       const gp = ['groups', gn];
-      if (badName(gn)) err('bad-name', `'${gn}' is not a valid group name (${BAD_NAME_HINT})`, gp);
-      if (memberSet.has(gn) || Object.hasOwn(rawNames, gn)) err('duplicate', `group '${gn}' has the same name as a ${dupLabel}`, gp);
-      if (!isObj(g)) { err('bad-structure', `group '${gn}' must be a mapping like {label: Control, members: [a, b]}`, gp); continue; }
-      for (const k of Object.keys(g)) if (!GROUP_KEYS.includes(k)) warn('unknown-key', `group '${gn}': unknown key '${k}'`, [...gp, k], { valid: GROUP_KEYS, suggestion: closest(k, GROUP_KEYS) });
-      if (g.label !== undefined && typeof g.label !== 'string') err('bad-option', `group '${gn}': label must be a string`, [...gp, 'label']);
-      if (g.shape !== undefined && !GROUP_SHAPES.includes(g.shape)) err('bad-option', `group '${gn}': shape must be one of ${GROUP_SHAPES.join(', ')}, got ${JSON.stringify(g.shape)}`, [...gp, 'shape'], { valid: GROUP_SHAPES, suggestion: closest(g.shape, GROUP_SHAPES) });
-      for (const k of ['fill', 'stroke']) if (g[k] !== undefined && !okColour(g[k])) err('bad-option', `group '${gn}': ${k} must be ${COLOUR}`, [...gp, k]);
-      if (g.dash !== undefined && !okDash(g.dash)) err('bad-option', `group '${gn}': dash must be a positive number or a list like '4 2'`, [...gp, 'dash']);
-      if (g.layer !== undefined && !okLayer(g.layer)) err('bad-layout', `group '${gn}': ${LAYER_MSG}`, [...gp, 'layer'], { valid: LAYOUT.layer, suggestion: closest(g.layer, LAYOUT.layer) });
+      const gd = gn.length > 48 ? `${gn.slice(0, 45)}...` : gn;
+      if (badName(gn)) err('bad-name', `'${gd}' is not a valid group name (${BAD_NAME_HINT})`, gp);
+      if (memberSet.has(gn) || Object.hasOwn(rawNames, gn)) err('duplicate', `group '${gd}' has the same name as a ${dupLabel}`, gp);
+      if (!isObj(g)) { err('bad-structure', `group '${gd}' must be a mapping like {label: Control, members: [a, b]}`, gp); continue; }
+      for (const k of Object.keys(g)) if (!GROUP_KEYS.includes(k)) warn('unknown-key', `group '${gd}': unknown key '${k}'`, [...gp, k], { valid: GROUP_KEYS, suggestion: closest(k, GROUP_KEYS) });
+      if (g.label !== undefined && typeof g.label !== 'string') err('bad-option', `group '${gd}': label must be a string`, [...gp, 'label']);
+      if (g.shape !== undefined && !GROUP_SHAPES.includes(g.shape)) err('bad-option', `group '${gd}': shape must be one of ${GROUP_SHAPES.join(', ')}, got ${JSON.stringify(g.shape)}`, [...gp, 'shape'], { valid: GROUP_SHAPES, suggestion: closest(g.shape, GROUP_SHAPES) });
+      for (const k of ['fill', 'stroke']) if (g[k] !== undefined && !okColour(g[k])) err('bad-option', `group '${gd}': ${k} must be ${COLOUR}`, [...gp, k]);
+      if (g.dash !== undefined && !okDash(g.dash)) err('bad-option', `group '${gd}': dash must be a positive number or a list like '4 2'`, [...gp, 'dash']);
+      if (g.layer !== undefined && !okLayer(g.layer)) err('bad-layout', `group '${gd}': ${LAYER_MSG}`, [...gp, 'layer'], { valid: LAYOUT.layer, suggestion: closest(g.layer, LAYOUT.layer) });
       const members = [];
       for (const k of ['members', 'groups']) {
         if (g[k] === undefined) continue;
-        if (!Array.isArray(g[k])) { err('bad-structure', `group '${gn}': ${k} must be a list of names`, [...gp, k]); continue; }
+        if (!Array.isArray(g[k])) { err('bad-structure', `group '${gd}': ${k} must be a list of names`, [...gp, k]); continue; }
         g[k].forEach((m, j) => {
           const mp = [...gp, k, j];
           const ok = typeof m === 'string' && (k === 'groups' ? Object.hasOwn(gdefs, m) : memberSet.has(m) || Object.hasOwn(gdefs, m));
-          if (!ok) { if (!(typeof m === 'string' && Object.hasOwn(rawNames, m))) err('unknown-member', `group '${gn}': ${JSON.stringify(m)} is not a ${k === 'groups' ? 'group' : memberKind} name`, mp, hint(m, k === 'groups' ? groupNames : names)); return; }
-          if (m === gn) { err('bad-group', `group '${gn}' cannot contain itself`, mp); return; }
-          if (parent.has(m)) { if (parent.get(m) !== gn) err('member-in-two-groups', `'${m}' is a member of both '${parent.get(m)}' and '${gn}'`, mp); return; }
+          if (!ok) { if (!(typeof m === 'string' && Object.hasOwn(rawNames, m))) err('unknown-member', `group '${gd}': ${JSON.stringify(typeof m === 'string' && m.length > 48 ? `${m.slice(0, 45)}...` : m)} is not a ${k === 'groups' ? 'group' : memberKind} name`, mp, hint(m, k === 'groups' ? groupNames : names)); return; }
+          if (m === gn) { err('bad-group', `group '${gd}' cannot contain itself`, mp); return; }
+          if (parent.has(m)) { if (parent.get(m) !== gn) err('member-in-two-groups', `'${m}' is a member of both '${parent.get(m)}' and '${gd}'`, mp); return; }
           parent.set(m, gn); members.push(m);
         });
       }

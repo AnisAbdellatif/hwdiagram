@@ -14,7 +14,7 @@ export function sampleCurve(cp, tip, steps = 8) {
   return tip ? [...out, tip] : out;
 }
 
-// 2D x-sweep with a static centered y-interval tree: visits every pair of overlapping bboxes in O((n + k) log n).
+// 2D x-sweep with a static centered y-interval tree: visits every pair of overlapping bboxes without going quadratic on stacked labels/segments.
 function sweep(items, visit) {
   const n = items.length;
   if (n <= 32) {

@@ -9,6 +9,7 @@ const FREQ_LABEL = { hz: 'Hz', khz: 'kHz', mhz: 'MHz', ghz: 'GHz' };
 const MARKER_POS = ['top', 'bottom'];
 const EDGES = ['rise', 'fall'];
 const MAX_CLOCK_CYCLES = 2000;
+const MAX_TOTAL_CLOCK_SEGMENTS = 16000;
 const CYCLE_TOL = 1e-9;
 export const timeEps = (a, b = a) => Math.max(1e-15, 64 * Number.EPSILON * Math.max(Math.abs(a), Math.abs(b)));
 export const normPhase = (p) => { const m = ((p % 1) + 1) % 1; return m >= 1 - 1e-12 ? 0 : m; };
@@ -512,6 +513,8 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
   for (const sp of spans) if (outOfRange(sp.t0) || outOfRange(sp.t1)) warn('timing-out-of-range', `span '${sp.label || 'unnamed'}' extends outside [${tStart}, ${tEnd}]ns`, sp.path);
   for (const ar of arrows) if (outOfRange(ar.t0) || outOfRange(ar.t1)) warn('timing-out-of-range', `arrow '${ar.label || 'unnamed'}' falls outside [${tStart}, ${tEnd}]ns`, ar.path);
 
+  let totalClockSegs = 0;
+  let clockBudgetWarned = false;
   const signalRows = sigNames.map((name) => {
     const sig = signals[name];
     if (!sig) return null;
@@ -521,7 +524,16 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
         warn('dense-clock', `signal '${name}' has ~${Math.round(cycles)} cycles in window (capped to envelope above ${MAX_CLOCK_CYCLES} cycles)`, ['signals', name]);
         return { ...sig, dense: true, segments: [{ t0: tStart, t1: tEnd, r0: 0, r1: durationNs, state: 'x' }] };
       }
+      const estSegs = Math.ceil(cycles) * 2 + 1;
+      if (totalClockSegs + estSegs > MAX_TOTAL_CLOCK_SEGMENTS) {
+        if (!clockBudgetWarned) {
+          clockBudgetWarned = true;
+          warn('dense-clock', `diagram exceeds ${MAX_TOTAL_CLOCK_SEGMENTS} clock segments; remaining dense clocks collapsed to envelope`, ['signals', name]);
+        }
+        return { ...sig, dense: true, segments: [{ t0: tStart, t1: tEnd, r0: 0, r1: durationNs, state: 'x' }] };
+      }
       const segs = clockSegments(sig, 0, durationNs).map((s) => ({ ...s, r0: s.t0, r1: s.t1, t0: tStart + s.t0, t1: tStart + s.t1 }));
+      totalClockSegs += segs.length;
       return { ...sig, segments: segs };
     }
     const allEvs = resolvedEvents.get(name) ?? [];
