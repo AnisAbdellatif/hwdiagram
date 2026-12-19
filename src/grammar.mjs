@@ -62,16 +62,44 @@ export const lev = (a, b) => {
   return p[b.length];
 };
 const MAX_CLOSEST_LEN = 128;
+function levBounded(a, b, maxD, budget) {
+  const m = a.length, n = b.length;
+  if (Math.abs(m - n) > maxD) return maxD + 1;
+  let prev = new Int32Array(n + 1);
+  let curr = new Int32Array(n + 1);
+  for (let j = 0; j <= Math.min(n, maxD); j++) prev[j] = j;
+  for (let i = 1; i <= m; i++) {
+    const lo = Math.max(1, i - maxD);
+    const hi = Math.min(n, i + maxD);
+    if (budget && (budget.rem -= (hi - lo + 1)) <= 0) return maxD + 1;
+    curr[0] = i;
+    if (lo > 1) curr[lo - 1] = maxD + 1;
+    let rowMin = lo === 1 ? i : maxD + 1;
+    for (let j = lo; j <= hi; j++) {
+      const above = j <= i - 1 + maxD ? prev[j] + 1 : maxD + 1;
+      const left = curr[j - 1] + 1;
+      const diag = prev[j - 1] + (a.charCodeAt(i - 1) === b.charCodeAt(j - 1) ? 0 : 1);
+      const v = above < left ? (above < diag ? above : diag) : (left < diag ? left : diag);
+      curr[j] = v;
+      if (v < rowMin) rowMin = v;
+    }
+    if (rowMin > maxD) return maxD + 1;
+    const tmp = prev; prev = curr; curr = tmp;
+  }
+  return prev[n];
+}
 /** closest candidate within distance 2 (and not a total rewrite), else undefined */
-export const closest = (s, list) => {
+export const closest = (s, list, budget) => {
+  if (budget && budget.rem <= 0) return undefined;
   s = String(s).toLowerCase();
   if (!s || s.length > MAX_CLOSEST_LEN) return undefined;
   let best, bd = 3;
   for (const v of list) {
+    if (budget && --budget.rem <= 0) return best;
     const vl = String(v).toLowerCase();
     if (vl.length > MAX_CLOSEST_LEN || Math.abs(s.length - vl.length) >= bd) continue;
-    const d = lev(s, vl);
-    if (d < bd && d < s.length) { bd = d; best = v; }
+    const d = levBounded(s, vl, bd - 1, budget);
+    if (d < bd && d < s.length) { bd = d; best = v; if (bd === 0) break; }
   }
   return best;
 };

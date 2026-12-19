@@ -122,10 +122,11 @@ function parseSpec(input, { defaults = {}, theme: forcePreset, defaultsFile, _sk
   };
   const err = add('error'), warn = add('warning'), cfgErr = add('error', true), cfgWarn = add('warning', true);
   const near = new WeakMap();   // list -> { map: Map(name -> closest), valid }
+  const hintBudget = { rem: 250_000 };   // cumulative edit-distance work budget per parse
   const hint = (s, list) => {
     let entry = near.get(list);
     if (!entry) near.set(list, (entry = { map: new Map(), valid: fitValid(list) }));
-    if (!entry.map.has(s)) entry.map.set(s, closest(s, list));
+    if (!entry.map.has(s)) entry.map.set(s, closest(s, list, hintBudget));
     return { valid: entry.valid, suggestion: entry.map.get(s) };
   };
   const fail = () => ({ model: null, errors: diags.filter((d) => d.severity === 'error'), warnings: [] });

@@ -77,7 +77,7 @@ function clockEdgeAt(clk, kind, idx) {
   return clk.startNs + (k0 + idx + offset) * clk.periodNs;
 }
 
-export function clockSegments(clk, startNs, endNs) {
+export function clockSegments(clk, startNs, endNs, maxSegs = Infinity) {
   const segs = [], edges = [];
   const kMin = Math.floor((startNs - clk.startNs) / clk.periodNs - clk.phase) - 1;
   const kMax = Math.ceil((endNs - clk.startNs) / clk.periodNs - clk.phase) + 1;
@@ -92,11 +92,17 @@ export function clockSegments(clk, startNs, endNs) {
   let prev = startNs;
   let state = clockStateAt(clk, startNs + Math.min(timeEps(startNs, endNs), (endNs - startNs) * 0.01));
   for (const t of edges) {
-    if (t - prev > timeEps(prev, t)) segs.push({ t0: prev, t1: t, state });
+    if (t - prev > timeEps(prev, t)) {
+      if (segs.length >= maxSegs) return null;
+      segs.push({ t0: prev, t1: t, state });
+    }
     state = state === '1' ? '0' : '1';
     prev = t;
   }
-  if (endNs - prev > timeEps(prev, endNs) || !segs.length) segs.push({ t0: prev, t1: Math.max(prev, endNs), state });
+  if (endNs - prev > timeEps(prev, endNs) || !segs.length) {
+    if (segs.length >= maxSegs) return null;
+    segs.push({ t0: prev, t1: Math.max(prev, endNs), state });
+  }
   return segs;
 }
 
@@ -524,15 +530,17 @@ export function parseTiming(root, { section, err, warn, hint, okColour, okDash, 
         warn('dense-clock', `signal '${name}' has ~${Math.round(cycles)} cycles in window (capped to envelope above ${MAX_CLOCK_CYCLES} cycles)`, ['signals', name]);
         return { ...sig, dense: true, segments: [{ t0: tStart, t1: tEnd, r0: 0, r1: durationNs, state: 'x' }] };
       }
-      const estSegs = Math.ceil(cycles) * 2 + 1;
-      if (totalClockSegs + estSegs > MAX_TOTAL_CLOCK_SEGMENTS) {
+      const remaining = MAX_TOTAL_CLOCK_SEGMENTS - totalClockSegs;
+      const minSegs = Math.max(1, Math.floor(cycles) * 2 - 1);
+      const rawSegs = remaining < minSegs ? null : clockSegments(sig, 0, durationNs, remaining);
+      if (!rawSegs) {
         if (!clockBudgetWarned) {
           clockBudgetWarned = true;
           warn('dense-clock', `diagram exceeds ${MAX_TOTAL_CLOCK_SEGMENTS} clock segments; remaining dense clocks collapsed to envelope`, ['signals', name]);
         }
         return { ...sig, dense: true, segments: [{ t0: tStart, t1: tEnd, r0: 0, r1: durationNs, state: 'x' }] };
       }
-      const segs = clockSegments(sig, 0, durationNs).map((s) => ({ ...s, r0: s.t0, r1: s.t1, t0: tStart + s.t0, t1: tStart + s.t1 }));
+      const segs = rawSegs.map((s) => ({ ...s, r0: s.t0, r1: s.t1, t0: tStart + s.t0, t1: tStart + s.t1 }));
       totalClockSegs += segs.length;
       return { ...sig, segments: segs };
     }

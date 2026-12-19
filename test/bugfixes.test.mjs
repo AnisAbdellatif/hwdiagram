@@ -687,6 +687,41 @@ test('review regressions: timing phase/groups/markers, grid 8 layers, schema con
   const hugeGrpBytes = JSON.stringify(vHugeGrp).length;
   assert.ok(hugeGrpBytes < 100 * 1024, `huge group valid metadata must stay bounded (<100KB), got ${hugeGrpBytes} bytes`);
 
+  // Round-18 #1: 250 128-char signals + 250 distinct 128-char unknown group members stay bounded in CPU (<250ms)
+  const longSigs = {};
+  const longMembers = [];
+  const pfx = 'a'.repeat(120);
+  for (let i = 0; i < 250; i++) {
+    longSigs[`${pfx}s${String(i).padStart(7, '0')}`] = { init: 0 };
+    longMembers.push(`${pfx}x${String(i).padStart(7, '0')}`);
+  }
+  const tEditBudget = Date.now();
+  const vEditBudget = validate({
+    mode: 'timing',
+    time: { duration: '10ns' },
+    signals: longSigs,
+    groups: { g: { members: longMembers } },
+  });
+  const dtEditBudget = Date.now() - tEditBudget;
+  assert.equal(vEditBudget.ok, false);
+  assert.equal(vEditBudget.errors.length, 250);
+  assert.ok(dtEditBudget < 250, `aggregate edit-distance suggestions must stay fast (<250ms), took ${dtEditBudget}ms`);
+
+  // Round-18 #2: exact 16,000-segment fit (4 unphased 2,000-cycle clocks) renders cleanly with zero dense-clock warnings
+  const rExact16k = await render({
+    mode: 'timing',
+    time: { duration: '2000ns' },
+    signals: {
+      c0: { period: '1ns' },
+      c1: { period: '1ns' },
+      c2: { period: '1ns' },
+      c3: { period: '1ns' },
+    },
+  });
+  assert.equal(rExact16k.ok, true, JSON.stringify(rExact16k.errors));
+  assert.equal(rExact16k.warnings.some((w) => w.code === 'dense-clock'), false, JSON.stringify(rExact16k.warnings));
+  assert.equal(rExact16k.model.timing.signals.reduce((n, s) => n + s.segments.length, 0), 16000);
+
   // Round-10 #3 & Round-11 #1: 120-state FSM with 120 DISTINCT numeric layers uses O(n log C) Fenwick tree (<2500ms)
   const fsm120States = {};
   for (let i = 0; i < 120; i++) fsm120States[`S${i}`] = { layer: i };
